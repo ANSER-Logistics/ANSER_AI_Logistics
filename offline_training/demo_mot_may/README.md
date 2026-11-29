@@ -15,11 +15,14 @@ Token Brain–Body và khoá đăng nhập sinh ngẫu nhiên mỗi lần bật,
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\cai_demo.ps1    # một lần (vài phút, tải thư viện)
-powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\bat_demo.ps1    # bật, gieo dữ liệu, tự kiểm (lần đầu khoảng 1-3 phút, sau đó khoảng 15 giây)
-powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\tat_demo.ps1    # tắt
+powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\bat_demo.ps1 -BrainColab <gốc demo>\brain_colab.env    # Brain trên Colab (mục "Có model thật"); lần đầu khoảng 1-3 phút
+powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\bat_demo.ps1 -BrainTaiCho                            # không có Colab: Brain không mô hình chạy tại máy, tốn khoảng 1,2 GB bộ nhớ
+powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\tat_demo.ps1                                         # tắt
 ```
 
-`bat_demo.ps1` kết thúc bằng hai bộ kiểm, cả hai phải báo `ĐẠT` (chat là `MOCK`):
+Phải chọn một trong hai: không có mặc định, để Brain không lặng lẽ chạy trên máy thiếu bộ nhớ.
+
+`bat_demo.ps1` kết thúc bằng hai bộ kiểm, cả hai phải báo `ĐẠT` (với `-BrainTaiCho` thì chat là `MOCK`):
 
 - `kiem_tich_hop_body.py`: Brain nhìn từ phía Body, kể cả chạy nguyên văn `brain.ts` của Body.
 - `kiem_qua_body.py`: qua chính API của Body như màn hình sẽ gọi: đăng nhập, trạng thái AI, nạp bảng tồn kho, so hai bản xuất, báo cáo lãi gộp **khớp đáp án tính độc lập** từ dữ liệu đã gieo, các trang dashboard.
@@ -58,7 +61,7 @@ Máy này **không nạp model nào** (hết bộ nhớ). Brain, hai mô hình v
 ## Buổi demo
 
 - Đăng nhập bằng nút **"Người dùng demo"**. Body chỉ cho **10 lần đăng nhập trong 15 phút** (tính cả lần đúng mật khẩu): đừng đăng nhập đi đăng nhập lại; lỡ bị khoá thì tắt bật lại.
-- Sáng ngày demo bật bằng `bat_demo.ps1 -BuildLai`: trang chủ của Body là số **tại thời điểm build**.
+- Sáng ngày demo bật kèm `-BuildLai` (trên `master` của Body trước PR #43, trang chủ là số **tại thời điểm build**).
 - Soi tồn kho: *Quản lý kho* → tab **"Kiểm sổ từ Excel"** → chọn `<gốc demo>\file_mau\ton_kho_mau.xlsx` → **Kiểm sổ**: 8 phát hiện trên 7 mã.
 - So hai bản: *Cảnh báo sổ sách* → ô cũ chọn `ton_kho_mau.xlsx`, ô mới chọn `ton_kho_mau_ban_sau.xlsx` → **So hai bản**: 3 chỗ số liệu đã đổi, 21.600.000đ.
 - Dòng tiền: *Dòng tiền* → ô trái chọn `khach_hang_mau.xlsx` → **Soi ngay**, rồi chọn `nha_cung_cap_mau.xlsx` → **Soi ngay**; ô phải chọn `ton_kho_mau.xlsx` → **Nạp tồn kho**. Khách đang nợ 520.000.000đ, nợ nhà cung cấp 150.000.000đ, hàng trong kho và số ngày giá vốn; 7 điểm cần xem (khách tập trung, số dư âm, mã số thuế sai hay thiếu, trùng mã số thuế).

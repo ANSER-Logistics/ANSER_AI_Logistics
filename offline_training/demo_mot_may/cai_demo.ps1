@@ -47,4 +47,4 @@ Write-Host '[5/5] Tệp Excel mẫu (hư cấu)'
 Push-Location $brain
 try { Invoke-Lenh { python sample_data\make_sample_data.py } 'sinh tệp mẫu' } finally { Pop-Location }
 Copy-Item "$brain\sample_data\*_mau*.xlsx" "$Goc\file_mau\" -Force
-Write-Host "Xong. Bật demo: powershell -ExecutionPolicy Bypass -File $PSScriptRoot\bat_demo.ps1"
+Write-Host "Xong. Bật demo: powershell -ExecutionPolicy Bypass -File $PSScriptRoot\bat_demo.ps1 -BrainColab <tệp kết nối>   (không có Colab: -BrainTaiCho)"

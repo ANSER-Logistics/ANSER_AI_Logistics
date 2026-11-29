@@ -1,11 +1,16 @@
 ﻿# Bật toàn bộ demo trên MỘT máy: PostgreSQL cục bộ + cầu cho driver Neon, Brain (ENV=LOCAL, không GPU), Body (bản build production). Không cần Neon, không cần GPU, chỉ dữ liệu hư cấu.
 # Token Brain-Body và khoá đăng nhập sinh ngẫu nhiên MỖI LẦN bật, chỉ nằm trong biến môi trường của tiến trình, không ghi ra tệp.
-#   powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\bat_demo.ps1     bật tất cả, gieo dữ liệu demo, tự kiểm (chạy cai_demo.ps1 trước, một lần)
-#   ... bat_demo.ps1 -BuildLai    build lại Body (trang tổng quan là số tại lúc build: chạy cờ này vào sáng ngày demo)
-#   ... bat_demo.ps1 -BrainColab <tệp>   CÓ MODEL THẬT: không bật Brain ở máy này, trỏ Body sang Brain trên Colab (offline_training\demo_colab.py). <tệp> chứa hai dòng BRAIN_URL, BRAIN_API_TOKEN ô Colab in ra, đặt NGOÀI repo.
+#   powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\bat_demo.ps1 -BrainColab <tệp>   bật database và Body, trỏ sang Brain trên Colab (offline_training\demo_colab.py), gieo dữ liệu demo, tự kiểm (chạy cai_demo.ps1 trước, một lần).
+#       <tệp> chứa hai dòng BRAIN_URL, BRAIN_API_TOKEN ô Colab in ra, đặt NGOÀI repo.
+#   ... bat_demo.ps1 -BrainTaiCho   không có Colab: chạy Brain KHÔNG mô hình ngay trên máy này (tốn khoảng 1,2 GB bộ nhớ)
+#   ... -BuildLai    build lại Body (cần khi đổi mã Body hoặc sáng ngày demo)
 #   powershell -ExecutionPolicy Bypass -File offline_training\demo_mot_may\tat_demo.ps1     tắt tất cả
-param([string]$Goc = '', [int]$CongBody = 3100, [switch]$BuildLai, [string]$BrainColab = '')
+param([string]$Goc = '', [int]$CongBody = 3100, [switch]$BuildLai, [string]$BrainColab = '', [switch]$BrainTaiCho)
 $ErrorActionPreference = 'Stop'
+# Brain tại máy (không mô hình) vẫn chiếm khoảng 1,2 GB và đã góp phần làm máy demo hết bộ nhớ: phải xin rõ, không còn là mặc định.
+if (-not $BrainColab -and -not $BrainTaiCho) {
+    throw 'Chọn nơi chạy Brain: -BrainColab <tệp> (Colab, có mô hình; khuyên dùng) hoặc -BrainTaiCho (chạy Brain không mô hình ngay trên máy này, tốn khoảng 1,2 GB bộ nhớ).'
+}
 if (-not $Goc) { $Goc = if ($env:ANSER_DEMO) { $env:ANSER_DEMO } else { Join-Path $HOME 'anser-demo' } }
 $env:ANSER_DEMO = $Goc
 $tools = $PSScriptRoot
