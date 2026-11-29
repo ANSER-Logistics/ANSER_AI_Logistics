@@ -17,6 +17,7 @@ GỒM GÌ (cấu hình đã đo: PR #277, RUNBOOK §8.6 và §9)
   Đường hầm: ngrok nếu có NGROK_AUTHTOKEN trong Colab Secrets, không thì cloudflared (bản ghim, đối chiếu SHA-256).
   GPU nhỏ (T4 15 GB, khi L4/A100 hết): chế độ CHỈ CHỮ — một server text (nhân awq, float16, 90% GPU, ngữ cảnh 8192), không đọc ảnh. Cấu hình này CHƯA đo chất lượng.
   GPU lớn (A100): hai server bị bó trong ngân sách VRAM của một L4 (production tối đa L4 24 GB) và đo đỉnh VRAM so với 92% ngân sách đó; DEMO_NGAN_SACH_VRAM_MIB=0 để dùng cả GPU.
+  KHÔNG CẦN GPU: đặt `%env DEMO_KHONG_MODEL=1` trước `%run` (hoặc chạy trên runtime không GPU). Không cần Drive. Chỉ Brain phần tính bằng mã; chat trả câu giả, kho tri thức tắt. Vài phút.
 
 GIỚI HẠN PHẢI BIẾT
   - Colab dành cho tính toán tương tác; FAQ cấm "web service offerings not related to interactive compute" và "connecting to remote proxies" (đọc 28/11/2026). Chạy để thử và demo do chính bạn điều khiển,
@@ -97,6 +98,23 @@ class MayChu:
     phan_gpu: str
     ngu_canh: str
     them: tuple[str, ...] = ()
+
+
+def chon_che_do(mib: int, khong_model: bool) -> Optional[str]:
+    """`khong_model` khi người chạy xin (DEMO_KHONG_MODEL=1) hoặc máy không có GPU; còn lại theo cỡ GPU."""
+    return "khong_model" if khong_model or mib <= 0 else che_do_gpu(mib)
+
+
+def env_brain_khong_model(nen: Mapping[str, str], token: str, repo: Path) -> dict[str, str]:
+    """Brain không mô hình (ENV=LOCAL): chỉ phần tính bằng mã. Chat trả câu giả; kho tri thức tắt như `bat_demo.ps1 -BrainTaiCho` để không tải model nhúng."""
+    bo = ("DATABASE_URL", "VLLM_BASE_URL", "VLLM_MODEL", "VLLM_VISION_BASE_URL", "VLLM_VISION_MODEL", "VLLM_N8N_BASE_URL", "REDIS_URL", "BODY_CALLBACK_URL")
+    env = {k: v for k, v in nen.items() if k not in bo}
+    env.update({
+        "ENV": "LOCAL", "API_AUTH_TOKEN": token, "API_HMAC_MODE": "off", "KB_WORKSPACE_ID": "default",
+        "KB_EMBEDDER_ID": "demo-tat-kho-tri-thuc", "KB_RERANKER_ID": "demo-tat-kho-tri-thuc", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+        "PYTHONPATH": str(repo), "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1",
+    })
+    return env
 
 
 def che_do_gpu(mib: int) -> Optional[str]:
@@ -276,10 +294,14 @@ def duoi_log(p: Path, n: int = 3000) -> str:
         return "(không đọc được log)"
 
 
-def don_cu() -> None:
-    """Tắt server của lần chạy trước. vLLM sinh tiến trình engine riêng, nên giết cả PID mà nvidia-smi còn thấy giữ VRAM (bat_lai_brain.py, phiên 23/08)."""
+def tat_tien_trinh_cu() -> None:
     for mau in ("uvicorn src.api.main:app", "vllm serve", "cloudflared tunnel", "nvidia-smi --query-gpu=memory.used"):
         subprocess.run(["pkill", "-f", mau])
+
+
+def don_cu() -> None:
+    """Tắt server của lần chạy trước. vLLM sinh tiến trình engine riêng, nên giết cả PID mà nvidia-smi còn thấy giữ VRAM (bat_lai_brain.py, phiên 23/08)."""
+    tat_tien_trinh_cu()
     for _ in range(30):
         r = subprocess.run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"], capture_output=True, text=True)
         pids = [int(x) for x in r.stdout.split() if x.isdigit() and int(x) != os.getpid()]
@@ -454,6 +476,9 @@ def mo_ham(cong: int, procs: dict[str, subprocess.Popen]) -> str:
 
 def ghi_bao_cao(thong_tin: dict[str, Any]) -> Optional[Path]:
     """Ghi kết quả + log lên Drive để xem lại. Không có token trong bất kỳ trường nào."""
+    if not DRIVE.parent.is_dir():      # chế độ không mô hình không cần Drive: đừng tạo thư mục giả trên đĩa của phiên
+        print("  Drive chưa mount: không ghi báo cáo lên Drive.")
+        return None
     thu_muc = DRIVE / f"demo_colab_{datetime.now():%Y%m%d_%H%M}_{thong_tin.get('commit', 'x')}"
     try:
         thu_muc.mkdir(parents=True, exist_ok=True)
@@ -501,6 +526,60 @@ def giu_phien(b: Brain, procs: Mapping[str, subprocess.Popen], nhip: int = 60) -
         tat(procs)
 
 
+def hoan_tat(b: Brain, token: str, procs: dict[str, subprocess.Popen], tt: dict[str, Any], t_dau: float, hang: list[dict[str, Any]]) -> None:
+    """Phần chung của mọi chế độ: in bảng, mở đường hầm, ghi báo cáo, in thông tin nối rồi giữ phiên."""
+    ma_kl, kl = ket_luan(hang)
+    in_bang(hang, kl)
+    tt.update({"hang": hang, "ket_luan": kl, "ma": ma_kl})
+    print("Mở đường hầm…")
+    url = mo_ham(CONG_BRAIN, procs)
+    tt["may_ham"] = urllib.parse.urlparse(url).hostname
+    for _ in range(30):
+        if Brain(url, token).goi("GET", "/health", han=10.0)[0] == 200:
+            break
+        time.sleep(3)
+    else:
+        print("  CẢNH BÁO: chưa gọi được Brain qua đường hầm từ chính Colab; đợi một phút rồi thử ở máy nhà.")
+    tt["phut_dung"] = round((time.time() - t_dau) / 60, 1)
+    noi = ghi_bao_cao(tt)
+    print(f"\n{kl} — dựng mất {tt['phut_dung']} phút. Báo cáo trên Drive: {noi}")
+    print(khoi_ket_noi(url, token))
+    if os.getenv("DEMO_GIU", "1") != "0":
+        giu_phien(b, procs)
+
+
+def token_phien() -> str:
+    token = os.environ.get("API_AUTH_TOKEN") or secrets.token_hex(32)
+    os.environ["API_AUTH_TOKEN"] = token
+    return token
+
+
+def bat_brain(env: Mapping[str, str], token: str, procs: dict[str, subprocess.Popen]) -> Brain:
+    procs["brain"] = bat("brain", [sys.executable, "-m", "uvicorn", "src.api.main:app", "--host", "127.0.0.1", "--port", str(CONG_BRAIN)], env)
+    cho_health("brain", CONG_BRAIN, procs["brain"], 600)
+    return Brain(f"http://127.0.0.1:{CONG_BRAIN}", token, han=120.0)
+
+
+def chay_khong_model(tt: dict[str, Any], t_dau: float) -> None:
+    print("CHẾ ĐỘ KHÔNG MÔ HÌNH: chỉ phần tính bằng mã (kiểm sổ, so hai bản, lãi gộp, dòng tiền, thuế suất). Chat trả câu giả; không nạp tài liệu, không đọc ảnh.")
+    tt.pop("vllm", None)
+    procs: dict[str, subprocess.Popen] = {}
+    try:
+        print("[1/3] Cài thư viện phần CPU (2-5 phút)")
+        chay_lenh([sys.executable, "-m", "pip", "install", "-q", "-r", str(REPO / "requirements.txt")], cwd=str(REPO))
+        print("[2/3] Bật Brain")
+        tat_tien_trinh_cu()
+        token = token_phien()
+        b = bat_brain(env_brain_khong_model(os.environ, token, REPO), token, procs)
+        print("[3/3] Tự thử")
+        hoan_tat(b, token, procs, tt, t_dau, chay_kiem(b, "default", can_model=False, bo_chat=False, han_chat_s=60.0))
+    except Exception as e:  # noqa: BLE001 — `%run` làm hỏng traceback khi ném SystemExit; in rõ rồi dừng
+        tt["loi"] = f"{type(e).__name__}: {e}"[:4000]
+        noi = ghi_bao_cao(tt)
+        print(f"\nHỎNG: {tt['loi']}\nLog đã chép lên Drive: {noi}")
+        tat(procs)
+
+
 def main() -> None:
     t_dau = time.time()
     RA.mkdir(parents=True, exist_ok=True)
@@ -510,9 +589,14 @@ def main() -> None:
         ten_gpu, mib = thong_tin_gpu()
     except (OSError, subprocess.CalledProcessError):
         ten_gpu, mib = "không có", 0
-    che_do = che_do_gpu(mib)
+    che_do = chon_che_do(mib, os.getenv("DEMO_KHONG_MODEL", "0") == "1")
     if che_do is None:
-        print(f"KHÔNG BẮT ĐẦU ĐƯỢC: GPU {ten_gpu} {mib} MiB, cần từ {GPU_CHI_CHU_MIB}. Runtime > Change runtime type > L4, A100 hoặc T4.")
+        print(f"KHÔNG BẮT ĐẦU ĐƯỢC: GPU {ten_gpu} {mib} MiB, cần từ {GPU_CHI_CHU_MIB}. Runtime > Change runtime type > L4, A100 hoặc T4 "
+              "(hoặc đặt DEMO_KHONG_MODEL=1 để chạy phần tính bằng mã).")
+        return
+    if che_do == "khong_model":
+        tt.update({"gpu": f"{ten_gpu} {mib} MiB", "che_do": che_do})
+        chay_khong_model(tt, t_dau)
         return
     chi_chu = che_do == "chi_chu"
     ngan_sach = int(os.getenv("DEMO_NGAN_SACH_VRAM_MIB", str(NGAN_SACH_L4_MIB)))
@@ -539,12 +623,8 @@ def main() -> None:
             procs[m.ten] = bat(m.ten, lenh_vllm(m, thu_muc[m.ten]))
             print(f"      {m.ten} sẵn sàng sau {cho_health(m.ten, m.cong, procs[m.ten], 1200):.0f}s")
         print("[4/6] Bật Brain")
-        token = os.environ.get("API_AUTH_TOKEN") or secrets.token_hex(32)
-        os.environ["API_AUTH_TOKEN"] = token
-        procs["brain"] = bat("brain", [sys.executable, "-m", "uvicorn", "src.api.main:app", "--host", "127.0.0.1", "--port", str(CONG_BRAIN)],
-                             env_brain(os.environ, token, REPO, may_chu))
-        cho_health("brain", CONG_BRAIN, procs["brain"], 600)
-        b = Brain(f"http://127.0.0.1:{CONG_BRAIN}", token, han=120.0)
+        token = token_phien()
+        b = bat_brain(env_brain(os.environ, token, REPO, may_chu), token, procs)
         print("[5/6] Tự thử (lần đầu tải model nhúng của kho tri thức, vài phút)")
         hang = chay_kiem(b, "default", can_model=True, bo_chat=False, han_chat_s=900.0) + tu_thu_model(b, RA / "mau", co_anh=not chi_chu)
         if not chi_chu and ngan_sach > 0:
@@ -552,24 +632,8 @@ def main() -> None:
             tt["vram_dinh_mib"] = dinh
             tt_vram, ct_vram = cham_vram(dinh, ngan_sach)
             hang.append({"ten": "vua_gpu_dich", "trang_thai": tt_vram, "bat_buoc": False, "chi_tiet": ct_vram, "giay": 0.0})
-        ma_kl, kl = ket_luan(hang)
-        in_bang(hang, kl)
-        tt.update({"hang": hang, "ket_luan": kl, "ma": ma_kl})
-        print("[6/6] Mở đường hầm")
-        url = mo_ham(CONG_BRAIN, procs)
-        tt["may_ham"] = urllib.parse.urlparse(url).hostname
-        for _ in range(30):
-            if Brain(url, token).goi("GET", "/health", han=10.0)[0] == 200:
-                break
-            time.sleep(3)
-        else:
-            print("  CẢNH BÁO: chưa gọi được Brain qua đường hầm từ chính Colab; đợi một phút rồi thử ở máy nhà.")
-        tt["phut_dung"] = round((time.time() - t_dau) / 60, 1)
-        noi = ghi_bao_cao(tt)
-        print(f"\n{kl} — dựng mất {tt['phut_dung']} phút. Báo cáo trên Drive: {noi}")
-        print(khoi_ket_noi(url, token))
-        if os.getenv("DEMO_GIU", "1") != "0":
-            giu_phien(b, procs)
+        print("[6/6] Kết nối")
+        hoan_tat(b, token, procs, tt, t_dau, hang)
     except Exception as e:  # noqa: BLE001 — `%run` làm hỏng traceback khi ném SystemExit; in rõ rồi dừng
         tt["loi"] = f"{type(e).__name__}: {e}"[:4000]
         noi = ghi_bao_cao(tt)

@@ -68,6 +68,28 @@ def test_dinh_vram_va_tran_92_phan_tram(tmp_path: Path) -> None:
     assert dc.dinh_vram(tep) is None
 
 
+def test_khong_model_khi_xin_hoac_khong_co_gpu() -> None:
+    assert dc.chon_che_do(0, False) == "khong_model"
+    assert dc.chon_che_do(15_360, True) == "khong_model"      # có T4 mà người chạy chỉ xin phần tính bằng mã
+    assert dc.chon_che_do(15_360, False) == "chi_chu"
+    assert dc.chon_che_do(23_034, False) == "day_du"
+    assert dc.chon_che_do(8_192, False) is None
+
+
+def test_brain_khong_model_la_mock_va_tat_kho_tri_thuc() -> None:
+    nen = {"DATABASE_URL": "postgresql://x", "VLLM_BASE_URL": "http://127.0.0.1:8001", "VLLM_VISION_BASE_URL": "http://127.0.0.1:8002"}
+    env = dc.env_brain_khong_model(nen, TOKEN, Path("/content/ANSER_AI"))
+    assert chon_backend(env["ENV"], env.get("VLLM_BASE_URL", ""), env.get("VLLM_VISION_BASE_URL", "")) == ("mock", "mock")
+    assert "DATABASE_URL" not in env and env["API_AUTH_TOKEN"] == TOKEN
+    assert env["HF_HUB_OFFLINE"] == "1" and env["KB_EMBEDDER_ID"].startswith("demo-tat")
+
+
+def test_khong_mount_drive_thi_khong_ghi_bao_cao(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dc, "DRIVE", tmp_path / "chua_mount" / "ANSER_AI_Logistics")
+    assert dc.ghi_bao_cao({"commit": "abc"}) is None
+    assert not (tmp_path / "chua_mount").exists()
+
+
 def test_bien_moi_truong_doi_cau_hinh_khong_sua_ma() -> None:
     may = dc.cac_may_chu({"TEXT_GPU_FRACTION": "0.5", "DEMO_TEXT_MODEL": "anser-v3-awq"})
     assert may[0].phan_gpu == "0.5" and may[0].nguon == "anser-v3-awq"

@@ -102,7 +102,10 @@ if ($tuXa) {
     if (-not $h.auth_enabled) { throw 'Brain ở xa không kiểm token: dừng, không nối.' }
     if ($h.status -ne 'ok') { Write-Host "      CẢNH BÁO: Brain báo status=$($h.status)" }
     $urlBrain = $tuXa.url; $token = $tuXa.token
-    Write-Host "[2/4] Brain trên Colab sẵn sàng ($($tuXa.may)). CHỈ dùng dữ liệu hư cấu: câu hỏi, ảnh, tài liệu đi qua đường hầm của bên thứ ba."
+    # Brain trên Colab có thể chạy KHÔNG mô hình (DEMO_KHONG_MODEL=1): khi đó chat là câu giả, hai bộ kiểm chạy như chế độ tại máy.
+    $coModel = [bool]($h.text_backend -and $h.text_backend -ne 'mock')
+    $moTa = if ($coModel) { 'có mô hình' } else { 'KHÔNG mô hình: đừng mở khung chat, đừng nạp tài liệu hay ảnh' }
+    Write-Host "[2/4] Brain trên Colab sẵn sàng ($($tuXa.may), $moTa). CHỈ dùng dữ liệu hư cấu: câu hỏi, ảnh, tài liệu đi qua đường hầm của bên thứ ba."
 } else {
     # KHÔNG nhận DATABASE_URL. Trỏ vào DB của Body thì /health báo degraded vì 6 bảng lịch sử chat của Brain không tồn tại ở đó (brain#19); các công cụ trong demo nhận dữ liệu qua yêu cầu.
     $dbUrl = $env:DATABASE_URL; Remove-Item Env:\DATABASE_URL
@@ -115,7 +118,7 @@ if ($tuXa) {
     $pids.brain = $p.Id; Save-Pids
     Wait-Dieu-Kien { (Invoke-RestMethod 'http://127.0.0.1:8000/health' -TimeoutSec 3).status -eq 'ok' } 150 'Brain'
     $env:DATABASE_URL = $dbUrl
-    $urlBrain = 'http://127.0.0.1:8000'
+    $urlBrain = 'http://127.0.0.1:8000'; $coModel = $false
     Write-Host '[2/4] Brain sẵn sàng (http://127.0.0.1:8000, không có mô hình: chat là câu giả)'
 }
 
@@ -141,10 +144,10 @@ if (($ra -match '^Đã gieo') -or -not (Test-Path "$log\build_sau_gieo.ok")) {
 Write-Host "[4/4] Sẵn sàng: http://localhost:$CongBody  (bấm 'Người dùng demo' ở trang đăng nhập; Body chỉ cho đăng nhập 10 lần trong 15 phút)"
 
 Write-Host 'Kiểm chỗ nối Brain-Body (từ phía Brain):'
-$thamSo = if ($tuXa) { @('--can-model', '--han-chat', '240') } else { @('--han-chat', '60') }
+$thamSo = if ($coModel) { @('--can-model', '--han-chat', '240') } else { @('--han-chat', '60') }
 Push-Location $brain
 try { python offline_training\kiem_tich_hop_body.py --url $urlBrain --voi-brain-ts --brain-ts-file "$web\src\server\brain.ts" @thamSo 2>&1 | ForEach-Object { "$_" }; Write-Host "kiem_tich_hop_body: ma thoat $LASTEXITCODE" } finally { Pop-Location }
 Write-Host 'Kiểm qua chính API của Body (như màn hình sẽ gọi):'
-$cheDo = if ($tuXa) { '--co-model' } else { '--thu-tai-lieu' }
+$cheDo = if ($coModel) { '--co-model' } else { '--thu-tai-lieu' }
 python "$tools\kiem_qua_body.py" --url "http://127.0.0.1:$CongBody" $cheDo 2>&1 | ForEach-Object { "$_" }
 Write-Host "kiem_qua_body: ma thoat $LASTEXITCODE"

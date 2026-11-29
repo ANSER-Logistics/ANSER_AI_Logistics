@@ -58,6 +58,18 @@ Máy này **không nạp model nào** (hết bộ nhớ). Brain, hai mô hình v
 
 **Giới hạn của cách này.** Colab dành cho tính toán tương tác; [FAQ](https://research.google.com/colaboratory/faq.html) cấm "web service offerings not related to interactive compute" và "connecting to remote proxies" (đọc 28/11/2026). Chỉ dùng để thử và demo do chính mình điều khiển, không đưa địa chỉ cho khách, tắt khi xong; Colab có thể ngắt phiên bất cứ lúc nào (khi đó bật lại demo không có `-BrainColab` để còn phần tính bằng mã). **Chỉ dữ liệu hư cấu**: câu hỏi, ảnh và tài liệu đi qua đường hầm của bên thứ ba. Phục vụ khách thật vẫn là máy có GPU riêng (`deploy/`).
 
+## Không lấy được GPU: Brain trên Colab, không mô hình
+
+Máy này vẫn không chạy Brain. Colab runtime **CPU** (lúc nào cũng có; T4 cũng chạy được), một ô, không cần Drive:
+
+```python
+!rm -rf /content/ANSER_AI && git clone -q --depth 1 -b feat/tich-hop-body https://github.com/ANSER-Logistics/ANSER_AI_Logistics.git /content/ANSER_AI
+%env DEMO_KHONG_MODEL=1
+%run -i /content/ANSER_AI/offline_training/demo_colab.py
+```
+
+Vài phút sau ô in `BRAIN_URL`, `BRAIN_API_TOKEN`; nối như mục trên (`-BrainColab`). Bộ bật tự nhận ra Brain không mô hình: demo được phần tính bằng mã, **đừng** mở khung chat, đừng nạp tài liệu hay ảnh.
+
 ## Buổi demo
 
 - Đăng nhập bằng nút **"Người dùng demo"**. Body chỉ cho **10 lần đăng nhập trong 15 phút** (tính cả lần đúng mật khẩu): đừng đăng nhập đi đăng nhập lại; lỡ bị khoá thì tắt bật lại.
