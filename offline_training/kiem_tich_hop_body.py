@@ -330,6 +330,7 @@ def chay_brain_ts(url: str, token: str, brain_ts: str, han_chat_s: float, file_t
         if token:
             moi_truong["BRAIN_API_TOKEN"] = token
         # Mã tải về là dữ liệu từ ngoài: Node 22.13+ có `--permission` — chỉ cho ĐỌC thư mục tạm và tệp mẫu; không ghi, không tạo tiến trình con.
+        # KHÔNG chặn mạng (Node 22 chưa có quyền mạng), và `brain.ts` tải từ nhánh mặc định của Body, không ghim commit: chỉ chạy khi tin repo đó.
         lenh = [node, "--no-warnings", "--permission", f"--allow-fs-read={thu_muc}", f"--allow-fs-read={file_ton_kho}", f"--allow-fs-read={file_ban_sau}",
                 str(runner), str(file_ton_kho), str(file_ban_sau)]
         r = subprocess.run(lenh, cwd=thu_muc, env=moi_truong, capture_output=True, text=True, encoding="utf-8", timeout=han_chat_s + 120)
