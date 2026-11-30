@@ -46,6 +46,7 @@ from src.core import partner_import as pi
 from src.core import period_diff as pdiff
 from src.core import receivables as rcv
 from src.core import reporting as rp
+from src.core import theo_doi_van_ban as tdvb
 from src.core import vat_catalog as vc
 from src.core.mcp_server import MCPServer
 from src.core.pricing import (
@@ -859,6 +860,26 @@ async def tool_einvoice_match(body: EinvoiceMatchIn, x_api_token: Optional[str] 
     matches = await chay_ngoai_loop(
         hddt.khop_hang, [d.model_dump() for d in body.lines], [p.model_dump() for p in body.products], body.direction)
     return {"ok": True, "matches": matches}
+
+
+# ===========================================================================
+# 13) Văn bản pháp luật mới — khách bấm "Kiểm ngay". Chỉ đọc trang công khai.
+# ===========================================================================
+BO_KIEM_VAN_BAN = tdvb.BoKiemVanBan()
+
+
+class LegalUpdatesIn(_ToolIn):
+    lam_moi: bool = Field(False, description="Đọc lại nguồn ngay (không dày hơn một phút một lần) thay vì dùng kết quả đã nhớ")
+
+
+@router.post("/legal-updates")
+async def tool_legal_updates(body: LegalUpdatesIn, x_api_token: Optional[str] = Header(None)):
+    """Văn bản mới trên Cổng văn bản Chính phủ và Công báo, kèm tình trạng từng nguồn và giờ kiểm."""
+    require_api_token(x_api_token)
+    try:
+        return await chay_ngoai_loop(BO_KIEM_VAN_BAN.kiem, body.lam_moi)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
 
 # ===========================================================================
