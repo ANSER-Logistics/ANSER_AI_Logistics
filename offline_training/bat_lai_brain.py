@@ -274,7 +274,7 @@ def _chay():
     print("  MỐC 3 — uvicorn sống, model CHƯA nạp")
     print("=" * 74)
     _vram("mốc-3")
-    print(f"     engine_ready={health.get('engine_ready')}  <- phải là False")
+    print(f"     engine_ready={health.get('engine_ready')}  <- False khi nạp model trong tiến trình; True khi model ở máy chủ vLLM (chỉ mới dựng máy khách)")
 
     # --- HÂM NÓNG ----------------------------------------------------------
     # `POST /chat` KHÔNG trả ngay: chat.py:438 await `ensure_text_runtime()`

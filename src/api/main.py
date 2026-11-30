@@ -50,7 +50,7 @@ ALLOWED_ORIGINS = [
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup — khởi tạo model là lười; chỉ kiểm cấu hình xác thực.
+    # Startup — nạp model là lười (trừ dựng máy khách vLLM, xem `dung_engine_som`); kiểm cấu hình xác thực.
     hmac_auth.kiem_cau_hinh()     # chế độ lạ, thiếu khoá hay khoá ngắn: từ chối khởi động (không in giá trị khoá)
     kiem_gioi_han_toc_do()        # hạn mức tốc độ hỏng: từ chối khởi động (đặt sai mà chạy tiếp là tưởng đã được bảo vệ)
     if thieu_token_o_trien_khai():
@@ -67,6 +67,7 @@ async def lifespan(app: FastAPI):
             "Từ chối khởi động: API_AUTH_TOKEN trống khi ENV khác LOCAL (mọi route nghiệp vụ sẽ mở cho bất kỳ ai). "
             "Đặt API_AUTH_TOKEN, hoặc ENV=LOCAL nếu chỉ chạy trên máy dev."
         )
+    await runtime.dung_engine_som()   # model ở máy chủ vLLM thì /health nói đúng và thăm dò chạy ngay từ đầu
     # Thăm dò chủ động model (A21, #203): chỉ khi backend text là server vLLM và chu kỳ > 0.
     chu_ky = llm_suc_khoe.chu_ky_tham_do_s()
     tham_do = None
