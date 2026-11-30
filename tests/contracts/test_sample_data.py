@@ -21,10 +21,13 @@ from io import BytesIO
 import pytest
 
 from sample_data.make_sample_data import (
+    CONG_TY_MAU,
     DANH_MUC,
+    DAP_AN_HOA_DON,
     DOI_TAC,
     DONG,
     DONG_BAN_SAU,
+    HOA_DON_XML,
     KY_DEN_SAU,
     LOI_DOI_TAC,
     LOI_GIEO,
@@ -32,8 +35,10 @@ from sample_data.make_sample_data import (
     bang,
     ghi_danh_muc,
     ghi_doi_tac,
+    ghi_hoa_don,
     ghi_xlsx,
 )
+from src.core.hoa_don_dien_tu import doc_va_kiem, khop_hang
 from src.core.inventory import audit_inventory
 from src.core.inventory_import import parse_inventory_table
 from src.core.period_diff import doi_chieu_hai_lan_xuat
@@ -294,3 +299,26 @@ def test_tong_phai_thu_va_phai_tra_cua_file_mau_khop_tinh_tay(tmp_path):
     ncc = load_partners_xlsx_bytes(ghi_doi_tac(tmp_path / "n.xlsx", "nhà cung cấp").read_bytes()).partners
     assert audit_partners(khach)["summary"]["tổng_phải_thu"] == 520_000_000
     assert audit_partners([], ncc)["summary"]["tổng_phải_trả"] == 150_000_000
+
+
+@pytest.mark.parametrize("ten", sorted(HOA_DON_XML))
+def test_hoa_don_xml_mau_ra_dung_dap_an(tmp_path, ten):
+    kq = doc_va_kiem(ghi_hoa_don(tmp_path / ten, ten).read_bytes(), CONG_TY_MAU[1])
+    dap = DAP_AN_HOA_DON[ten]
+    assert kq["chieu"] == dap["chieu"]
+    assert kq["hoa_don"]["tong_thanh_toan"] == dap["tong"]
+    assert sorted(f["kind"] for f in kq["findings"]) == sorted(dap["loai"])
+    assert (kq["nhap"] is not None) is dap["co_nhap"]
+
+
+@pytest.mark.parametrize("ten, cach_khop", [("hoa_don_mua_mau.xml", "exact_name"), ("hoa_don_ban_mau.xml", "exact_code")])
+def test_dong_hoa_don_mau_khop_dung_hang_trong_kho(tmp_path, ten, cach_khop):
+    """Hoá đơn mua mang mã của bên bán nên khớp bằng tên; hoá đơn bán mang mã của kho."""
+    kq = doc_va_kiem(ghi_hoa_don(tmp_path / ten, ten).read_bytes(), CONG_TY_MAU[1])
+    dong = [{"index": i, "code": d["ma"], "name": d["ten"], "unit": d["don_vi"]}
+            for i, d in enumerate(kq["hoa_don"]["dong"]) if d["tinh_chat"] != 4]
+    kho = [{"ref": d.code, "code": d.code, "name": d.name, "unit": d.unit} for d in DONG]
+    kho.append({"ref": "PK-PHEU-1", "code": "PK-PHEU-1", "name": "Phễu rót dầu nhớt", "unit": "Cái"})
+    ket = khop_hang(dong, kho, kq["chieu"])
+    assert [m["status"] for m in ket] == [cach_khop] * len(dong)
+    assert all(m["ref"] for m in ket)

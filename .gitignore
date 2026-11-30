@@ -55,6 +55,7 @@ offline_training/generated/eval_v3.jsonl
 sample_data/*.xlsx
 sample_data/*_mau*.png
 sample_data/*_mau*.txt
+sample_data/*_mau*.xml
 
 # Backup cuc bo — KHONG track trong git (moi ban backup nhan doi moi bi mat lo commit;
 # chinh _backups da nhan mat khau Neon thanh 12 ban trong su co 27/07/2026)
