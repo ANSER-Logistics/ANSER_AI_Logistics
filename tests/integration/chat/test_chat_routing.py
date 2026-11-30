@@ -17,6 +17,7 @@ mối nối giữa hai bên, và cố tình dùng KB giả có chữ ký THẬT.
 from __future__ import annotations
 
 import inspect
+from datetime import date
 
 import pytest
 
@@ -239,6 +240,28 @@ def test_cau_co_ky_ho_tro_hoac_khong_nhac_ky_van_di_nhu_cu(moi_truong, monkeypat
     _hoi(cau)
     assert len(saas_gia.periods) == 1 and len(moi_truong.contexts) == 1
     assert tra == [cau], "câu không hỏi doanh số kỳ chưa hỗ trợ thì phải tra hàng"
+
+
+@pytest.mark.parametrize("cau,ky_gui_xuong", [
+    ("Doanh số từ đầu tháng đến hôm nay", ["month"]),
+    ("Doanh số từ đầu tuần tới hôm nay", ["week"]),
+    ("doanh số từ đầu tháng 11 đến nay", ["month"]),
+    ("Doanh số từ đầu tháng 10 đến nay", []),
+    ("doanh số tháng 9", []),
+    ("doanh số ngày 15 tháng 11", []),
+])
+def test_ky_gui_xuong_lop_du_lieu_dung_khoang_dang_hoi(moi_truong, monkeypatch, saas_gia, cau, ky_gui_xuong):
+    """wikiepeidia, PR #269: câu hỏi một khoảng thì lớp dữ liệu phải nhận đúng khoảng đó, hoặc không nhận gì; không bao giờ tổng của khoảng khác."""
+    from src.api import dependencies as deps
+    from src.core import saas_api
+
+    monkeypatch.setattr(saas_api, "hom_nay_vn", lambda: date(2026, 11, 30))
+    monkeypatch.setattr(deps.runtime, "kb", None, raising=False)
+    moi_truong.category = "DATA_INTERNAL"
+    tra_loi = _hoi(cau)
+    assert saas_gia.periods == ky_gui_xuong
+    if not ky_gui_xuong:
+        assert moi_truong.contexts == [] and "chỉ truy vấn được" in tra_loi
 
 
 _HANG_15W40 = '[{"id": 1, "name": "Dầu động cơ CF-4 15W40 phuy 200L", "price": "4.200.000 VND", "stock": 15}]'

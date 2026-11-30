@@ -40,9 +40,12 @@ kèm một bài kiểm đọc thẳng `schema.ts` của Body — đó mới là 
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from sqlalchemy import create_engine, text
 
+from src.core import saas_api
 from src.core.saas_api import (
     P_NAME,
     P_PRICE,
@@ -103,6 +106,63 @@ def test_ky_chua_truy_van_duoc_thi_noi_ro(cau, nhan):
     assert not ky.ho_tro
     assert ky.nhan == nhan
     assert ky.period == "", "chưa hỗ trợ thì không được trả về kỳ nào để truy vấn"
+
+
+# ---------------------------------------------------------------------------
+# Mốc lịch cụ thể và khoảng "từ đầu kỳ đến hôm nay" (wikiepeidia, PR #269). Ngày hôm nay ghim 30/11/2026.
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def ngay_30_11(monkeypatch):
+    monkeypatch.setattr(saas_api, "hom_nay_vn", lambda: date(2026, 11, 30))
+
+
+@pytest.mark.parametrize("cau,mong_doi", [
+    ("Doanh số từ đầu tháng đến hôm nay", "month"),
+    ("Doanh số từ đầu tuần tới hôm nay", "week"),
+    ("doanh thu từ đầu tuần đến giờ", "week"),
+    ("đầu tháng đến hôm nay bán được bao nhiêu", "month"),
+    ("doanh số từ đầu tháng 11 đến nay", "month"),
+    ("doanh số tháng 11", "month"),
+    ("doanh số tháng mười một", "month"),
+    ("doanh số tháng 11/2026", "month"),
+    ("doanh số hôm nay ngày 30/11", "today"),
+    ("doanh số ngày 30 tháng 11", "today"),
+    ("hôm nay bán được 1/2 phuy không", "today"),
+    ("còn bao nhiêu can nhớt nhập tháng 10", "today"),      # không hỏi doanh số: đi như cũ
+    ("doanh số tuần này tính đến hôm nay", "week"),
+    ("tháng này bán được bao nhiêu tính đến giờ", "month"),
+    ("doanh số từ thứ hai đến nay", "week"),
+    ("bán được bao nhiêu từ sáng đến giờ", "today"),
+    ("doanh thu từ 8 giờ đến bây giờ", "today"),
+    ("doanh số tuần này của tháng 11", "week"),
+])
+def test_khoang_tu_dau_ky_va_moc_dung_ky_hien_tai(ngay_30_11, cau, mong_doi):
+    ky = parse_period(cau)
+    assert ky.ho_tro and ky.period == mong_doi
+
+
+@pytest.mark.parametrize("cau,nhan", [
+    ("Doanh số từ đầu tháng 10 đến nay", "tháng 10"),
+    ("doanh thu tháng 10", "tháng 10"),
+    ("doanh số tháng mười", "tháng mười"),
+    ("doanh số tháng mười hai", "tháng mười hai"),
+    ("doanh số tháng 11/2025", "tháng 11/2025"),
+    ("so doanh số tháng 11 với tháng 9", "tháng 9"),
+    ("doanh số ngày 15 tháng 11", "ngày 15 tháng 11"),
+    ("bán được bao nhiêu từ 1/11", "từ 1/11"),
+    ("doanh số 15/11", "15/11"),
+    ("doanh số ngày 1", "ngày 1"),
+    ("doanh số tuần 45", "tuần 45"),
+    ("doanh thu năm 2025", "năm 2025"),
+    ("doanh số từ thứ năm đến nay", "khoảng ngày"),
+    ("doanh thu từ hôm khai trương tới giờ", "khoảng ngày"),
+    ("doanh số từ sáng thứ năm đến hôm nay", "khoảng ngày"),
+    ("doanh số từ đầu tuần trước đến nay", "tuần trước"),
+    ("doanh số từ đầu tháng đến hôm qua", "hôm qua"),
+])
+def test_moc_lich_khac_ky_hien_tai_thi_noi_chua_lay_duoc(ngay_30_11, cau, nhan):
+    ky = parse_period(cau)
+    assert (ky.ho_tro, ky.period, ky.nhan) == (False, "", nhan)
 
 
 @pytest.mark.parametrize("chu,so", [
