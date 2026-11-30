@@ -232,7 +232,8 @@ def _bi_mat_tren_nhanh_khac(repo: Path) -> None:
     _git(repo, "checkout", "-q", "-")
 
 
-@pytest.mark.parametrize("lenh", ["git push origin khac", "git push --all", "git push --tags origin", "git push origin khac:khac", "git push --mirror"])
+@pytest.mark.parametrize("lenh", ["git push origin khac", "git push --all", "git push origin +khac:khac", "git push origin khac:khac", "git push --mirror",
+                                  "git push -o ci.skip origin khac", 'git push origin "$NHANH"', "git push origin khac 2>&1 | tail -1"])
 def test_push_dang_day_nhanh_ngoai_head_thi_quet_ca_nhanh_khac(repo, lenh):
     _bi_mat_tren_nhanh_khac(repo)
     r = _hook("Bash", {"command": lenh}, cwd=repo)
@@ -252,6 +253,54 @@ def test_push_nhanh_hien_tai_dat_ten_ro_van_la_dang_thuong(repo):
     _bi_mat_tren_nhanh_khac(repo)
     hien_tai = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
     assert _hook("Bash", {"command": f"git push origin {hien_tai}"}, cwd=repo).returncode == 0
+
+
+# --- đúng nội dung đã stage, đúng ref sẽ đẩy (wikiepeidia, PR #268)
+
+@pytest.mark.parametrize("sau_khi_stage", ["sua_sach", "xoa_tep"])
+def test_commit_quet_ban_da_stage_du_ban_tren_dia_da_khac(repo, sau_khi_stage):
+    (repo / "e.py").write_text(f"u = '{GIA}'\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    if sau_khi_stage == "sua_sach":
+        (repo / "e.py").write_text("u = ''\n", encoding="utf-8")
+    else:
+        (repo / "e.py").unlink()
+    r = _hook("Bash", {"command": "git commit -m x"}, cwd=repo)
+    assert r.returncode == 2 and "e.py" in r.stderr, r.stderr
+    assert "Xk9mQ2pLw" not in r.stderr + r.stdout
+
+
+def _bi_mat_chi_con_trong_tag(repo: Path) -> None:
+    """Commit có bí mật chỉ còn được trỏ bởi tag `v1`: không nhánh nào giữ nó."""
+    _bi_mat_tren_nhanh_khac(repo)
+    _git(repo, "tag", "v1", "khac")
+    _git(repo, "branch", "-qD", "khac")
+
+
+@pytest.mark.parametrize("lenh", ["git push origin v1", "git push --tags", "git push --tags origin", "git push origin refs/tags/v1", "git push origin tag v1",
+                                  "git push origin v1:refs/tags/v1", "git push --mirror", "git push origin HEAD --tags"])
+def test_push_tag_quet_commit_chi_tag_giu(repo, lenh):
+    _bi_mat_chi_con_trong_tag(repo)
+    r = _hook("Bash", {"command": lenh}, cwd=repo)
+    assert r.returncode == 2 and "k.py" in r.stderr, (lenh, r.stderr)
+    assert "Xk9mQ2pLw" not in r.stderr
+
+
+@pytest.mark.parametrize("lenh", ["git push --tags", "git push origin v2", "git push origin --tags 2>&1", "git push --follow-tags origin HEAD"])
+def test_loi_nhan_cua_tag_cung_bi_quet(repo, lenh):
+    _git(repo, "tag", "-a", "v2", "-m", f"cau hinh {GIA}")
+    r = _hook("Bash", {"command": lenh}, cwd=repo)
+    assert r.returncode == 2 and "v2" in r.stderr, (lenh, r.stderr)
+    assert "Xk9mQ2pLw" not in r.stderr
+
+
+@pytest.mark.parametrize("lenh", ["git push --tags origin", "git push origin --delete khac", "git push origin :khac", "git push origin HEAD 2>&1 | tail -3",
+                                  "git push -o ci.skip origin HEAD > push.log"])
+def test_push_khong_mang_commit_co_bi_mat_thi_khong_chan_oan(repo, lenh):
+    """Bí mật nằm ở nhánh `khac` chưa đẩy và không có tag: những lệnh này không đưa nó lên."""
+    _bi_mat_tren_nhanh_khac(repo)
+    r = _hook("Bash", {"command": lenh}, cwd=repo)
+    assert r.returncode == 0, (lenh, r.stderr)
 
 
 # --- lệnh đăng ký trong settings.json, chạy THẬT bằng bash như Claude Code (Windows dùng Git Bash)

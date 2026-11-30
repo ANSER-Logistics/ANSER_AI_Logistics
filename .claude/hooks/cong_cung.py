@@ -15,7 +15,8 @@ Cổng hỏng thì CHẶN, không im lặng cho qua: không import được bộ
 GIỚI HẠN (đọc trước khi tin rằng hook "che hết"):
   - Chỉ là lớp cho CÔNG CỤ GHI TỆP của Claude Code (Write/Edit/NotebookEdit). Ghi bằng shell (`echo ... > src/data/x`, `cp`, `Set-Content` vào `.env`) vẫn đi qua: chặn mọi cách ghi
     của shell bằng regex lệnh là không làm đúng được. Lớp thật cho việc đọc là `permissions.deny` trong `.claude/settings.json`; lớp thật cho việc commit là pre-commit và CI.
-  - `git push` thường chỉ quét commit chưa đẩy của nhánh hiện tại; các dạng đẩy nhánh khác (`--all`, `--mirror`, `--tags`, `origin nhánh-khác`, `HEAD:ref`) quét mọi nhánh cục bộ.
+  - `git commit` quét cả bản trên đĩa lẫn bản đã stage (index). `git push` quét commit chưa có trên remote của đúng ref lệnh sẽ đẩy (kể cả tag và lời nhắn của tag),
+    đọc từ chữ của lệnh: ref ghép bằng biến shell thì quét mọi ref; `remote.<tên>.push` trong cấu hình git không được đọc. Commit gộp không được quét diff lúc push.
   - Không thay pre-commit và CI, và chỉ áp cho Claude Code, không áp cho người gõ lệnh hay công cụ khác.
   - Claude Code chỉ chặn khi hook thoát mã 2; mã khác (kể cả traceback, mã 1) là lỗi KHÔNG chặn. Nên lệnh đăng ký trong settings.json tự đổi thành 2 khi không có Python hoặc hook thoát mã lạ.
     Ngoại lệ có chủ ý: THIẾU HẲN tệp hook thì cho qua (nhánh cũ chưa có hook không bị khoá mọi lệnh; tệp bị xoá hiện ngay trong diff và `test_settings_...`). Hook hỏng liên tục thì
@@ -81,27 +82,60 @@ def _thu_muc_repo(lenh: str, cwd: Path) -> Path:
     return p if p.is_dir() else cwd
 
 
-_CO_PUSH_RONG = ("--all", "--mirror", "--tags", "--follow-tags")
+_CHUYEN_HUONG = re.compile(r"\d?>{1,2}\s*&\d|\d?>{1,2}\s*(?:\"[^\"]*\"|'[^']*'|[^\s;&|]+)|<\s*[^\s;&|]+")
+_CO_CO_GIA_TRI = ("-o", "--push-option", "--receive-pack", "--exec", "--repo")   # cờ mà đối số kế tiếp là giá trị, không phải remote hay ref
 
 
-def _push_nhieu_nhanh(lenh: str, repo: Path) -> bool:
-    """`git push` có thể đẩy commit ngoài `HEAD` không? Dạng thường (không tham số, hoặc chỉ tên remote, hoặc `remote <nhánh hiện tại>`) thì không."""
+def _ref_se_day(lenh: str, repo: Path) -> list[str]:
+    """
+    Đối số `git log` phủ đúng những gì các lệnh `git push` trong `lenh` sẽ đẩy: ref nêu rõ, `--tags`, `--all`, `--mirror`; không nêu gì thì `HEAD`.
+    Lệnh chỉ xoá ref thì rỗng. Ref không giải ra được (biến shell, gõ sai) thì quét mọi ref: thà quét thừa.
+    """
+    ra: set[str] = set()
     for m in _LENH_GIT.finditer(lenh):
         if m.group(1) != "push":
             continue
-        phan = re.split(r"[;&|\n]", lenh[m.end():], maxsplit=1)[0]
+        phan = re.split(r"[;&|\n]", _CHUYEN_HUONG.sub(" ", lenh[m.end():]), maxsplit=1)[0]
         mon = [t.strip("\"'") for t in re.findall(r"\"[^\"]*\"|'[^']*'|\S+", phan)]
-        if any(t in _CO_PUSH_RONG for t in mon):
-            return True
-        vi_tri = [t for t in mon if not t.startswith("-")]
-        if len(vi_tri) >= 2:
+        co: set[str] = set()
+        vi_tri: list[str] = []
+        i = 0
+        while i < len(mon):
+            t = mon[i]
+            if t.startswith("-"):
+                co.add(t.split("=", 1)[0])
+                if t in _CO_CO_GIA_TRI:
+                    i += 1
+            else:
+                vi_tri.append(t)
+            i += 1
+        if "--mirror" in co:
+            ra.add("--all")
+            continue
+        if co & {"--delete", "-d"}:
+            continue
+        if co & {"--all", "--branches"}:
+            ra.add("--branches")
+        if "--tags" in co:
+            ra.add("--tags")
+        refspec = [r for r in vi_tri[1:] if r != "tag"]          # vị trí đầu là remote; `tag v1` nghĩa là ref `v1`
+        for r in refspec:
+            nguon = r.lstrip("+").split(":", 1)[0]
+            if not nguon:                                          # `:nhanh` là xoá ref trên remote
+                continue
             try:
-                hien_tai = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+                _git(repo, "rev-parse", "--verify", "--quiet", f"{nguon}^{{commit}}")
+                ra.add(nguon)
             except RuntimeError:
-                return True
-            if vi_tri[1] not in (hien_tai, "HEAD"):
-                return True
-    return False
+                ra.add("--all")
+        if not refspec:
+            ra.add("HEAD")
+            try:
+                if _git(repo, "config", "--get", "push.default").strip() == "matching":
+                    ra.add("--branches")
+            except RuntimeError:
+                pass                                              # chưa đặt push.default
+    return sorted(ra)
 
 
 def _tom_tat_ruff(dau_ra: str, goc: Path) -> str:
@@ -161,28 +195,52 @@ def tep_dang_doi(repo: Path) -> list[str]:
     return ra
 
 
+def quet_ban_da_stage(goc_git: Path, tep: list[str], q) -> list[tuple[str, int]]:
+    """Quét đúng nội dung trong INDEX (thứ `git commit` ghi lại): bản trên đĩa có thể đã khác, hoặc đã bị xoá sau khi stage."""
+    ra = []
+    for ten in tep:
+        if ten in q.BO_QUA or Path(ten).suffix.lower() in q.DUOI_BO_QUA:
+            continue
+        if int(_git(goc_git, "cat-file", "-s", f":{ten}").strip()) > TOI_DA_BYTE:
+            continue
+        r = subprocess.run(["git", "cat-file", "blob", f":{ten}"], cwd=goc_git, capture_output=True, timeout=90)
+        if r.returncode != 0:
+            raise RuntimeError(f"git cat-file trả mã {r.returncode}")
+        try:
+            noi_dung = r.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            continue                                         # như `quet`: không đọc được dạng chữ thì bỏ qua
+        if hits := q.scan_secrets(noi_dung):
+            ra.append((ten, len(hits)))
+    return ra
+
+
 def kiem_commit(repo: Path) -> None:
     goc_git = Path(_git(repo, "rev-parse", "--show-toplevel").strip())
     tep = [t for t in tep_dang_doi(goc_git) if (goc_git / t).is_file() and (goc_git / t).stat().st_size <= TOI_DA_BYTE]
+    da_stage = [t for t in _git(goc_git, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR").split("\0") if t]
     if (goc_git / _git(goc_git, "rev-parse", "--git-path", "MERGE_HEAD").strip()).is_file():
         # Đang gộp: tệp nguyên văn từ nhánh được kéo vào đã nằm trên remote (kiem_push cũng không quét commit đã có trên remote), nên chỉ quét tệp
         # KHÁC cả hai phía (xung đột đã giải tay) và tệp chưa theo dõi. Quét hết thì mọi lần kéo nhánh tính năng vào đều báo oan fixture của người khác.
         khac = set(_git(goc_git, "diff", "--name-only", "MERGE_HEAD").splitlines())
         chua_theo_doi = set(_git(goc_git, "ls-files", "--others", "--exclude-standard").splitlines())
         tep = [t for t in tep if t in khac or t in chua_theo_doi]
-    if not tep:
+        khac_trong_index = set(_git(goc_git, "diff", "--cached", "--name-only", "MERGE_HEAD").splitlines())
+        da_stage = [t for t in da_stage if t in khac_trong_index]
+    if not tep and not da_stage:
         return
     q = _bo_quet()
-    dinh = []
     cu = os.getcwd()
     os.chdir(goc_git)                                        # `quet` so danh sách bỏ qua theo đường tương đối
     try:
-        dinh = q.quet(tep)
+        dinh = {ten: len(h) for ten, h in q.quet(tep)}
     finally:
         os.chdir(cu)
+    for ten, so in quet_ban_da_stage(goc_git, da_stage, q):
+        dinh[ten] = max(dinh.get(ten, 0), so)
     if dinh:
-        ds = "; ".join(f"{ten} ({len(h)} chỗ)" for ten, h in dinh)
-        raise Chan(f"R2b: thấy chuỗi giống bí mật trong tệp sắp commit: {ds}. Giá trị thật thì XOAY nó trước rồi mới dọn; "
+        ds = "; ".join(f"{ten} ({so} chỗ)" for ten, so in sorted(dinh.items()))
+        raise Chan(f"R2b: thấy chuỗi giống bí mật trong tệp đang đổi, chưa theo dõi hoặc đã stage: {ds}. Giá trị thật thì XOAY nó trước rồi mới dọn; "
                    "fixture của test thì thêm vào BO_QUA của offline_training/quet_secret_pre_commit.py. Không in giá trị ra.")
     py = [t for t in tep if t.endswith(".py")]
     if py and goc_git == GOC:
@@ -195,14 +253,24 @@ def kiem_commit(repo: Path) -> None:
             print("cổng cứng: không chạy được ruff, bỏ qua bước này (CI vẫn kiểm).", file=sys.stderr)
 
 
-def kiem_push(repo: Path, nhieu_nhanh: bool = False) -> None:
+def kiem_push(repo: Path, lenh: str) -> None:
     goc_git = Path(_git(repo, "rev-parse", "--show-toplevel").strip())
-    # Dạng đẩy có thể mang commit ngoài `HEAD` thì quét mọi nhánh cục bộ chưa có trên remote nào (Dgsonn, PR #268).
-    goc_quet = ["HEAD", "--branches"] if nhieu_nhanh else ["HEAD"]
-    log = _git(goc_git, "log", *goc_quet, "--not", "--remotes", "-p", "--no-color", "--format=@@COMMIT %h")
-    if not log.strip():
+    ref = _ref_se_day(lenh, goc_git)
+    if not ref:
         return
     q = _bo_quet()
+    # Lời nhắn của tag có chú thích cũng được đẩy lên, không nằm trong commit nào.
+    mau_tag = [f"refs/tags/{r.removeprefix('refs/tags/')}" for r in ref if not r.startswith("--")]
+    if {"--tags", "--all"} & set(ref) or "--follow-tags" in lenh:
+        mau_tag = ["refs/tags"]
+    if mau_tag:
+        muc = _git(goc_git, "for-each-ref", "--format=%(objecttype) %(refname:short)", *mau_tag).splitlines()
+        for loai, ten in (d.split(" ", 1) for d in muc):
+            if loai == "tag" and q.scan_secrets(_git(goc_git, "cat-file", "tag", f"refs/tags/{ten.removeprefix('tags/')}")):
+                raise Chan(f"R2b: lời nhắn của tag {ten} có chuỗi giống bí mật. KHÔNG đẩy. Giá trị thật thì xoay trước, báo chủ dự án.")
+    log = _git(goc_git, "log", *ref, "--not", "--remotes", "-p", "--no-color", "--format=@@COMMIT %h", "--")
+    if not log.strip():
+        return
     commit, tep, dinh = "?", "", {}
     for dong in log.splitlines():
         if dong.startswith("@@COMMIT "):
@@ -236,7 +304,7 @@ def kiem(du_lieu: dict) -> None:
         if "commit" in viec:
             kiem_commit(repo)
         if "push" in viec:
-            kiem_push(repo, _push_nhieu_nhanh(lenh, repo))
+            kiem_push(repo, lenh)
     except Chan:
         raise
     except Exception as e:  # cổng an toàn hỏng thì chặn, nói rõ loại lỗi (không in nội dung)
