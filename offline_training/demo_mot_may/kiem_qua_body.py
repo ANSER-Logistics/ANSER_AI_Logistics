@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -49,6 +50,28 @@ KET: list[tuple[str, str, str]] = []
 def ghi(ten: str, dat: bool | str, chi_tiet: str) -> None:
     tt = dat if isinstance(dat, str) else ("ĐẠT" if dat else "TRƯỢT")
     KET.append((tt, ten, chi_tiet))
+
+
+def sai_bao_cao(ky: list[dict], dap_an: dict) -> list[str]:
+    """So báo cáo của Body với đáp án gieo: ĐÚNG tập kỳ, mỗi kỳ đúng một lần, rồi doanh thu và lãi gộp. Danh sách rỗng là khớp."""
+    if not dap_an:
+        return ["đáp án gieo rỗng"]
+    dem = Counter(p["period"] for p in ky)
+    sai: list[str] = []
+    if thieu := sorted(set(dap_an) - set(dem)):
+        sai.append(f"thiếu kỳ {thieu}")
+    if thua := sorted(set(dem) - set(dap_an)):
+        sai.append(f"kỳ không có trong đáp án {thua}")
+    if lap := sorted(k for k, n in dem.items() if n > 1):
+        sai.append(f"kỳ lặp {lap}")
+    for p in ky:
+        k = dap_an.get(p["period"])
+        if k is None:
+            continue
+        lai = k["revenue_with_cogs"] - k["cogs"]
+        if p["revenue"] != round(k["revenue"]) or p["gross_profit"] != round(lai):
+            sai.append(f"{p['period']}: doanh thu {p['revenue']} (phải {k['revenue']}), lãi gộp {p['gross_profit']} (phải {lai})")
+    return sai
 
 
 def brain_doc_duoc_anh(url: str) -> bool:
@@ -154,18 +177,10 @@ def main(argv: list[str] | None = None) -> int:
         ghi("bao_cao", False, f"http={ma} {r}")
     else:
         kv = json.loads(kv_tep.read_text(encoding="utf-8"))
-        sai = []
-        for p in r["report"]["periods"]:
-            k = kv.get(p["period"])
-            if k is None:
-                sai.append(f"{p['period']}: không có trong đáp án")
-                continue
-            lai = k["revenue_with_cogs"] - k["cogs"]
-            if p["revenue"] != round(k["revenue"]) or p["gross_profit"] != round(lai):
-                sai.append(f"{p['period']}: doanh thu {p['revenue']} (phải {k['revenue']}), lãi gộp {p['gross_profit']} (phải {lai})")
+        sai = sai_bao_cao(r["report"]["periods"], kv)
         cov = r["report"]["explain"]["cogs_coverage_pct"]
         ky = [p["period"] for p in r["report"]["periods"]]
-        ghi("bao_cao", not sai and len(ky) >= 3, "; ".join(sai) if sai else f"{len(ky)} kỳ ({ky[0]}..{ky[-1]}) khớp đáp án; phủ giá vốn {cov}%, tin cậy '{r['report']['explain']['confidence']}', {len(r['report']['warnings'])} cảnh báo")
+        ghi("bao_cao", not sai, "; ".join(sai) if sai else f"{len(ky)} kỳ ({ky[0]}..{ky[-1]}) khớp đáp án; phủ giá vốn {cov}%, tin cậy '{r['report']['explain']['confidence']}', {len(r['report']['warnings'])} cảnh báo")
 
     for trang in ("/dashboard", "/dashboard/inventory", "/dashboard/reports", "/dashboard/audit"):
         ma, _ = b.goi("GET", trang)
