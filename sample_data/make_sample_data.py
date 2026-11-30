@@ -233,8 +233,9 @@ LOI_DOI_TAC: dict[str, list[tuple[str, str]]] = {
 # ---------------------------------------------------------------------------
 # Danh mục hàng hoá (kiểu MISA) — đề bài cho soát thuế suất (`core/vat_catalog.py`)
 # ---------------------------------------------------------------------------
-# Mọi mã đều để cờ "Chưa xác định" như file của khách pilot. Mỗi mã nhắm một kết luận; "mỡ bò" và "ắc quy" cố ý là mã bảng tra không kết luận
-# được (mỡ bò vừa là mỡ công nghiệp vừa là mỡ động vật, bảng tra không đoán). Đáp án là ĐỀ XUẤT của bảng tra, chưa kế toán nào xác nhận.
+# Mọi mã đều để cờ "Chưa xác định" như file của khách pilot. Mỗi mã nhắm một kết luận; "mỡ bò", "ắc quy" và hai phụ tùng ("lọc nhớt", "phễu rót dầu")
+# cố ý là mã bảng tra không kết luận được (mỡ bò vừa là mỡ công nghiệp vừa là mỡ động vật; phụ tùng có chữ "nhớt" nhưng không phải dầu mỡ).
+# Đáp án là ĐỀ XUẤT của bảng tra, chưa kế toán nào xác nhận.
 
 DANH_MUC: list[tuple[str, str, str]] = [
     ("DN-CF4-200", "Dầu động cơ Diesel CF-4 15W40 phuy 200L", "8%"),
@@ -247,6 +248,8 @@ DANH_MUC: list[tuple[str, str, str]] = [
     ("DV-BH-01", "Phí bảo hiểm hàng hoá", "10%"),
     ("MO-EP2-15", "Mỡ bò chịu nhiệt EP2 xô 15kg", "?"),
     ("PK-AQ-12", "Ắc quy 12V 70Ah", "?"),
+    ("PK-LOC-01", "Lọc nhớt động cơ diesel", "?"),
+    ("PK-PHEU-1", "Phễu rót dầu nhớt", "?"),
 ]
 
 
