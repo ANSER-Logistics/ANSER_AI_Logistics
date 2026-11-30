@@ -24,6 +24,8 @@ GIỚI HẠN PHẢI BIẾT
     không đưa địa chỉ cho người khác, tắt khi xong; không dùng làm chỗ phục vụ khách (AGENTS.md §3.1).
   - CHỈ dữ liệu HƯ CẤU (R2): câu hỏi, ảnh và tài liệu đi qua đường hầm của bên thứ ba.
   - Token sinh ngẫu nhiên mỗi phiên, chỉ nằm trong bộ nhớ notebook và ô kết quả; không ghi vào Drive. Đừng chia sẻ notebook còn kèm kết quả chạy.
+  - Đường hầm CHỈ mở khi mọi bước bắt buộc đạt và `/openapi.json`, `/docs`, `/redoc` đều trả 404; trượt thì ghi báo cáo, tắt server, dừng.
+  - Chỉ tắt tiến trình do chính script này tạo (sổ `tien_trinh.json` trong thư mục kết quả). GPU hay cổng đang bị tiến trình khác giữ thì báo và dừng.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -52,6 +55,7 @@ if not (REPO / "src").is_dir():       # chạy từ bản clone khác (hoặc te
     REPO = Path(__file__).resolve().parent.parent
     sys.path.insert(0, str(REPO))
 
+from offline_training.demo_brain_khong_tai_lieu import TRANG_TAI_LIEU  # noqa: E402
 from offline_training.kiem_tich_hop_body import (  # noqa: E402
     BO_QUA,
     CANH_BAO,
@@ -76,6 +80,8 @@ from sample_data.make_sample_data import (  # noqa: E402
 DRIVE = Path(os.getenv("ANSER_DRIVE_DIR", "/content/drive/MyDrive/ANSER_AI_Logistics"))
 THU_MUC_MODEL = Path(os.getenv("ANSER_MODELS_DIR", "/content/models"))
 RA = Path(os.getenv("ANSER_DEMO_KQ", "/content/demo_kq"))
+SO_TIEN_TRINH = "tien_trinh.json"    # trong RA: những tiến trình bộ demo đã bật
+PROC = Path("/proc")
 BAN_VLLM = "0.11.2"
 GPU_TOI_THIEU_MIB = 22_000      # đủ cho cả text lẫn vision (L4 22,5 GB, A100)
 GPU_CHI_CHU_MIB = 14_000        # T4 15 GB: chỉ text, không đọc ảnh
@@ -294,31 +300,96 @@ def duoi_log(p: Path, n: int = 3000) -> str:
         return "(không đọc được log)"
 
 
+def moc_khoi_dong(pid: int) -> Optional[str]:
+    """Mốc khởi động của tiến trình (cột 22 của /proc/<pid>/stat); None nếu tiến trình không còn. Mã PID được dùng lại thì mốc khác."""
+    try:
+        return (PROC / str(pid) / "stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def doc_so() -> list[dict[str, Any]]:
+    try:
+        so = json.loads((RA / SO_TIEN_TRINH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [m for m in so if isinstance(m, dict) and isinstance(m.get("pid"), int)] if isinstance(so, list) else []
+
+
+def ghi_so(ten: str, pid: int) -> None:
+    so = doc_so() + [{"ten": ten, "pid": pid, "moc": moc_khoi_dong(pid)}]
+    (RA / SO_TIEN_TRINH).write_text(json.dumps(so), encoding="utf-8")
+
+
+def nhom_cua_demo() -> set[int]:
+    """Mã nhóm tiến trình do bộ demo tạo (`start_new_session`: mã nhóm = PID tiến trình đầu). Đầu nhóm đã thoát thì con cháu vẫn giữ mã nhóm; PID đã bị chương trình khác dùng lại thì bỏ."""
+    return {m["pid"] for m in doc_so() if moc_khoi_dong(m["pid"]) in (None, m.get("moc"))}
+
+
+def _nhom(pid: int) -> Optional[int]:
+    """Mã nhóm của một tiến trình đang sống; None nếu không còn."""
+    getpgid = getattr(os, "getpgid", None)        # chỉ có trên Linux
+    if getpgid is None:
+        return None
+    try:
+        return int(getpgid(pid))
+    except (ProcessLookupError, PermissionError):
+        return None
+
+
 def tat_tien_trinh_cu() -> None:
-    for mau in ("uvicorn src.api.main:app", "vllm serve", "cloudflared tunnel", "nvidia-smi --query-gpu=memory.used"):
-        subprocess.run(["pkill", "-f", mau])
+    """Chỉ tắt nhóm tiến trình do chính bộ demo tạo ở lần chạy trước; không tìm theo tên lệnh (dễ trúng tác vụ khác)."""
+    killpg = getattr(os, "killpg", None)
+    if killpg is None:
+        return
+    for nhom in nhom_cua_demo():
+        try:
+            killpg(nhom, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 def don_cu() -> None:
-    """Tắt server của lần chạy trước. vLLM sinh tiến trình engine riêng, nên giết cả PID mà nvidia-smi còn thấy giữ VRAM (bat_lai_brain.py, phiên 23/08)."""
+    """Tắt server của lần chạy trước và đợi nó nhả VRAM (vLLM sinh tiến trình engine riêng, cùng nhóm). Tiến trình khác đang giữ GPU thì báo, KHÔNG tắt."""
     tat_tien_trinh_cu()
+    nhom = nhom_cua_demo()
     for _ in range(30):
         r = subprocess.run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"], capture_output=True, text=True)
         pids = [int(x) for x in r.stdout.split() if x.isdigit() and int(x) != os.getpid()]
         if not pids:
             return
+        la = [p for p in pids if (g := _nhom(p)) is not None and g not in nhom]
+        if la:
+            raise RuntimeError(f"GPU đang có tiến trình không do bộ demo tạo (PID {', '.join(map(str, la))}): không tự tắt. "
+                               "Tắt chúng, hoặc Runtime > Disconnect and delete runtime, rồi chạy lại ô.")
         for pid in pids:
-            try:
-                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-            except (ProcessLookupError, PermissionError):
-                pass
+            if _nhom(pid) in nhom:
+                try:
+                    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                except (ProcessLookupError, PermissionError):
+                    pass
         time.sleep(2)
-    raise RuntimeError("GPU vẫn bị giữ: Runtime > Restart runtime rồi chạy lại ô.")
+    raise RuntimeError("GPU vẫn bị giữ: Runtime > Disconnect and delete runtime rồi chạy lại ô.")
+
+
+def doi_cong_trong(cong: int, giay: float = 30.0) -> None:
+    """Đợi cổng trống trước khi bật server: nếu không, phép chờ /health sẽ trả lời bằng server của người khác đang nghe ở cổng đó."""
+    het = time.time() + giay
+    while True:
+        with socket.socket() as s:
+            s.settimeout(1.0)
+            if s.connect_ex(("127.0.0.1", cong)) != 0:
+                return
+        if time.time() >= het:
+            raise RuntimeError(f"cổng {cong} đang có tiến trình khác nghe: không tự tắt. Tắt nó, hoặc Runtime > Disconnect and delete runtime, rồi chạy lại ô.")
+        time.sleep(1)
 
 
 def bat(ten: str, lenh: list[str], env: Optional[Mapping[str, str]] = None) -> subprocess.Popen:
     log = open(RA / f"{ten}.log", "w", encoding="utf-8")  # noqa: SIM115 — sống cùng tiến trình
-    return subprocess.Popen(lenh, stdout=log, stderr=subprocess.STDOUT, cwd=str(REPO), env=dict(env) if env else None, start_new_session=True)
+    p = subprocess.Popen(lenh, stdout=log, stderr=subprocess.STDOUT, cwd=str(REPO), env=dict(env) if env else None, start_new_session=True)
+    ghi_so(ten, p.pid)
+    return p
 
 
 def cho_health(ten: str, cong: int, proc: subprocess.Popen, giay: int) -> float:
@@ -526,11 +597,25 @@ def giu_phien(b: Brain, procs: Mapping[str, subprocess.Popen], nhip: int = 60) -
         tat(procs)
 
 
+def trang_tai_lieu_chua_tat(url: str) -> list[str]:
+    """Trang tự sinh của Brain không đi qua kiểm token: trước khi mở đường hầm, cả ba phải trả 404. Hỏi không được cũng tính là chưa tắt."""
+    khach = Brain(url, "")
+    return [d for d in TRANG_TAI_LIEU if khach.goi("GET", d, han=10.0)[0] != 404]
+
+
 def hoan_tat(b: Brain, token: str, procs: dict[str, subprocess.Popen], tt: dict[str, Any], t_dau: float, hang: list[dict[str, Any]]) -> None:
-    """Phần chung của mọi chế độ: in bảng, mở đường hầm, ghi báo cáo, in thông tin nối rồi giữ phiên."""
+    """Phần chung của mọi chế độ: in bảng; đạt thì mở đường hầm, ghi báo cáo, in thông tin nối rồi giữ phiên; trượt thì ghi báo cáo và dừng."""
     ma_kl, kl = ket_luan(hang)
     in_bang(hang, kl)
     tt.update({"hang": hang, "ket_luan": kl, "ma": ma_kl})
+    mo = trang_tai_lieu_chua_tat(b.url)
+    if ma_kl != 0 or mo:
+        ly_do = ([f"có bước bắt buộc trượt ({kl})"] if ma_kl != 0 else []) + ([f"trang không cần token còn mở: {', '.join(mo)}"] if mo else [])
+        tt["khong_mo_ham"] = "; ".join(ly_do)
+        noi = ghi_bao_cao(tt)
+        print(f"\nKHÔNG MỞ ĐƯỜNG HẦM: {tt['khong_mo_ham']}. Báo cáo trên Drive: {noi}")
+        tat(procs)
+        return
     print("Mở đường hầm…")
     url = mo_ham(CONG_BRAIN, procs)
     tt["may_ham"] = urllib.parse.urlparse(url).hostname
@@ -554,8 +639,14 @@ def token_phien() -> str:
     return token
 
 
-def bat_brain(env: Mapping[str, str], token: str, procs: dict[str, subprocess.Popen]) -> Brain:
-    procs["brain"] = bat("brain", [sys.executable, "-m", "uvicorn", "src.api.main:app", "--host", "127.0.0.1", "--port", str(CONG_BRAIN)], env)
+def lenh_brain(khong_tai_lieu: bool) -> list[str]:
+    ung_dung = ["--factory", "offline_training.demo_brain_khong_tai_lieu:tao_app"] if khong_tai_lieu else ["src.api.main:app"]
+    return [sys.executable, "-m", "uvicorn", *ung_dung, "--host", "127.0.0.1", "--port", str(CONG_BRAIN)]
+
+
+def bat_brain(env: Mapping[str, str], token: str, procs: dict[str, subprocess.Popen], khong_tai_lieu: bool = False) -> Brain:
+    doi_cong_trong(CONG_BRAIN)
+    procs["brain"] = bat("brain", lenh_brain(khong_tai_lieu), env)
     cho_health("brain", CONG_BRAIN, procs["brain"], 600)
     return Brain(f"http://127.0.0.1:{CONG_BRAIN}", token, han=120.0)
 
@@ -570,7 +661,7 @@ def chay_khong_model(tt: dict[str, Any], t_dau: float) -> None:
         print("[2/3] Bật Brain")
         tat_tien_trinh_cu()
         token = token_phien()
-        b = bat_brain(env_brain_khong_model(os.environ, token, REPO), token, procs)
+        b = bat_brain(env_brain_khong_model(os.environ, token, REPO), token, procs, khong_tai_lieu=True)
         print("[3/3] Tự thử")
         hoan_tat(b, token, procs, tt, t_dau, chay_kiem(b, "default", can_model=False, bo_chat=False, han_chat_s=60.0))
     except Exception as e:  # noqa: BLE001 — `%run` làm hỏng traceback khi ném SystemExit; in rõ rồi dừng
@@ -620,6 +711,7 @@ def main() -> None:
         don_cu()
         procs["vram"] = bat("vram", ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-l", "1"])    # lấy mẫu suốt phiên
         for m in may_chu:
+            doi_cong_trong(m.cong)
             procs[m.ten] = bat(m.ten, lenh_vllm(m, thu_muc[m.ten]))
             print(f"      {m.ten} sẵn sàng sau {cho_health(m.ten, m.cong, procs[m.ten], 1200):.0f}s")
         print("[4/6] Bật Brain")

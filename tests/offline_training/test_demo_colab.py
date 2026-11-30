@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import socket
+import subprocess
+import sys
 import urllib.request
 from email.parser import BytesParser
 from email.policy import default as chinh_sach
@@ -222,3 +226,126 @@ def test_multipart_mang_truong_form_cua_kho_tri_thuc(monkeypatch: pytest.MonkeyP
     assert phan["workspace_id"].get_payload().strip() == "default"
     assert phan["file"].get_filename() == "quy_che.txt"
     assert phan["file"].get_payload(decode=True) == QUY_CHE.encode()
+
+
+# ---------------------------------------------------------------------------
+# Chỉ đụng tiến trình của mình; chỉ mở đường hầm khi đạt (review #288)
+# ---------------------------------------------------------------------------
+def _gia_gpu(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cac_luot: list[str], nhom: dict[int, int], moc: dict[int, str]) -> list[tuple[str, int]]:
+    """Một nhóm do demo tạo (đầu nhóm PID 100, mốc "5"); `nvidia-smi` trả lần lượt `cac_luot`."""
+    monkeypatch.setattr(dc, "RA", tmp_path)
+    (tmp_path / dc.SO_TIEN_TRINH).write_text(json.dumps([{"ten": "anser-v5", "pid": 100, "moc": "5"}]), encoding="utf-8")
+    luot = iter(cac_luot)
+
+    def chay(lenh: list[str], **kw: object) -> subprocess.CompletedProcess:
+        assert lenh[0] == "nvidia-smi", f"không được gọi lệnh khác: {lenh}"
+        return subprocess.CompletedProcess(lenh, 0, stdout=next(luot), stderr="")
+
+    da_giet: list[tuple[str, int]] = []
+    monkeypatch.setattr(dc.subprocess, "run", chay)
+    monkeypatch.setattr(dc, "moc_khoi_dong", moc.get)
+    monkeypatch.setattr(dc, "_nhom", nhom.get)
+    monkeypatch.setattr(dc.os, "kill", lambda pid, sig: da_giet.append(("kill", pid)))
+    monkeypatch.setattr(dc.os, "killpg", lambda g, sig: da_giet.append(("killpg", g)), raising=False)
+    monkeypatch.setattr(dc.time, "sleep", lambda s: None)
+    return da_giet
+
+
+def test_tien_trinh_khac_giu_gpu_thi_bao_chu_khong_tat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    da_giet = _gia_gpu(monkeypatch, tmp_path, ["111\n222\n"], nhom={111: 100, 222: 222}, moc={})
+    with pytest.raises(RuntimeError, match="222"):
+        dc.don_cu()
+    assert da_giet == [("killpg", 100)]        # chỉ nhóm của demo; không PID nào bị giết
+
+
+def test_don_cu_tat_dung_tien_trinh_con_cua_demo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    da_giet = _gia_gpu(monkeypatch, tmp_path, ["111\n", ""], nhom={111: 100}, moc={})
+    dc.don_cu()
+    assert da_giet == [("killpg", 100), ("kill", 111)]
+
+
+def test_pid_da_bi_chuong_trinh_khac_dung_lai_thi_khong_dung_vao(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    da_giet = _gia_gpu(monkeypatch, tmp_path, ["100\n"], nhom={100: 100}, moc={100: "9"})
+    with pytest.raises(RuntimeError, match="100"):
+        dc.don_cu()
+    assert da_giet == []
+
+
+def test_pid_nvidia_con_thay_nhung_da_thoat_thi_chi_doi(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    da_giet = _gia_gpu(monkeypatch, tmp_path, ["333\n", ""], nhom={}, moc={})
+    dc.don_cu()
+    assert da_giet == [("killpg", 100)]
+
+
+def test_moc_khoi_dong_doc_cot_22_ke_ca_ten_co_ngoac(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "100").mkdir()
+    cot = ["S", "1", "100", "100", "0", "-1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "20", "0", "1", "0", "98765", "0"]
+    (tmp_path / "100" / "stat").write_text("100 (vllm (worker) x) " + " ".join(cot), encoding="utf-8")
+    monkeypatch.setattr(dc, "PROC", tmp_path)
+    assert dc.moc_khoi_dong(100) == "98765"
+    assert dc.moc_khoi_dong(101) is None
+
+
+def test_cong_dang_ban_thi_khong_bat_server_de_len(tmp_path: Path) -> None:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        cong = s.getsockname()[1]
+        with pytest.raises(RuntimeError, match=str(cong)):
+            dc.doi_cong_trong(cong, giay=0)
+    dc.doi_cong_trong(cong, giay=0)
+
+
+def _buoc(trang_thai: str, bat_buoc: bool = True) -> dict:
+    return {"ten": "tu_choi_khong_token", "trang_thai": trang_thai, "bat_buoc": bat_buoc, "chi_tiet": "x", "giay": 0.0}
+
+
+@pytest.mark.parametrize("hang, trang_mo, mo_ham", [
+    ([_buoc(DAT)], [], True),
+    ([_buoc(DAT), _buoc(TRUOT, bat_buoc=False)], [], True),
+    ([_buoc(DAT), _buoc(TRUOT)], [], False),
+    ([_buoc(DAT)], ["/openapi.json"], False),
+])
+def test_chi_mo_duong_ham_khi_buoc_bat_buoc_dat_va_trang_tai_lieu_da_tat(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hang: list, trang_mo: list, mo_ham: bool) -> None:
+    goi: list[str] = []
+    tt: dict = {}
+    monkeypatch.setattr(dc, "trang_tai_lieu_chua_tat", lambda url: trang_mo)
+    monkeypatch.setattr(dc, "mo_ham", lambda cong, procs: goi.append("ham") or "https://x.trycloudflare.com")
+    monkeypatch.setattr(dc.Brain, "goi", lambda self, *a, **k: (200, {}))
+    monkeypatch.setattr(dc, "ghi_bao_cao", lambda t: goi.append("bao_cao"))
+    monkeypatch.setattr(dc, "tat", lambda procs: goi.append("tat"))
+    monkeypatch.setenv("DEMO_GIU", "0")
+    dc.hoan_tat(Brain("http://127.0.0.1:8000", TOKEN), TOKEN, {}, tt, 0.0, hang)
+    in_ra = capsys.readouterr().out
+    if mo_ham:
+        assert goi == ["ham", "bao_cao"] and TOKEN in in_ra
+    else:
+        assert goi == ["bao_cao", "tat"] and tt["khong_mo_ham"] and TOKEN not in in_ra
+
+
+def test_trang_tai_lieu_hoi_khong_kem_token_va_hoi_khong_duoc_cung_la_chua_tat(monkeypatch: pytest.MonkeyPatch) -> None:
+    tra = {"/openapi.json": 200, "/docs": 404, "/redoc": 0}
+
+    def gia(self: Brain, method: str, duong: str, **kw: object) -> tuple[int, str]:
+        assert self.token == ""
+        return tra[duong], ""
+
+    monkeypatch.setattr(dc.Brain, "goi", gia)
+    assert dc.trang_tai_lieu_chua_tat("http://127.0.0.1:8000") == ["/openapi.json", "/redoc"]
+
+
+def test_brain_khong_model_chay_ban_da_go_trang_tai_lieu() -> None:
+    assert dc.lenh_brain(True)[3:5] == ["--factory", "offline_training.demo_brain_khong_tai_lieu:tao_app"]
+    assert "src.api.main:app" in dc.lenh_brain(False)
+    # Chạy tiến trình riêng: `tao_app` gỡ route ngay trên đối tượng app dùng chung.
+    ma = ("from fastapi.testclient import TestClient\n"
+          "from src.api.main import app\n"
+          "from offline_training.demo_brain_khong_tai_lieu import TRANG_TAI_LIEU, tao_app\n"
+          "truoc = [TestClient(app).get(d).status_code for d in TRANG_TAI_LIEU]\n"
+          "c = TestClient(tao_app())\n"
+          "print(truoc, [c.get(d).status_code for d in TRANG_TAI_LIEU], c.get('/docs/oauth2-redirect').status_code, c.post('/tools/vat', json={}).status_code, c.get('/health').status_code)\n")
+    goc = Path(__file__).resolve().parents[2]
+    r = subprocess.run([sys.executable, "-c", ma], capture_output=True, encoding="utf-8", env=dc.env_brain_khong_model(os.environ, TOKEN, goc), cwd=goc, timeout=180)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert r.stdout.strip().splitlines()[-1] == "[200, 200, 200] [404, 404, 404] 404 401 200"

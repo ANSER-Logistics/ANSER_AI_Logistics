@@ -56,6 +56,8 @@ Máy này **không nạp model nào** (hết bộ nhớ). Brain, hai mô hình v
    Hai bộ kiểm cuối chạy chế độ có model (`--can-model`, `--co-model`): chat phải do model trả lời, ảnh hoá đơn và tài liệu phải đạt.
 4. Xong demo: bấm dừng ô Colab (đóng hầm, tắt server, khỏi tốn compute unit).
 
+**Khi nào ô không in địa chỉ.** Một bước tự thử bắt buộc trượt, hoặc `/openapi.json`, `/docs`, `/redoc` của Brain chưa trả 404, thì ô ghi báo cáo, tắt server và dừng, không mở đường hầm. Ô chỉ tắt tiến trình do chính nó đã bật; GPU hay cổng đang bị tiến trình khác giữ thì ô báo mã tiến trình rồi dừng.
+
 **Giới hạn của cách này.** Colab dành cho tính toán tương tác; [FAQ](https://research.google.com/colaboratory/faq.html) cấm "web service offerings not related to interactive compute" và "connecting to remote proxies" (đọc 28/11/2026). Chỉ dùng để thử và demo do chính mình điều khiển, không đưa địa chỉ cho khách, tắt khi xong; Colab có thể ngắt phiên bất cứ lúc nào (khi đó bật lại demo không có `-BrainColab` để còn phần tính bằng mã). **Chỉ dữ liệu hư cấu**: câu hỏi, ảnh và tài liệu đi qua đường hầm của bên thứ ba. Phục vụ khách thật vẫn là máy có GPU riêng (`deploy/`).
 
 ## Không lấy được GPU: Brain trên Colab, không mô hình
