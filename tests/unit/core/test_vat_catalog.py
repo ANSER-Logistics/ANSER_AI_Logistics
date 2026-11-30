@@ -157,6 +157,32 @@ def test_khong_khop_quy_tac_nao_thi_tra_chua_xac_dinh(ten):
     assert not kq.chac_chan
 
 
+@pytest.mark.parametrize("ten", [
+    "Lọc nhớt xe máy", "Bộ lọc dầu thuỷ lực", "Lõi lọc nhớt Sakura C-1112", "Phễu rót dầu nhớt", "Ống dẫn dầu thuỷ lực phi 21",
+    "Đồng hồ đo dầu nhớt", "Phớt dầu hộp số", "Khăn lau nhớt", "Lọc xăng", "Đầu nối ống dầu", "Dụng cụ mở lọc nhớt", "Khay hứng nhớt",
+    "Bơm mỡ bằng tay 500cc", "Máy bơm mỡ khí nén", "Gioăng nắp dầu",
+])
+def test_phu_tung_dung_cu_khong_nhan_ket_luan_cua_dau_mo(ten):
+    """
+    Đo 30/11/2026: "Lọc nhớt", "Phễu rót dầu nhớt", "Ống dẫn dầu"… trả 8% với căn cứ "dầu mỡ bôi trơn" chỉ vì tên có chữ nhớt hay dầu.
+    Con số có thể đúng, căn cứ thì sai, và đoán 8% cho mã đáng 10% là bị truy thu.
+    """
+    kq = phan_loai_thue_suat(ten)
+    assert kq.ket_luan == CHUA_XAC_DINH and not kq.chac_chan
+    assert "Phụ tùng" in kq.can_cu and "bôi trơn" not in kq.can_cu
+
+
+@pytest.mark.parametrize("ten", [
+    "Dầu rửa lọc nhớt", "Dầu bơm chân không", "Mỡ bơm đa dụng", "Phụ gia súc rửa nhớt", "Dầu phanh DOT4", "Nhớt Castrol 4T",
+])
+def test_dau_mo_va_hoa_chat_co_chu_cua_phu_tung_van_duoc_giam(ten):
+    assert phan_loai_thue_suat(ten).ket_luan == DUOC_GIAM
+
+
+def test_phu_tung_bang_kim_loai_van_theo_nhom_loai_tru():
+    assert phan_loai_thue_suat("Ống thép dẫn dầu").ket_luan == KHONG_GIAM
+
+
 def test_chua_xac_dinh_la_mac_dinh_chu_khong_phai_loi():
     assert phan_loai_thue_suat("Một mặt hàng hoàn toàn lạ").ket_luan == CHUA_XAC_DINH
 

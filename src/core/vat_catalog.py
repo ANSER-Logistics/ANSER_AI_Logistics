@@ -173,6 +173,14 @@ _DUOC_GIAM: tuple[tuple[str, str], ...] = (
 # Không phải hàng hoá dịch vụ bán ra — không có thuế suất để bàn.
 _KHONG_PHAI_HANG_HOA = re.compile(r"^(chi phi|cp )|^(chiet khau|giam gia)\b")
 
+# Phụ tùng, dụng cụ đi kèm dầu mỡ: tên có chữ "nhớt", "dầu" hay "xăng" nhưng KHÔNG phải dầu mỡ bôi trơn ("lọc nhớt", "phễu rót dầu nhớt", "ống dẫn dầu").
+# Khớp theo danh từ ĐẦU tên (sau "bộ", "cái", "lõi"…). "đầu nối" bỏ dấu thành "dau noi", trùng chữ "dầu", nên phải nêu riêng.
+# Thuế suất của chúng tuỳ vật liệu và mã ngành, bảng tra không kết luận.
+_PHU_KIEN = re.compile(
+    r"^(?:(?:bo|cai|chiec|cap|loi)\s+)*(?:loc|pheu|bom|may bom|sung bom|binh bom|ong|voi|khay|dong ho|cam bien|gioang|ron|phot|nap|"
+    r"que tham|que do|dung cu|thiet bi|khan|ca dong|dau noi)\b")
+_CAN_CU_PHU_KIEN = "Phụ tùng hoặc dụng cụ, không phải dầu mỡ: thuế suất tuỳ vật liệu và mã ngành sản phẩm, kế toán xác nhận"
+
 _LOAI_TRU_C = tuple((re.compile(p), c) for p, c in _LOAI_TRU)
 _DUOC_GIAM_C = tuple((re.compile(p), c) for p, c in _DUOC_GIAM)
 
@@ -192,6 +200,8 @@ def phan_loai_thue_suat(ten: str, nhom: str = "") -> KetLuanThue:
     for rx, can_cu in _LOAI_TRU_C:
         if (m := rx.search(text)):
             return KetLuanThue(KHONG_GIAM, f"{can_cu} ({CAN_CU_CHUNG})", m.group(0))
+    if (m := _PHU_KIEN.search(text)):
+        return KetLuanThue(CHUA_XAC_DINH, _CAN_CU_PHU_KIEN, m.group(0))
     for rx, can_cu in _DUOC_GIAM_C:
         if (m := rx.search(text)):
             return KetLuanThue(DUOC_GIAM, f"{can_cu} ({CAN_CU_CHUNG})", m.group(0))
