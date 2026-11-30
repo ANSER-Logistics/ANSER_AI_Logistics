@@ -12,6 +12,7 @@ import pytest
 from sample_data.make_sample_data import CONG_TY_MAU, hoa_don_xml
 from src.core.hoa_don_dien_tu import (
     TOI_DA_DONG,
+    TOI_DA_MUC_BANG,
     doc_hoa_don_xml,
     doc_thue_suat,
     doc_va_kiem,
@@ -319,3 +320,12 @@ def test_danh_muc_lon_trung_lap_van_nhanh():
     dau = time.perf_counter()
     assert {m["status"] for m in khop_hang(dong, kho, "mua")} == {"none"}
     assert time.perf_counter() - dau < 5
+
+
+@pytest.mark.parametrize("bao, muc", [("THTTLTSuat", "LTSuat"), ("DSLPhi", "LPhi")])
+def test_bang_thue_va_bang_phi_co_tran(bao, muc):
+    nhieu = f"<{muc}/>" * (TOI_DA_MUC_BANG + 1)
+    du = f"<HDon><DLHDon><TTChung/><NDHDon><TToan><{bao}>{nhieu}</{bao}></TToan></NDHDon></DLHDon></HDon>".encode()
+    with pytest.raises(ValueError, match="vượt trần"):
+        doc_hoa_don_xml(du)
+    doc_hoa_don_xml(du.replace(f"<{muc}/>".encode(), b"", 1))      # đúng bằng trần thì đọc được
