@@ -91,39 +91,42 @@ def test_khong_doc_duoc_ngay_hieu_luc_thi_noi_chua_doc_duoc(tmp_path, capsys, ch
 def test_tep_trang_thai_hong_thi_dung_va_khong_ghi_de(tmp_path, monkeypatch, capsys, noi_dung):
     tep = tmp_path / "tt.json"
     tep.write_text(noi_dung, encoding="utf-8")
-    monkeypatch.setattr(td, "tai_trang", lambda url: pytest.fail("không được tải khi trạng thái hỏng"))
+    monkeypatch.setattr(td.tdvb.urllib.request, "urlopen", lambda *a, **k: pytest.fail("không được tải khi trạng thái hỏng"))
     assert td.main(["--trang-thai", str(tep)]) == 2
     assert tep.read_text(encoding="utf-8") == noi_dung and "không ghi trạng thái" in capsys.readouterr().err
 
 
-class _PhanHoi:
-    def __init__(self, url: str, du: bytes):
-        self.url, self.du = url, du
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return False
-
-    def geturl(self):
-        return self.url
-
-    def read(self, n):
-        return self.du[:n]
-
-
-@pytest.mark.parametrize("url, du", [("https://dang-nhap.example/", b"x"), ("http://vanban.chinhphu.vn/", b"x"), ("https://evilchinhphu.vn/", b"x"),
-                                     ("https://vanban.chinhphu.vn/", b"x" * (td.TOI_DA_BYTE + 1))],
-                         ids=["mien-la", "khong-https", "mien-gia", "qua-lon"])
-def test_tai_trang_tu_choi_chuyen_huong_la_va_trang_qua_lon(monkeypatch, url, du):
-    monkeypatch.setattr(td.urllib.request, "urlopen", lambda *a, **k: _PhanHoi(url, du))
-    with pytest.raises(ValueError):
-        td.tai_trang(nvb.GOC[nvb.CONG_VAN_BAN])
-
-
 def test_qua_so_trang_chi_tiet_thi_noi_chua_doc_chu_khong_im(tmp_path, capsys):
-    nhieu = [(f"{i}/2099/TT-BTC", "30/11/2026", "Thuế", 100 + i) for i in range(td.TOI_DA_CHI_TIET + 2)]
+    nhieu = [(f"{i}/2099/TT-BTC", "30/11/2026", "Thuế", 100 + i) for i in range(td.tdvb.TOI_DA_CHI_TIET + 2)]
     chay(tmp_path / "tt.json", cong=trang_cong(nhieu), bao=rss([]))
     ra = capsys.readouterr().out
-    assert ra.count("| hiệu lực 2027-01-15") == td.TOI_DA_CHI_TIET and ra.count("CHƯA ĐỌC ĐƯỢC") == 2
+    assert ra.count("| hiệu lực 2027-01-15") == td.tdvb.TOI_DA_CHI_TIET and ra.count("CHƯA ĐỌC ĐƯỢC") == 2
+
+
+def test_bao_cao_chi_ghi_khi_co_dieu_can_bao(tmp_path):
+    tep, bc = tmp_path / "tt.json", tmp_path / "bc.md"
+    td.chay(tep, tai=gia(), bay_gio=BAY_GIO, nghi=0, bao_cao=bc)
+    assert "Lập mốc lần đầu" in bc.read_text(encoding="utf-8")
+    td.chay(tep, tai=gia(), bay_gio=BAY_GIO, nghi=0, bao_cao=bc)
+    assert not bc.exists(), "không có gì mới thì không để lại báo cáo của lượt trước"
+    td.chay(tep, tai=gia(cong=trang_cong([MOI, *MAC_DINH])), bay_gio=BAY_GIO, nghi=0, bao_cao=bc)
+    noi_dung = bc.read_text(encoding="utf-8")
+    assert "1 văn bản mới" in noi_dung and "13/2099/NĐ-CP" in noi_dung and "docid=4" in noi_dung and "KHÔNG có nghĩa" in noi_dung
+    assert td.chay(tep, tai=gia(cong=OSError("hỏng")), bay_gio=BAY_GIO, nghi=0, bao_cao=bc) == 2
+    assert "CẢNH BÁO" in bc.read_text(encoding="utf-8")
+
+
+def test_chu_tu_trang_ngoai_khong_nhac_ten_hay_chen_the(tmp_path):
+    tep, bc = tmp_path / "tt.json", tmp_path / "bc.md"
+    xau = ("14/2099/TT-BTC", "30/11/2026", "Thuế @PCBoiz &lt;img src=x&gt; [bấm](http://xau.example) `ma` #1", 6)
+    td.chay(tep, tai=gia(), bay_gio=BAY_GIO, nghi=0, bao_cao=bc)
+    td.chay(tep, tai=gia(cong=trang_cong([xau, *MAC_DINH])), bay_gio=BAY_GIO, nghi=0, bao_cao=bc)
+    noi_dung = bc.read_text(encoding="utf-8")
+    assert "@" not in noi_dung and "<img" not in noi_dung and "](" not in noi_dung and "`" not in noi_dung and "#1" not in noi_dung
+
+
+def test_bao_cao_qua_dai_thi_cat_va_noi_ra():
+    v = nvb.VanBan(nvb.CONG_VAN_BAN, "1/2099/X", dt.date(2026, 11, 30), "x" * 2000, "https://vanban.chinhphu.vn/?docid=1")
+    ra = td.bao_cao_markdown("đầu", [], [(v, "")] * 100)
+    assert len(ra) <= td.TOI_DA_KY_TU_BAO_CAO and "văn bản không chép vào đây" in ra
+

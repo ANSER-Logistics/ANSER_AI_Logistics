@@ -1,12 +1,12 @@
 """
 offline_training/theo_doi_van_ban.py — hỏi hai nguồn công khai "có văn bản nào mới", và nói to khi không hỏi được.
 
-    python offline_training/theo_doi_van_ban.py --trang-thai ~/theo_doi_van_ban.json
+    python offline_training/theo_doi_van_ban.py --trang-thai ~/theo_doi_van_ban.json [--bao-cao bao_cao.md]
 
 Mã thoát 0: cả hai nguồn đọc được và đáng tin. Mã thoát 2: ít nhất một nguồn KHÔNG đáng tin (bộ lập lịch phải báo người). Văn bản mới in ra trong cả hai
 trường hợp. Tệp trạng thái giữ các văn bản đã thấy và lần đọc tốt gần nhất của từng nguồn; tệp hỏng thì dừng, không ghi đè.
 
-R2: chỉ GET trang công khai, không gửi gì về khách hay người dùng. Chạy máy nào, bao lâu một lần là việc của bộ lập lịch (chưa chọn).
+R2: chỉ GET trang công khai, không gửi gì về khách hay người dùng. Lịch chạy (chốt 30/11/2026): GitHub Actions ở repo tài liệu; chỉ cần thư viện chuẩn.
 Giới hạn của hai nguồn: xem đầu `src/core/nguon_van_ban.py`.
 """
 
@@ -14,41 +14,21 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import http.client
 import json
 import os
 import sys
 import time
-import urllib.request
 from pathlib import Path
-from typing import Callable, Optional
-from urllib.parse import urlsplit
+from typing import Optional
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.core import nguon_van_ban as nvb  # noqa: E402
+from src.core import theo_doi_van_ban as tdvb  # noqa: E402
 
-GIO_VN = dt.timezone(dt.timedelta(hours=7))
-TOI_DA_BYTE = 5 * 1024 * 1024
-TOI_DA_CHI_TIET = 20      # mỗi lượt chỉ mở ngần này trang chi tiết để hỏi ngày hiệu lực: không dồn tải lên trang công
-MIEN = ".chinhphu.vn"
-LOI_TAI = (OSError, ValueError, http.client.HTTPException)      # HTTPException: trang đứt giữa chừng (IncompleteRead) không thuộc OSError
-
-Tai = Callable[[str], bytes]
-
-
-def tai_trang(url: str) -> bytes:
-    """GET một trang của chinhphu.vn qua HTTPS; bị chuyển hướng ra miền khác (cổng đăng nhập mạng, trang lạ) thì coi là lỗi."""
-    yeu_cau = urllib.request.Request(url, headers={"User-Agent": "legal-watch/0.1"})
-    with urllib.request.urlopen(yeu_cau, timeout=45) as r:  # noqa: S310 — địa chỉ cố định, kiểm miền sau chuyển hướng
-        cuoi = urlsplit(r.geturl())
-        if cuoi.scheme != "https" or not (cuoi.hostname or "").endswith(MIEN):
-            raise ValueError(f"bị chuyển hướng tới {cuoi.hostname!r}")
-        du = r.read(TOI_DA_BYTE + 1)
-    if len(du) > TOI_DA_BYTE:
-        raise ValueError("trang lớn bất thường")
-    return du
+GIO_VN = tdvb.GIO_VN
+TOI_DA_KY_TU_BAO_CAO = 60_000      # bình luận GitHub trần 65.536 ký tự
 
 
 def doc_trang_thai(tep: Path) -> dict:
@@ -67,14 +47,34 @@ def ghi_trang_thai(tep: Path, tt: dict) -> None:
     os.replace(tam, tep)
 
 
-def doc_nguon(nguon: str, tai: Tai) -> tuple[list[nvb.VanBan], int]:
-    du = tai(nvb.GOC[nguon])
-    if nguon == nvb.CONG_VAN_BAN:
-        return nvb.doc_cong_van_ban(du.decode("utf-8-sig", "replace"))
-    return nvb.doc_rss_cong_bao(du)
+def _sach(chu: str) -> str:
+    """Trích yếu và số hiệu là chữ lấy từ trang ngoài: không cho thành lời nhắc tên (@), thẻ HTML hay cú pháp Markdown trong issue."""
+    for cu, moi in (("@", "(a)"), ("<", "("), (">", ")"), ("`", "'"), ("[", "("), ("]", ")"), ("#", "số ")):
+        chu = chu.replace(cu, moi)
+    return " ".join(chu.split())
 
 
-def chay(tep: Path, tai: Tai = tai_trang, bay_gio: Optional[dt.datetime] = None, nghi: float = 1.0) -> int:
+def bao_cao_markdown(dau_de: str, loi: list[str], muc: list[tuple[nvb.VanBan, str]]) -> str:
+    """Bản để dán vào issue. Quá dài thì cắt ở cuối (văn bản có thể liên quan đứng đầu) và NÓI RA còn bao nhiêu văn bản chưa chép."""
+    ra = [f"## {dau_de}", ""]
+    if loi:
+        ra += ["### CẢNH BÁO: nguồn không tin được", *[f"- {_sach(x)}" for x in loi], ""]
+    cuoi = ["", *[f"> {x}" for x in tdvb.LUU_Y]]
+    con_lai = TOI_DA_KY_TU_BAO_CAO - len("\n".join(ra + cuoi))
+    for i, (v, hieu_luc) in enumerate(muc):
+        dong = (f"- {'**Có thể liên quan** · ' if v.co_the_lien_quan else ''}{v.ngay_ban_hanh.isoformat()} · {_sach(v.so_hieu)}{hieu_luc}\n"
+                f"  {_sach(v.trich_yeu)}\n  {v.url}")
+        con_lai -= len(dong) + 1
+        if con_lai < 200:
+            ra.append(f"- … còn {len(muc) - i} văn bản không chép vào đây (quá dài): xem nhật ký lượt chạy hoặc mở trang nguồn.")
+            break
+        ra.append(dong)
+    return "\n".join(ra + cuoi) + "\n"
+
+
+def chay(tep: Path, tai: tdvb.Tai = tdvb.tai_trang, bay_gio: Optional[dt.datetime] = None, nghi: float = 1.0, bao_cao: Optional[Path] = None) -> int:
+    if bao_cao is not None:
+        bao_cao.unlink(missing_ok=True)      # tệp báo cáo chỉ có mặt khi lượt NÀY có điều cần báo
     bay_gio = bay_gio or dt.datetime.now(GIO_VN)
     tt = doc_trang_thai(tep)
     lan_dau = not tt["da_thay"]
@@ -84,9 +84,9 @@ def chay(tep: Path, tai: Tai = tai_trang, bay_gio: Optional[dt.datetime] = None,
     for nguon in (nvb.CONG_VAN_BAN, nvb.CONG_BAO):
         cu = tt["da_thay"].get(nguon, {})
         try:
-            ds, so_hong = doc_nguon(nguon, tai)
+            ds, so_hong = tdvb.doc_nguon(nguon, tai)
             ly_do = nvb.kiem_nguon(nguon, ds, so_hong, cu, bay_gio.date())
-        except LOI_TAI as e:
+        except tdvb.LOI_TAI as e:
             ds, ly_do = [], [f"Không tải hay đọc được: {type(e).__name__}: {e}"]
         if ly_do:
             truoc = tt["doc_tot_gan_nhat"].get(nguon, "chưa lần nào")
@@ -109,23 +109,27 @@ def chay(tep: Path, tai: Tai = tai_trang, bay_gio: Optional[dt.datetime] = None,
     else:
         print(f"Văn bản mới: {len(xep)} (có thể liên quan: {sum(v.co_the_lien_quan for v in xep)})")
     da_hoi = 0
+    muc: list[tuple[nvb.VanBan, str]] = []
     for v in xep:
         hieu_luc = ""
         if v.co_the_lien_quan:
             ngay = None
-            if da_hoi < TOI_DA_CHI_TIET:
+            if da_hoi < tdvb.TOI_DA_CHI_TIET:
                 da_hoi += 1
                 time.sleep(nghi)
-                try:
-                    ngay = nvb.doc_ngay_hieu_luc(tai(v.url).decode("utf-8-sig", "replace"))
-                except LOI_TAI:
-                    ngay = None
+                ngay = tdvb.hoi_ngay_hieu_luc(v.url, tai)
             hieu_luc = f" | hiệu lực {ngay.isoformat()}" if ngay else " | hiệu lực: CHƯA ĐỌC ĐƯỢC, mở văn bản"
+        muc.append((v, hieu_luc))
         nhan = "*" if v.co_the_lien_quan else " "
         print(f"{nhan} {v.ngay_ban_hanh.isoformat()} {v.so_hieu}{hieu_luc}\n    {v.trich_yeu}\n    {v.url}")
     print("Dấu * là gợi ý theo từ khoá, không phải kết luận văn bản áp cho ai. Ngày hiệu lực là ngày chung trang nguồn ghi, từng điều khoản có thể khác.")
     print("Không thấy gì mới KHÔNG có nghĩa là không có quy định mới.")
     sys.stdout.flush()      # in xong mới ghi: hỏng giữa chừng thì lượt sau báo lại
+    if bao_cao is not None and (lan_dau or muc or loi):
+        dau_de = (f"Lập mốc lần đầu (hoặc mất trạng thái cũ), {bay_gio.isoformat(timespec='minutes')}" if lan_dau
+                  else f"{len(muc)} văn bản mới, kiểm lúc {bay_gio.isoformat(timespec='minutes')}")
+        bao_cao.parent.mkdir(parents=True, exist_ok=True)
+        bao_cao.write_text(bao_cao_markdown(dau_de, loi, muc), encoding="utf-8")
     ghi_trang_thai(tep, tt)
     return 2 if loi else 0
 
@@ -133,12 +137,13 @@ def chay(tep: Path, tai: Tai = tai_trang, bay_gio: Optional[dt.datetime] = None,
 def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Báo văn bản mới trên cổng văn bản Chính phủ và Công báo điện tử.")
     p.add_argument("--trang-thai", required=True, type=Path, help="tệp JSON giữ trạng thái giữa các lượt (đặt ngoài repo)")
+    p.add_argument("--bao-cao", type=Path, help="ghi bản Markdown vào tệp này khi có văn bản mới, nguồn lỗi, hoặc lượt lập mốc")
     a = p.parse_args(argv)
     for luong in (sys.stdout, sys.stderr):
         if hasattr(luong, "reconfigure"):
             luong.reconfigure(encoding="utf-8", errors="replace")
     try:
-        return chay(a.trang_thai.expanduser())
+        return chay(a.trang_thai.expanduser(), bao_cao=a.bao_cao)
     except (OSError, ValueError) as e:
         print(f"CẢNH BÁO Dừng, không ghi trạng thái: {type(e).__name__}: {e}", file=sys.stderr)
         return 2

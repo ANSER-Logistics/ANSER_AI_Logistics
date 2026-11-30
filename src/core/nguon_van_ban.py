@@ -1,7 +1,7 @@
 """
 src/core/nguon_van_ban.py — đọc danh sách văn bản mới từ hai nguồn công khai và TỰ BÁO khi không còn tin được.
 
-Hàm thuần, không gọi mạng (tải trang ở `offline_training/theo_doi_van_ban.py`). Không kết luận nghĩa vụ, không tóm tắt: chỉ chép số hiệu, ngày, trích yếu và
+Hàm thuần, không gọi mạng (tải trang ở `theo_doi_van_ban`). Không kết luận nghĩa vụ, không tóm tắt: chỉ chép số hiệu, ngày, trích yếu và
 đường dẫn như nguồn ghi. Người đọc văn bản gốc.
 
 HAI NGUỒN (đo 30/11/2026)
@@ -139,8 +139,9 @@ def doc_cong_van_ban(trang: str) -> tuple[list[VanBan], int]:
     ra, hong = [], 0
     for h in p.cac_hang:
         so, ngay, trich = _gon(h.get("code", "")), _ngay_vn(h.get("issued-date", "")), _gon(h.get("substract", ""))
-        if so and ngay and trich and h.get("url"):
-            ra.append(VanBan(CONG_VAN_BAN, so, ngay, trich, urljoin(GOC[CONG_VAN_BAN], h["url"])))
+        url = urljoin(GOC[CONG_VAN_BAN], h.get("url", ""))
+        if so and ngay and trich and h.get("url") and url.startswith(GOC[CONG_VAN_BAN]):
+            ra.append(VanBan(CONG_VAN_BAN, so, ngay, trich, url))
         else:
             hong += 1
     return ra, hong
