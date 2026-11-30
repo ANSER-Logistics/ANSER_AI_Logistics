@@ -189,6 +189,31 @@ class RuntimeState:
             self.manager = self.manager or ManagerAgent(self.engine, self.memory, kb=self.kb)
             self.coder = self.coder or CoderAgent(self.engine, self.memory)
 
+    async def dung_engine_som(self) -> None:
+        """
+        Lúc khởi động: dựng `ModelEngine` khi nó CHỈ là máy khách HTTP (text ở máy chủ vLLM, vision không nạp trong tiến trình), mất vài mili giây.
+
+        Không làm thế thì `/health` báo `engine_ready: false`, `text_backend: null` cho tới lời gọi AI đầu tiên, thăm dò model (A21) chưa chạy,
+        và giao diện khoá chat theo `engine_ready` thì không ai gửi được câu đầu (Body#44). Cấu hình nạp model trong tiến trình (hàng phút, tốn VRAM)
+        vẫn nạp lười; manager, coder, kho tri thức cũng vậy. Cấu hình sai thì ghi `engine_error` cho `/health`, không chặn khởi động.
+        """
+        url = os.getenv("VLLM_BASE_URL", "").strip()
+        if not url or RUNTIME_PROFILE == "minimal":
+            return
+        try:
+            from src.core.engine import ModelEngine, chon_backend
+
+            _, vision = chon_backend(os.getenv("ENV", "LOCAL"), url, os.getenv("VLLM_VISION_BASE_URL", ""))
+            if vision == "in_process":
+                return
+            async with _model_load_lock:
+                if not self.engine:
+                    self.engine = await asyncio.get_running_loop().run_in_executor(None, ModelEngine)
+        except Exception as exc:
+            self.engine = None
+            self.engine_error = str(exc)
+            logger.error("Engine initialization failed: %s", loai_loi())
+
     async def ensure_text_runtime(self) -> None:
         """Async, lock-guarded model initialization."""
         # Fast path: already loaded — no lock needed

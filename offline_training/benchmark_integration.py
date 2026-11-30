@@ -422,9 +422,9 @@ async def main():
                     "    `!lệnh` kế thừa biến đó, nên chạy lại ô 4.1 rồi ô 4.4."
                 )
 
-            # engine_ready=False ngay sau khi bật server là BÌNH THƯỜNG: model nạp
-            # LƯỜI ở request đầu tiên (`ensure_text_runtime`), `lifespan` không nạp
-            # gì. Warm-up ngay dưới sinh ra để gánh đúng phần nạp đó.
+            # Nạp model TRONG TIẾN TRÌNH thì engine_ready=False ngay sau khi bật server là BÌNH THƯỜNG: model nạp LƯỜI ở request đầu tiên
+            # (`ensure_text_runtime`). Model ở máy chủ vLLM thì True ngay (`dung_engine_som` dựng máy khách), nhưng manager và kho tri thức
+            # vẫn nạp lười. Warm-up ngay dưới sinh ra để gánh đúng phần nạp đó.
             if hs.get("engine_ready") is False:
                 print("  ⓘ engine_ready=False — model chưa nạp. Bình thường ở đây:\n"
                       "    nó nạp ở request ĐẦU TIÊN — warm-up bên dưới sẽ gánh.\n")
