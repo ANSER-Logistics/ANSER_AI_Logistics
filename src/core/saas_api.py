@@ -123,10 +123,49 @@ _KY_CHUA_CO = (
     ("năm", re.compile(r"năm (nay|ngoái|trước|vừa rồi|qua)|cả năm", re.I)),
 )
 
+# Khoảng ngày tự do ("14 ngày qua", "hai tuần", "30 ngày gần nhất") và "từ đầu năm/quý" (#261, 24/11/2026). Trước đó các câu này không khớp luật nào nên rơi về
+# "hôm nay": người dùng hỏi 14 ngày mà nhận con số của MỘT ngày, trôi chảy và sai, không có triệu chứng nào (lỗi mà cả khối này sinh ra để tránh).
+#
+# CHỈ áp khi câu HỎI DOANH SỐ. Hai luật này bắt "<số> <đơn vị thời gian>" nên cũng trúng "bảo hành 12 tháng", "hạn dùng 6 tháng", "giao trong 2 ngày", "mấy ngày nữa về"
+# (Dgsonn và wikiepeidia tái hiện ở PR #269): những câu tra hàng đó phải đi như cũ, không được nhận câu "chưa lấy được doanh số".
+_HOI_DOANH_SO = re.compile(r"doanh\s*(?:số|thu)|\bbán\b|lợi nhuận|\blãi\b|\blời\b", re.I)
+# Số viết bằng chữ: "năm ngày qua" và "5 ngày qua" PHẢI cho cùng một kết quả, nếu không một cách viết nhận số của kỳ khác. "năm" cũng là "năm nay/năm ngoái": luật bên dưới
+# chỉ coi nó là số khi liền ngay sau là ngày/tuần/tháng/quý, còn "năm nay" đã có luật riêng ở `_KY_CHUA_CO`.
+_SO_VIET = r"(?:một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|lăm|rưỡi)"
+_KY_CHUA_CO_KHI_HOI_DOANH_SO = (
+    ("khoảng ngày", re.compile(
+        rf"\b(?:\d+|{_SO_VIET}(?:\s+{_SO_VIET}){{0,2}}|mấy|vài)\s*(?:ngày|tuần|tháng|quý)\b"
+        r"|(?:ngày|tuần|tháng)\s+(?:gần đây|gần nhất|vừa qua)\b", re.I)),
+    # "từ đầu THÁNG/TUẦN" KHÔNG ở đây: `_period_filter` đã cắt từ đầu tháng/tuần tới nay, nên đó là kỳ truy vấn được (xem `_KY_CO`).
+    ("từ đầu kỳ", re.compile(r"từ đầu\s*(?:năm|quý)|đầu (?:năm|quý) đến nay|(?:năm|quý) tới nay", re.I)),
+)
+
+# Mốc lịch CỤ THỂ trong câu hỏi doanh số ("tháng 10", "ngày 15/11", "tuần 45", "năm 2025"). `_period_filter` chỉ cắt hôm nay, từ đầu tuần, từ đầu tháng; không có
+# luật này thì các câu đó rơi về hôm nay, hoặc "từ đầu tháng 10 đến nay" khớp tiền tố "từ đầu tháng" và nhận số của THÁNG NÀY (wikiepeidia, PR #269).
+_THANG_CHU = {"giêng": 1, "một": 1, "hai": 2, "ba": 3, "tư": 4, "bốn": 4, "năm": 5, "sáu": 6, "bảy": 7, "tám": 8, "chín": 9, "mười": 10,
+              "mười một": 11, "mười hai": 12, "chạp": 12}
+_THANG_CU_THE = re.compile(
+    r"\btháng\s*(?P<m>1[0-2]|0?[1-9]|mười\s+(?:một|hai)|giêng|chạp|một|hai|ba|tư|bốn|năm|sáu|bảy|tám|chín|mười)\b(?:\s*(?:/|-|năm)\s*(?P<y>\d{4}))?", re.I)
+_NGAY_CU_THE = (
+    re.compile(r"\b(?:ngày|mùng)\s*(?P<d>\d{1,2})\b(?:\s*(?:/|-|tháng)\s*(?P<m>\d{1,2})\b(?:\s*(?:/|-|năm)\s*(?P<y>\d{4}))?)?", re.I),
+    re.compile(r"\b(?:từ|đến|tới|hôm)\s+(?P<d>\d{1,2})\s*[/-]\s*(?P<m>\d{1,2})\b(?:\s*[/-]\s*(?P<y>\d{4}))?", re.I),
+    # Không có chữ dẫn: chỉ nhận khi một vế từ hai chữ số ("15/11", "1/11"), để "1/2 phuy" không bị đọc thành ngày.
+    re.compile(r"(?<![\w/])(?P<d>[12]\d|3[01]|0?[1-9](?=/1[0-2]\b))/(?P<m>1[0-2]|0?[1-9])(?:/(?P<y>\d{4}))?(?![\w/])", re.I),
+)
+_TUAN_NAM_CU_THE = re.compile(r"\btuần\s*(?:thứ\s*)?\d{1,2}\b(?!\s*(?:ngày|tháng))|\bnăm\s*20\d\d\b", re.I)
+# "Từ đầu tuần/tháng đến hôm nay" hay "tuần này tính đến hôm nay" là khoảng từ đầu kỳ, KHÔNG phải riêng hôm nay: phải khớp trước `_KY_CO` (wikiepeidia, PR #269).
+_DEN_NAY = r"(?:đến|tới)\s+(?:nay|giờ|bây giờ|hôm nay|thời điểm này)\b"
+_TU_DAU_KY = re.compile(
+    rf"\btừ\s+đầu\s*(?P<a>tuần|tháng)\b|\bđầu\s+(?P<b>tuần|tháng)(?:\s+(?:này|nay))?\s+{_DEN_NAY}"
+    rf"|\b(?P<c>tuần|tháng)\s+(?:này|nay)\b[^.?!,]{{0,30}}?\b{_DEN_NAY}", re.I)
+# Khoảng "từ X đến nay" có điểm đầu khác đầu tuần/tháng. Điểm đầu trong ngày ("từ sáng") là hôm nay, thứ Hai là đầu tuần; còn lại chưa truy vấn được.
+_KHOANG_DEN_NAY = re.compile(rf"\btừ\s+(?P<dau>[^.?!,]{{1,40}}?)\s+(?:cho\s+)?{_DEN_NAY}", re.I)
+_DAU_TRONG_NGAY = re.compile(r"(?:hồi\s+)?(?:sáng|trưa|chiều|đầu ngày|đầu giờ|lúc mở cửa|mở cửa|\d{1,2}\s*(?:giờ|h)\b)", re.I)
+
 _KY_CO = (
     ("today", "hôm nay", re.compile(r"hôm nay|bữa nay|ngày hôm nay", re.I)),
-    ("week", "tuần này", re.compile(r"tuần (này|nay)", re.I)),
-    ("month", "tháng này", re.compile(r"tháng (này|nay)", re.I)),
+    ("week", "tuần này", re.compile(r"tuần (?:này|nay)", re.I)),
+    ("month", "tháng này", re.compile(r"tháng (?:này|nay)", re.I)),
 )
 
 
@@ -137,6 +176,50 @@ class KyHoi:
     period: str        # khoá đưa vào `_period_filter`; rỗng khi chưa hỗ trợ
     nhan: str          # tên tiếng Việt để dán vào ngữ cảnh và câu trả lời
     ho_tro: bool
+
+
+def _moc_lich(cau: str, hom_nay: date) -> "KyHoi | None":
+    """
+    Mốc lịch cụ thể trong câu: ngày khác hôm nay, tuần số, năm số, hay tháng khác tháng này -> chưa truy vấn được (nhãn là đúng cụm đã hỏi).
+    Nêu đúng THÁNG NÀY bằng số -> kỳ `month`. Không nêu mốc nào, hoặc chỉ nêu đúng ngày hôm nay -> None (đi tiếp các luật khác).
+    """
+    def khop_nam(y: str | None) -> bool:
+        return y is None or int(y) == hom_nay.year
+
+    def chua_co(m: "re.Match[str]") -> KyHoi:
+        return KyHoi("", " ".join(m.group(0).lower().split()), False)
+
+    ngay_hom_nay = False
+    for mau in _NGAY_CU_THE:
+        for m in mau.finditer(cau):
+            if int(m["d"]) != hom_nay.day or (m["m"] is not None and int(m["m"]) != hom_nay.month) or not khop_nam(m["y"]):
+                return chua_co(m)
+            ngay_hom_nay = True
+    if (khac := _TUAN_NAM_CU_THE.search(cau)) is not None:
+        return chua_co(khac)
+    thang_nay = False
+    for m in _THANG_CU_THE.finditer(cau):
+        chu = " ".join(m["m"].lower().split())
+        if (int(chu) if chu.isdigit() else _THANG_CHU[chu]) != hom_nay.month or not khop_nam(m["y"]):
+            return chua_co(m)
+        thang_nay = True
+    if ngay_hom_nay:          # "ngày 30 tháng 11" đúng hôm nay: không để "30 tháng" khớp luật khoảng ngày
+        return KyHoi("today", "hôm nay", True)
+    # "Tuần này của tháng 11" là hỏi tuần: chỉ trả cả tháng khi câu không nhắc kỳ hẹp hơn.
+    return KyHoi("month", "tháng này", True) if thang_nay and not re.search(r"hôm nay|\btuần\b", cau, re.I) else None
+
+
+def _khoang_den_nay(cau: str) -> "KyHoi | None":
+    """Câu hỏi "từ X đến nay" (X không phải đầu tuần/tháng, đã xử ở `_TU_DAU_KY`): không để chữ "hôm nay" ở cuối biến khoảng đó thành một ngày."""
+    m = _KHOANG_DEN_NAY.search(cau)
+    if m is None:
+        return None
+    dau = " ".join(m["dau"].lower().split())
+    if re.search(r"\bthứ\s*(?:hai|2)\b", dau):
+        return KyHoi("week", "tuần này", True)
+    if _DAU_TRONG_NGAY.match(dau) and not re.search(r"thứ|tuần|tháng", dau):
+        return KyHoi("today", "hôm nay", True)
+    return KyHoi("", "khoảng ngày", False)
 
 
 def parse_period(question: str) -> KyHoi:
@@ -152,6 +235,19 @@ def parse_period(question: str) -> KyHoi:
     for nhan, mau in _KY_CHUA_CO:
         if mau.search(q):
             return KyHoi("", nhan, False)
+    if _HOI_DOANH_SO.search(q):
+        moc = _moc_lich(q, hom_nay_vn())
+        if moc is not None:
+            return moc
+        for nhan, mau in _KY_CHUA_CO_KHI_HOI_DOANH_SO:
+            if mau.search(q):
+                return KyHoi("", nhan, False)
+    tu_dau = _TU_DAU_KY.search(q)
+    if tu_dau:
+        don_vi = (tu_dau["a"] or tu_dau["b"] or tu_dau["c"]).lower()
+        return KyHoi("week", "tuần này", True) if don_vi == "tuần" else KyHoi("month", "tháng này", True)
+    if _HOI_DOANH_SO.search(q) and (khoang := _khoang_den_nay(q)) is not None:
+        return khoang
     for period, nhan, mau in _KY_CO:
         if mau.search(q):
             return KyHoi(period, nhan, True)
