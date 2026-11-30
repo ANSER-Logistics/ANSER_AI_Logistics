@@ -29,7 +29,7 @@ from __future__ import annotations
 import logging
 from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,6 +39,7 @@ from src.api.chay_ngoai_loop import chay_ngoai_loop
 from src.api.dependencies import MAX_UPLOAD_BYTES, require_api_token
 from src.core import carrier_selection as cs
 from src.core import forecasting as fc
+from src.core import hoa_don_dien_tu as hddt
 from src.core import inventory as inv
 from src.core import inventory_import as inv_import
 from src.core import partner_import as pi
@@ -810,6 +811,54 @@ async def tool_product_import(
         return payload
     payload["audit"] = vc.audit_vat_catalog(res.products)
     return payload
+
+
+# ===========================================================================
+# 12) Hoá đơn điện tử (XML) → kiểm số học, bản nháp phiếu nhập kho. Không ghi gì.
+# ===========================================================================
+@router.post("/einvoice-import")
+async def tool_einvoice_import(
+    request: Request,
+    file: UploadFile = File(..., description="Tệp XML gốc của MỘT hoá đơn điện tử"),
+    company_tax_id: str = Form("", max_length=20),
+    x_api_token: Optional[str] = Header(None),
+):
+    """Đọc một hoá đơn XML: tính lại tiền, xác định mua/bán, dựng bản nháp chờ người duyệt."""
+    require_api_token(x_api_token)
+    data = await _doc_file(request, file)
+    try:
+        return await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+class DongHoaDonIn(_ToolIn):
+    index: int = Field(..., ge=0)
+    code: str = Field("", max_length=100)
+    name: str = Field("", max_length=500)
+    unit: str = Field("", max_length=50)
+
+
+class SanPhamKhopIn(_ToolIn):
+    ref: str = Field(..., min_length=1, max_length=100)
+    code: str = Field("", max_length=100)
+    name: str = Field("", max_length=500)
+    unit: str = Field("", max_length=50)
+
+
+class EinvoiceMatchIn(_ToolIn):
+    direction: Literal["mua", "ban"]
+    lines: list[DongHoaDonIn] = Field(..., min_length=1, max_length=hddt.TOI_DA_DONG)
+    products: list[SanPhamKhopIn] = Field(default_factory=list, max_length=20000)
+
+
+@router.post("/einvoice-match")
+async def tool_einvoice_match(body: EinvoiceMatchIn, x_api_token: Optional[str] = Header(None)):
+    """Khớp dòng hoá đơn với mã hàng trong kho. Chỉ khớp chính xác; không chắc thì để người chọn."""
+    require_api_token(x_api_token)
+    matches = await chay_ngoai_loop(
+        hddt.khop_hang, [d.model_dump() for d in body.lines], [p.model_dump() for p in body.products], body.direction)
+    return {"ok": True, "matches": matches}
 
 
 # ===========================================================================

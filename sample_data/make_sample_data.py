@@ -29,6 +29,7 @@ CHẠY
 -> sample_data/ton_kho_mau_ban_sau.xlsx   bản xuất MUỘN hơn của CÙNG kỳ, đến 15/07/2026, có ba chỗ bị sửa hồi tố (phép so hai bản, `core/period_diff.py`)
 -> sample_data/khach_hang_mau.xlsx         danh sách khách hàng kiểu MISA kèm công nợ, gieo lỗi (soi công nợ, `core/receivables.py`)
 -> sample_data/nha_cung_cap_mau.xlsx       danh sách nhà cung cấp kiểu MISA, một số dư phải trả âm
+-> sample_data/hoa_don_*_mau.xml           bốn hoá đơn điện tử hư cấu: mua vào, bán ra, in sai tổng, điều chỉnh (`core/hoa_don_dien_tu.py`)
 """
 
 from __future__ import annotations
@@ -399,6 +400,86 @@ def ghi_quy_che(path: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------
+# Hoá đơn điện tử XML — đề bài cho `core/hoa_don_dien_tu.py`
+# ---------------------------------------------------------------------------
+# Hư cấu và KHÔNG có chữ ký số (nên bộ kiểm luôn nêu "thiếu chữ ký người bán"). Tên thẻ theo căn cứ ghi ở đầu module đọc, chưa đối chiếu tệp thật nào.
+
+CONG_TY_MAU = ("CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU", "0991234566")
+_BEN_BAN_MUA = ("Công ty TNHH Dầu nhớt Mẫu Phương Nam", "0990010316")        # NCC001
+_BEN_MUA_BAN = ("Công ty TNHH Vận tải Mẫu Đại Phát", "0990002918")           # KH001
+
+# (tính chất, mã trên hoá đơn, tên, đơn vị, số lượng, đơn giá). Tính chất: 1 hàng hoá, 2 khuyến mại, 4 ghi chú.
+_DONG_MUA: list[tuple[int, str, str, str, int, int]] = [
+    (1, "PN-CF4", "Dầu động cơ Diesel CF-4 15W40 phuy 200L", "phuy", 5, 4_300_000),     # mã của BÊN BÁN, tên trùng hàng trong kho
+    (1, "PN-TL46", "Dầu thuỷ lực AW46 can 18L", "can", 20, 305_000),
+    (2, "PN-PHEU", "Phễu rót dầu nhớt", "Cái", 2, 0),
+    (4, "", "Hàng giao tại kho bên mua", "", 0, 0),
+]
+_DONG_BAN: list[tuple[int, str, str, str, int, int]] = [
+    (1, "DN-SG-18", "Dầu động cơ xăng SG 20W50 can 18L", "can", 10, 420_000),
+    (1, "DN-PHANH-1", "Dầu phanh DOT4 chai 1L", "chai", 24, 85_000),
+]
+
+HOA_DON_XML: dict[str, dict[str, Any]] = {
+    "hoa_don_mua_mau.xml": {"ban": _BEN_BAN_MUA, "mua": CONG_TY_MAU, "so": 123, "dong": _DONG_MUA, "lech": 0},
+    "hoa_don_ban_mau.xml": {"ban": CONG_TY_MAU, "mua": _BEN_MUA_BAN, "so": 456, "dong": _DONG_BAN, "lech": 0},
+    "hoa_don_sai_tong_mau.xml": {"ban": _BEN_BAN_MUA, "mua": CONG_TY_MAU, "so": 124, "dong": _DONG_MUA, "lech": 100_000},
+    "hoa_don_dieu_chinh_mau.xml": {"ban": _BEN_BAN_MUA, "mua": CONG_TY_MAU, "so": 125, "dong": _DONG_MUA[:1], "lech": 0, "dieu_chinh_cho": 123},
+}
+# Đáp án, tính tay: mua 5×4.300.000 + 20×305.000 = 27.600.000, thuế 8% = 2.208.000; bán 10×420.000 + 24×85.000 = 6.240.000, thuế 499.200;
+# điều chỉnh 5×4.300.000 = 21.500.000, thuế 1.720.000.
+DAP_AN_HOA_DON: dict[str, dict[str, Any]] = {
+    "hoa_don_mua_mau.xml": {"chieu": "mua", "tong": 29_808_000, "loai": ["seller_signature_missing"], "co_nhap": True},
+    "hoa_don_ban_mau.xml": {"chieu": "ban", "tong": 6_739_200, "loai": ["seller_signature_missing"], "co_nhap": False},
+    "hoa_don_sai_tong_mau.xml": {"chieu": "mua", "tong": 29_908_000, "loai": ["grand_total_mismatch", "seller_signature_missing"], "co_nhap": True},
+    "hoa_don_dieu_chinh_mau.xml": {"chieu": "mua", "tong": 23_220_000, "loai": ["seller_signature_missing"], "co_nhap": False},
+}
+
+
+def hoa_don_xml(ten: str) -> bytes:
+    import xml.etree.ElementTree as ET
+
+    h = HOA_DON_XML[ten]
+
+    def them(cha: ET.Element, the: str, **con: object) -> ET.Element:
+        el = ET.SubElement(cha, the)
+        for k, v in con.items():
+            ET.SubElement(el, k).text = str(v)
+        return el
+
+    goc = ET.Element("HDon")
+    du_lieu = ET.SubElement(goc, "DLHDon", Id="du-lieu")
+    chung = them(du_lieu, "TTChung", PBan="2.0.0", THDon="Hoá đơn giá trị gia tăng", KHMSHDon=1, KHHDon="C26TMA", SHDon=h["so"],
+                 NLap="2026-11-20", DVTTe="VND")
+    if "dieu_chinh_cho" in h:
+        them(chung, "TTHDLQuan", TCHDon=2, LHDCLQuan=1, KHMSHDCLQuan=1, KHHDCLQuan="C26TMA", SHDCLQuan=h["dieu_chinh_cho"], NLHDCLQuan="2026-11-20")
+    noi_dung = them(du_lieu, "NDHDon")
+    for the, (ten_ben, mst) in (("NBan", h["ban"]), ("NMua", h["mua"])):
+        them(noi_dung, the, Ten=ten_ben, MST=mst, DChi="Địa chỉ hư cấu")
+    ds = them(noi_dung, "DSHHDVu")
+    tong = 0
+    for stt, (tchat, ma, ten_hang, dv, sl, gia) in enumerate(h["dong"], 1):
+        if tchat == 4:
+            them(ds, "HHDVu", TChat=tchat, STT=stt, THHDVu=ten_hang)
+            continue
+        them(ds, "HHDVu", TChat=tchat, STT=stt, MHHDVu=ma, THHDVu=ten_hang, DVTinh=dv, SLuong=sl, DGia=gia, ThTien=sl * gia, TSuat="8%")
+        tong += sl * gia
+    thue = tong * 8 // 100
+    toan = them(noi_dung, "TToan")
+    them(them(toan, "THTTLTSuat"), "LTSuat", TSuat="8%", ThTien=tong, TThue=thue)
+    for the, v in (("TgTCThue", tong), ("TgTThue", thue), ("TgTTTBSo", tong + thue + h["lech"])):
+        ET.SubElement(toan, the).text = str(v)
+    ET.indent(goc)
+    return ET.tostring(goc, encoding="utf-8", xml_declaration=True)
+
+
+def ghi_hoa_don(path: Path, ten: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(hoa_don_xml(ten))
+    return path
+
+
+# ---------------------------------------------------------------------------
 # Ghi file
 # ---------------------------------------------------------------------------
 
@@ -490,6 +571,10 @@ def main() -> None:
     print(f"Đã ghi: {dm}  ({len(DANH_MUC)} mã: {dem['8%']} đề xuất 8%, {dem['10%']} giữ 10%, {dem['?']} cần kế toán)")
     q = ghi_quy_che(Path(__file__).parent / TEN_QUY_CHE)
     print(f"Đã ghi: {q}  (nạp ở trang Tài liệu rồi hỏi: {CAU_HOI_QUY_CHE} Đáp án: {DAP_AN_QUY_CHE})")
+    for ten in HOA_DON_XML:
+        f = ghi_hoa_don(Path(__file__).parent / ten, ten)
+        dap = DAP_AN_HOA_DON[ten]
+        print(f"Đã ghi: {f}  (chiều {dap['chieu']}, tổng in trên hoá đơn {_tien(dap['tong'])}, {'có' if dap['co_nhap'] else 'không có'} bản nháp nhập kho)")
     try:
         for ten, lech in (("hoa_don_cuoc_mau.png", 0), ("hoa_don_cuoc_mau_sai_tong.png", LECH_HOA_DON)):
             a = ghi_anh_hoa_don(Path(__file__).parent / ten, lech)
