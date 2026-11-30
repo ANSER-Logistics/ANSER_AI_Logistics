@@ -12,6 +12,7 @@ import pytest
 from sample_data.make_sample_data import CONG_TY_MAU, hoa_don_xml
 from src.core.hoa_don_dien_tu import (
     TOI_DA_DONG,
+    TOI_DA_MUC_BANG,
     doc_hoa_don_xml,
     doc_thue_suat,
     doc_va_kiem,
