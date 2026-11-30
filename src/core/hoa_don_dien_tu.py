@@ -28,6 +28,7 @@ from src.core.findings import finding, sap_xep
 from src.core.tax_id import kiem_ma_so_thue, ma_chu_quan
 
 TOI_DA_DONG = 2000
+TOI_DA_MUC_BANG = 100      # bảng thuế suất và bảng phí: hoá đơn thật chỉ có vài mục; mỗi mục thuế lại duyệt mọi dòng hàng
 LUU_Y_CHUNG = ("Chưa kiểm chữ ký số và chưa tra trạng thái hoá đơn trên cổng thuế: bản nháp không chứng minh hoá đơn hợp lệ.",
                "Người duyệt đối chiếu với hoá đơn gốc trước khi ghi sổ.")
 HANG_HOA, KHUYEN_MAI, CHIET_KHAU, GHI_CHU = 1, 2, 3, 4
@@ -145,9 +146,13 @@ def doc_hoa_don_xml(du: bytes) -> dict[str, Any]:
             "thanh_tien": so(d, "ThTien", cho), "thue_suat": _chu(d, "TSuat"),
         })
     toan = _tim(nd, "TToan")
+    muc_thue, muc_phi = _con(_tim(toan, "THTTLTSuat"), "LTSuat"), _con(_tim(toan, "DSLPhi"), "LPhi")
+    for ten_bang, muc in (("thuế suất", muc_thue), ("phí", muc_phi)):
+        if len(muc) > TOI_DA_MUC_BANG:
+            raise ValueError(f"Bảng {ten_bang} có {len(muc)} mục, vượt trần {TOI_DA_MUC_BANG}.")
     theo_suat = [{"thue_suat": _chu(x, "TSuat"), "thanh_tien": so(x, "ThTien", "bảng thuế suất"), "tien_thue": so(x, "TThue", "bảng thuế suất")}
-                 for x in _con(_tim(toan, "THTTLTSuat"), "LTSuat")]
-    phi = [{"ten": _chu(x, "TLPhi"), "tien": so(x, "TPhi", "phí")} for x in _con(_tim(toan, "DSLPhi"), "LPhi")]
+                 for x in muc_thue]
+    phi = [{"ten": _chu(x, "TLPhi"), "tien": so(x, "TPhi", "phí")} for x in muc_phi]
     lq = _tim(chung, "TTHDLQuan")
     lien_quan = None if lq is None else {
         "tinh_chat": {"1": "thay thế", "2": "điều chỉnh"}.get(_chu(lq, "TCHDon"), "không rõ"),
