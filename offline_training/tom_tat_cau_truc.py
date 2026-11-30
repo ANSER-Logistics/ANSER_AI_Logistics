@@ -10,7 +10,8 @@ In ra: số trang, số dòng và cột, vị trí dòng tiêu đề, tên cột
 với XML: tên thẻ, tên thuộc tính, số lần xuất hiện, loại giá trị, phiên bản định dạng.
 
 Cách che: một ô tiêu đề chỉ giữ những CỤM TỪ có trong danh sách thuật ngữ kế toán, vận tải (`CUM_TU`) và loại xe/trọng tải; chữ khác thành "…", chữ số thành "#".
-Không bao giờ in: tên tệp, nội dung ô dữ liệu, dòng phía trên tiêu đề, nội dung thẻ và giá trị thuộc tính XML, chú thích, thông điệp lỗi của thư viện.
+Không bao giờ in: tên tệp, nội dung ô dữ liệu, dòng phía trên tiêu đề, nội dung thẻ và giá trị thuộc tính XML, chú thích, thông điệp lỗi hay cảnh báo
+của thư viện (lúc đọc tệp mọi đường in bị chặn).
 
 Giới hạn: một tên riêng ghép HOÀN TOÀN từ thuật ngữ trong danh sách sẽ lọt, và tên thẻ XML tự đặt được in nguyên. Vì vậy người chạy phải đọc lại.
 Chỉ đọc; không gọi mạng; không import mã khác của dự án.
@@ -19,16 +20,19 @@ Chỉ đọc; không gọi mạng; không import mã khác của dự án.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import io
+import logging
 import re
 import sys
 import unicodedata
+import warnings
 import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterator, NoReturn, Sequence
 
 TOI_DA_BYTE = 20 * 1024 * 1024
 TOI_DA_DONG = 200_000
@@ -264,6 +268,22 @@ BO_DOC = {".xlsx": tom_tat_xlsx, ".xlsm": tom_tat_xlsx, ".csv": tom_tat_csv, ".x
 DUOI_BIET = {*BO_DOC, ".xls", ".pdf", ".docx", ".doc", ".jpg", ".jpeg", ".png", ".txt", ".zip"}
 
 
+@contextlib.contextmanager
+def _im_lang() -> Iterator[None]:
+    """
+    Chặn MỌI đường in trong lúc thư viện đọc tệp: cảnh báo của openpyxl chép giá trị ô ("serial value 987654321 is outside the limits for dates")
+    và tên trang ra stderr. Gồm cảnh báo, stdout, stderr và log; trả lại như cũ khi xong.
+    """
+    muc_log = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            warnings.simplefilter("ignore")
+            yield
+    finally:
+        logging.disable(muc_log)
+
+
 def tom_tat_tep(duong: Path, thu_tu: int) -> list[str]:
     duoi = duong.suffix.lower()
     dau = f"TỆP {thu_tu} ({duoi if duoi in DUOI_BIET else 'đuôi khác'})"
@@ -274,13 +294,20 @@ def tom_tat_tep(duong: Path, thu_tu: int) -> list[str]:
             return [f"{dau}: chưa đọc được loại này ({co // 1024} KB).{ghi}"]
         if co > TOI_DA_BYTE:
             return [f"{dau}: quá {TOI_DA_BYTE // (1024 * 1024)} MB, không đọc."]
-        return [f"{dau}: {co // 1024} KB"] + BO_DOC[duoi](duong.read_bytes())
+        with _im_lang():
+            noi_dung = BO_DOC[duoi](duong.read_bytes())
+        return [f"{dau}: {co // 1024} KB"] + noi_dung
     except Exception as e:  # noqa: BLE001 — thông điệp lỗi của thư viện có thể chép nội dung ô hay tên tệp: chỉ in loại lỗi
         return [f"{dau}: không đọc được ({type(e).__name__})."]
 
 
+class _ThamSo(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:        # lời lỗi mặc định chép lại đối số, tức tên tệp
+        self.exit(2, "Sai tham số. Dùng: python offline_training/tom_tat_cau_truc.py <tệp> [<tệp> ...] [--ra tom_tat.txt]\n")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="In bố cục tệp khách gửi, không in giá trị.")
+    ap = _ThamSo(description="In bố cục tệp khách gửi, không in giá trị.")
     ap.add_argument("tep", nargs="+")
     ap.add_argument("--ra", help="ghi kết quả vào tệp này (UTF-8)")
     a = ap.parse_args(argv)
@@ -288,12 +315,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     for i, t in enumerate(a.tep, 1):
         ra += tom_tat_tep(Path(t), i) + [""]
     van = "\n".join(ra)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     if a.ra:
-        Path(a.ra).write_text(van, encoding="utf-8")
+        try:
+            Path(a.ra).write_text(van, encoding="utf-8")
+        except OSError as e:
+            print(f"Không ghi được tệp ra ({type(e).__name__}). Kiểm lại thư mục đích.")
+            return 1
         print("Đã ghi bản tóm tắt. Mở ra đọc lại trước khi gửi.")
     else:
-        if hasattr(sys.stdout, "reconfigure"):
-            sys.stdout.reconfigure(encoding="utf-8")
         print(van)
     return 0
 

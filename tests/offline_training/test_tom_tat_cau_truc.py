@@ -5,6 +5,11 @@ Mọi chuỗi "mồi" dưới đây đóng vai dữ liệu thật; không chuỗ
 
 from __future__ import annotations
 
+import logging
+import os
+import subprocess
+import sys
+import warnings
 from datetime import date
 from pathlib import Path
 
@@ -156,6 +161,57 @@ def test_loai_tep_la_va_duoi_chua_ten_khong_bi_in(tmp_path: Path) -> None:
 ])
 def test_che_o_tieu_de(o: str, mong: str) -> None:
     assert tt.che(o) == mong
+
+
+def test_chay_that_voi_o_ngay_ngoai_gioi_han_khong_lot_ra_man_hinh(tmp_path: Path) -> None:
+    """
+    openpyxl cảnh báo "serial value 987654321 is outside the limits for dates", tức chép GIÁ TRỊ Ô ra stderr; người chạy chép màn hình là chép số thật.
+    Chạy tiến trình riêng, đúng như người dùng: trong pytest cảnh báo bị bộ gom cảnh báo giữ lại nên không thấy.
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Zyxqua"
+    ws.append(["STT", "Tuyến đường", "Giá cước"])
+    ws.append([1, "Linhmoc", 987654321])
+    ws["C2"].number_format = "dd/mm/yyyy"
+    p = tmp_path / "zyxqua.xlsx"
+    wb.save(p)
+    goc = Path(__file__).resolve().parents[2]
+    r = subprocess.run([sys.executable, str(goc / "offline_training" / "tom_tat_cau_truc.py"), str(p)], capture_output=True, encoding="utf-8",
+                       errors="replace", env={**os.environ, "PYTHONUTF8": "1", "PYTHONWARNINGS": "default"}, timeout=120)
+    assert r.returncode == 0, r.stderr[-500:]
+    _khong_lot(r.stdout + r.stderr)
+    assert not r.stderr.strip(), r.stderr[:500]
+    assert "Dữ liệu: 1 dòng" in r.stdout
+
+
+def test_moi_duong_in_cua_bo_doc_deu_bi_chan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    def doc_noi_nhieu(du: bytes) -> list[str]:
+        warnings.warn("zyxqua 987654321", stacklevel=2)
+        print("linhmoc")
+        print("bi mat", file=sys.stderr)
+        logging.getLogger("openpyxl").critical("ketoan")
+        return ["đã đọc"]
+
+    monkeypatch.setitem(tt.BO_DOC, ".csv", doc_noi_nhieu)
+    p = tmp_path / "x.csv"
+    p.write_text("a", encoding="utf-8")
+    with warnings.catch_warnings(record=True) as thoat_ra:
+        warnings.simplefilter("always")
+        ra = _chay(p)
+    man_hinh = capfd.readouterr()
+    assert "đã đọc" in ra and not thoat_ra
+    _khong_lot(ra + man_hinh.out + man_hinh.err)
+    assert logging.root.manager.disable == 0          # trả lại mức log như cũ
+
+
+def test_khong_ghi_duoc_tep_ra_thi_khong_in_duong_dan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    a = tmp_path / "a.csv"
+    a.write_text("Mã;Tên\n1;2\n", encoding="utf-8")
+    assert tt.main([str(a), "--ra", str(tmp_path / "khong_co" / "zyxqua.txt")]) == 1
+    c = capsys.readouterr()
+    _khong_lot(c.out + c.err)
+    assert "Không ghi được" in c.out
 
 
 def test_main_ghi_ra_tep_va_nhac_doc_lai(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
