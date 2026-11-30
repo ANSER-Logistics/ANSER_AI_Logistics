@@ -651,3 +651,54 @@ def test_chat_chan_cau_suy_bien_truoc_khi_ra_ngoai(moi_truong, monkeypatch):
     moi_truong.answer = "Doanh thu quý này ổn định. " + "无所不能" * 200
 
     assert _hoi("Tình hình kinh doanh quý này thế nào?") == LOI_SUY_BIEN
+
+
+# ---------------------------------------------------------------------------
+# Trích nguồn (yêu cầu khách 29/11: tra được thông tư, nghị định thì phải mở lại được)
+# ---------------------------------------------------------------------------
+
+def test_tra_web_thi_cau_tra_loi_kem_duong_dan_con_mo_hinh_khong_thay(moi_truong, monkeypatch):
+    from src.api import dependencies as deps
+    from src.api.routes import chat as chat_mod
+    from src.core.retrieval_policy import dinh_dang_ket_qua_web
+
+    url = "https://vanban.chinhphu.vn/?docid=987654"
+    monkeypatch.setattr(deps.runtime, "kb", _KhoGia(passages=[]), raising=False)
+    monkeypatch.setattr(chat_mod, "web_search_fallback",
+                        lambda q: dinh_dang_ket_qua_web([{"title": "Nghị định", "body": "Quy định thuế suất.", "href": url}], 3))
+
+    tra_loi = _hoi("nghị định 72 quy định thuế suất bao nhiêu")
+
+    assert url in tra_loi and "trang cơ quan nhà nước" in tra_loi and "chưa kiểm" in tra_loi
+    assert "987654" not in moi_truong.contexts[0], "chữ số trong đường dẫn không được thành số có nguồn"
+
+
+def test_tra_web_khong_ra_gi_thi_noi_ro_khong_co_nguon(moi_truong, monkeypatch):
+    from src.api import dependencies as deps
+    from src.api.routes import chat as chat_mod
+    from src.core.retrieval_policy import KHONG_TRA_DUOC_NGUON
+
+    monkeypatch.setattr(deps.runtime, "kb", _KhoGia(passages=[]), raising=False)
+    monkeypatch.setattr(chat_mod, "web_search_fallback", lambda q: "")
+
+    assert _hoi("nghị định 72 quy định thuế suất bao nhiêu").endswith(KHONG_TRA_DUOC_NGUON)
+
+
+def test_tai_lieu_noi_bo_thi_cau_tra_loi_kem_ten_tai_lieu(moi_truong, monkeypatch):
+    from src.api import dependencies as deps
+    from src.core.knowledge import Passage
+
+    doan = Passage(text="Bên B thanh toán trong 30 ngày.", source="hop_dong.docx", score=0.9, heading="Điều 5", effective_from="2026-01-01")
+    monkeypatch.setattr(deps.runtime, "kb", _KhoGia(passages=[doan, doan]), raising=False)
+
+    tra_loi = _hoi("quy định thanh toán trong hợp đồng thế nào")
+
+    assert tra_loi.count("- hop_dong.docx (Điều 5), hiệu lực từ 2026-01-01") == 1
+
+
+def test_khong_co_tai_lieu_va_khong_tra_web_thi_khong_gan_nguon(moi_truong, monkeypatch):
+    from src.api import dependencies as deps
+
+    monkeypatch.setattr(deps.runtime, "kb", _KhoGia(passages=[]), raising=False)
+
+    assert _hoi("chính sách công nợ bên mình quy định thế nào") == KHONG_CO_TAI_LIEU

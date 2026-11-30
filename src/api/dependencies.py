@@ -481,7 +481,7 @@ def web_search_fallback(query: str, max_results: int = 3) -> str:
     Lọc ở ĐÂY chứ không ở chỗ gọi: còn chỗ gọi nào khác thêm vào sau này thì
     không phải nhớ lọc lại. Một lối ra, một lớp lọc.
     """
-    from src.core.retrieval_policy import loc_truy_van_web
+    from src.core.retrieval_policy import dinh_dang_ket_qua_web, loc_truy_van_web
 
     truy_van = loc_truy_van_web(query)
     if query and not truy_van:
@@ -502,15 +502,10 @@ def web_search_fallback(query: str, max_results: int = 3) -> str:
         from ddgs import DDGS
 
         with DDGS() as ddgs:
-            results = list(ddgs.text(truy_van, max_results=max_results, region="vn-vi"))
+            results = list(ddgs.text(truy_van, max_results=max_results * 3, region="vn-vi"))   # lấy dư để còn chỗ đưa trang nhà nước lên
         if not results:
             return ""
-        formatted_results = ""
-        for i, res in enumerate(results):
-            title = res.get("title", "No Title")
-            body = res.get("body", "No snippet")
-            formatted_results += f"[{i+1}] {title}\nSnippet: {body}\n\n"
-        return formatted_results
+        return dinh_dang_ket_qua_web(results, max_results)
     except Exception:
         logger.warning("Web fallback search failed: %s", loai_loi())
         return ""

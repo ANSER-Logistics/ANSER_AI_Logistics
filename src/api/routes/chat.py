@@ -52,7 +52,12 @@ from src.core.doc_dau_vao import noi_tra_loi_hoi_thue
 from src.core.engine import TASK_REGISTRY
 from src.core.grounding import LOI_SUY_BIEN, guard_answer, kiem_suy_bien
 from src.core.ket_qua_gan_nhat import KetQuaGanNhat, khoi_giai_thich, la_khoi_giai_thich
-from src.core.retrieval_policy import KHONG_CO_TAI_LIEU, decide_web_fallback
+from src.core.retrieval_policy import (
+    KHONG_CO_TAI_LIEU,
+    decide_web_fallback,
+    ghi_chu_nguon,
+    tach_nguon_web,
+)
 from src.core.schemas import RetailChatResponse
 from src.core.serving import DemSinh
 from src.core.tool_planner import plan_tools, vao_vong_agentic
@@ -890,6 +895,9 @@ async def chat_endpoint(
         )
 
         resp = ""
+        # Nguồn của nhánh tra cứu: mã ghi, không nhờ mô hình.
+        nguon_tra_cuu: list[str] = []
+        chu_thich_nguon = ""
         # Dữ liệu TẤT ĐỊNH mà câu trả lời phải neo vào. Nhánh nào có thì gán;
         # rỗng nghĩa là không có gì để đối chiếu, và khi đó KHÔNG chặn.
         grounding_ctx = ""
@@ -1094,6 +1102,8 @@ async def chat_endpoint(
                         from src.core.knowledge import format_for_prompt
                         context_docs = f"[TÀI LIỆU NỘI BỘ]\n{format_for_prompt(passages)}"
                         found_internal = True
+                        nguon_tra_cuu = list(dict.fromkeys(p.cite() for p in passages))
+                        chu_thich_nguon = ghi_chu_nguon(nguon_tra_cuu, [], False)
                         logger.info(
                             "Tìm thấy %d đoạn tài liệu nội bộ", len(passages),
                             extra={"request_id": request_id},
@@ -1119,9 +1129,11 @@ async def chat_endpoint(
                 )
                 if quyet.allow:
                     web_results = await chay_ngoai_loop(web_search_fallback, user_msg)
+                    doc_cho_mo_hinh, nguon_tra_cuu = tach_nguon_web(web_results or "")
                     context_docs = (
-                        f"[KẾT QUẢ TÌM KIẾM]\n{web_results}" if web_results else ""
+                        f"[KẾT QUẢ TÌM KIẾM]\n{doc_cho_mo_hinh}" if web_results else ""
                     )
+                    chu_thich_nguon = ghi_chu_nguon([], nguon_tra_cuu, not web_results)
                 else:
                     # Câu tất định — đây là lúc hệ thống thú nhận không biết, và
                     # câu thú nhận đó không được nhờ model diễn đạt lại.
@@ -1189,6 +1201,10 @@ async def chat_endpoint(
                     extra={"request_id": request_id},
                 )
 
+        # Gắn SAU hai chốt chặn: câu bị chặn thì người đọc càng cần đường dẫn để tự xem.
+        if chu_thich_nguon:
+            cleaned = f"{cleaned}\n\n{chu_thich_nguon}"
+
         # Lưu lượt để câu sau có ngữ cảnh + ghi nhật ký đo lường
         # PHẢI `await`, không ném vào nền: lượt sau đọc lại lịch sử, nên việc ghi phải xong
         # TRƯỚC khi tác vụ báo `completed` (ghi trước đọc). Chạy ngoài loop để SQL chậm không
@@ -1206,7 +1222,7 @@ async def chat_endpoint(
         metric.model_calls = dem.so_lan or None
         metrics.record(metric)
 
-        chat_response = RetailChatResponse(answer=cleaned, sources=None)
+        chat_response = RetailChatResponse(answer=cleaned, sources=nguon_tra_cuu or None)
 
         # Proactive Webhook Dispatcher
         callback_url = os.getenv("BODY_CALLBACK_URL")

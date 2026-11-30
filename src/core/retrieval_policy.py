@@ -27,6 +27,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -499,8 +500,80 @@ KHONG_CO_TAI_LIEU = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Trích nguồn: người đọc phải mở được đúng chỗ để đối chiếu
+# ---------------------------------------------------------------------------
+# Trước 30/11/2026 kết quả web chỉ mang tiêu đề và đoạn trích, đường dẫn bị bỏ: câu trả lời về thuế, nghị định không kiểm lại được.
+# Đường dẫn KHÔNG đưa vào ngữ cảnh của mô hình (chữ số trong đường dẫn sẽ thành "số có nguồn" cho `grounding`); mã tự ghi danh sách nguồn sau câu trả lời.
+_DONG_NGUON = "Nguồn: "
+_KY_TU_URL_TOI_DA = 300
+
+
+def _ten_mien(url: str) -> str:
+    try:
+        phan = urlsplit(url)
+        return (phan.hostname or "") if phan.scheme in ("http", "https") else ""
+    except ValueError:
+        return ""
+
+
+# Cơ quan nhà nước: `.gov.vn`, Cổng Chính phủ (văn bản, công báo), Quốc hội, và cơ sở dữ liệu văn bản pháp luật của Bộ Tư pháp (vbpl.vn).
+_MIEN_NHA_NUOC = ("gov.vn", "chinhphu.vn", "quochoi.vn", "vbpl.vn")
+
+
+def la_nguon_nha_nuoc(url: str) -> bool:
+    """Đúng tên miền hoặc miền con trong `_MIEN_NHA_NUOC`. Chỉ nói AI đăng trang đó, không nói văn bản trên trang còn hiệu lực."""
+    ten = _ten_mien(url)
+    return any(ten == m or ten.endswith("." + m) for m in _MIEN_NHA_NUOC)
+
+
+def dinh_dang_ket_qua_web(ket_qua: list[dict], toi_da: int) -> str:
+    """Trang cơ quan nhà nước lên trước (giữ thứ tự trong mỗi nhóm). Tiêu đề, đoạn trích ép về MỘT dòng để trang lạ không chèn được dòng nguồn giả."""
+    ra = ""
+    chon = sorted(ket_qua, key=lambda r: not la_nguon_nha_nuoc(str(r.get("href", ""))))[:toi_da]
+    for i, r in enumerate(chon, 1):
+        tieu_de = " ".join(str(r.get("title") or "No Title").split())
+        trich = " ".join(str(r.get("body") or "No snippet").split())
+        ra += f"[{i}] {tieu_de}\nSnippet: {trich}\n"
+        url = str(r.get("href") or "")
+        if _ten_mien(url) and len(url) <= _KY_TU_URL_TOI_DA and url.isprintable() and " " not in url:
+            ra += f"{_DONG_NGUON}{url}\n"
+        ra += "\n"
+    return ra
+
+
+def tach_nguon_web(ket_qua: str) -> tuple[str, list[str]]:
+    """(phần cho mô hình đọc, danh sách đường dẫn không trùng)."""
+    giu, nguon = [], []
+    for dong in ket_qua.split("\n"):
+        if dong.startswith(_DONG_NGUON):
+            nguon.append(dong[len(_DONG_NGUON):])
+        else:
+            giu.append(dong)
+    return "\n".join(giu), list(dict.fromkeys(nguon))
+
+
+def ghi_chu_nguon(noi_bo: list[str], web: list[str], tra_web_khong_ra: bool) -> str:
+    """Đoạn tất định gắn SAU câu trả lời của nhánh tra cứu; rỗng khi không có gì để nói."""
+    if noi_bo:
+        return "Nguồn trong tài liệu đã nạp:\n" + "\n".join(f"- {n}" for n in noi_bo)
+    if web:
+        dong = "\n".join(f"- {u}" + (" (trang cơ quan nhà nước)" if la_nguon_nha_nuoc(u) else "") for u in web)
+        return "Nguồn tra trên web (chưa kiểm văn bản còn hiệu lực hay không; mở ra đối chiếu trước khi làm theo):\n" + dong
+    return KHONG_TRA_DUOC_NGUON if tra_web_khong_ra else ""
+
+
+KHONG_TRA_DUOC_NGUON = ("Lưu ý: không tra được nguồn nào cho câu này. Phần trả lời trên dựa vào kiến thức sẵn có của mô hình, có thể đã cũ; "
+                        "đừng dùng làm căn cứ.")
+
+
 __all__ = [
+    "KHONG_TRA_DUOC_NGUON",
     "WebDecision",
+    "dinh_dang_ket_qua_web",
+    "ghi_chu_nguon",
+    "la_nguon_nha_nuoc",
+    "tach_nguon_web",
     "decide_web_fallback",
     "loc_truy_van_web",
     "is_internal_question",
