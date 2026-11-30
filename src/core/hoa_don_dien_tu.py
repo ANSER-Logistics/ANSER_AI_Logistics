@@ -21,11 +21,11 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from decimal import Decimal, localcontext
 from typing import Any, Iterable, Optional
-from xml.parsers import expat
 
 from src.core import vat_catalog
 from src.core.findings import finding, sap_xep
 from src.core.tax_id import kiem_ma_so_thue, ma_chu_quan
+from src.core.xml_an_toan import doc_xml
 
 TOI_DA_DONG = 2000
 TOI_DA_MUC_BANG = 100      # bảng thuế suất và bảng phí: hoá đơn thật chỉ có vài mục; mỗi mục thuế lại duyệt mọi dòng hàng
@@ -37,30 +37,8 @@ _DO_CHINH_XAC = 80      # tích hai số 21 chữ số không được bị làm
 
 
 # ---------------------------------------------------------------------------
-# Đọc XML an toàn
+# Đọc cây XML (phân tích an toàn ở `xml_an_toan`)
 # ---------------------------------------------------------------------------
-class _KhaiBaoCam(ValueError):
-    pass
-
-
-def _phan_tich(du: bytes) -> ET.Element:
-    """Từ chối mọi khai báo DOCTYPE hay ENTITY (hoá đơn không cần, và đó là đường tấn công mở rộng thực thể), ở mọi bảng mã expat đọc được."""
-
-    def cam(*_: object) -> None:
-        raise _KhaiBaoCam("Tệp khai DOCTYPE hay ENTITY: không đọc. Hoá đơn điện tử không cần hai khai báo này.")
-
-    kiem = expat.ParserCreate()
-    kiem.StartDoctypeDeclHandler = cam
-    kiem.EntityDeclHandler = cam
-    try:
-        kiem.Parse(du, True)
-        return ET.fromstring(du)  # noqa: S314 — đã từ chối DOCTYPE/ENTITY ở trên
-    except _KhaiBaoCam:
-        raise
-    except (expat.ExpatError, ET.ParseError, LookupError, ValueError) as e:
-        raise ValueError(f"Không đọc được XML ({type(e).__name__}). Tải lại tệp XML gốc của hoá đơn.") from e
-
-
 def _ten(el: ET.Element) -> str:
     return el.tag.rsplit("}", 1)[-1]
 
@@ -116,7 +94,7 @@ def doc_thue_suat(nhan: str) -> Optional[Decimal]:
 
 def doc_hoa_don_xml(du: bytes) -> dict[str, Any]:
     """Tệp XML -> dict hoá đơn (số là `Decimal`). Ném `ValueError` khi tệp không phải đúng một hoá đơn đọc được."""
-    goc = _phan_tich(du)
+    goc = doc_xml(du)
     cac = [e for e in goc.iter() if _ten(e) == "HDon" and _tim(e, "DLHDon") is not None]
     if not cac:
         raise ValueError("Không thấy hoá đơn (thẻ HDon/DLHDon) trong tệp.")
