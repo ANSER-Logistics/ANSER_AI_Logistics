@@ -1,0 +1,37 @@
+# Dependabot: PR nâng phiên bản đi vào NHÁNH TÍCH HỢP, không vào `main` (#287, AGENTS.md §6.0).
+#
+# GIỚI HẠN PHẢI BIẾT (tài liệu GitHub, "Configuring Dependabot security updates"):
+#   1. Dependabot đọc tệp này từ NHÁNH MẶC ĐỊNH (`main`). Ở nhánh tích hợp nó chưa có tác dụng gì;
+#      phải đưa lên `main` ở lần phát hành tới.
+#   2. `target-branch` chỉ áp cho PR NÂNG PHIÊN BẢN (version updates). PR VÁ BẢO MẬT (security updates)
+#      luôn nhắm nhánh mặc định, nên #284–#286 sẽ còn lặp lại chừng nào "Dependabot security updates" còn bật.
+#      Chặn việc đó là cấu hình repo: chủ dự án quyết (tắt security updates, giữ alerts), không phải tệp này.
+#
+# Không nhảy bản lớn trong PR tự động: #285 từng nâng transformers 4.51.3 -> 5.10.1 cho pipeline huấn luyện
+# mà chưa ai chạy thử. Bản lớn làm bằng tay, kèm chạy thử trên Colab.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"                       # requirements.txt, requirements-dev.txt, requirements-gpu.txt
+    target-branch: "feat/workflow-format-and-deterministic-core"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 5
+    labels: ["enhancement"]              # AGENTS.md §5.4: đúng một nhãn trong bộ nhãn của repo
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "pip"
+    directory: "/offline_training"       # requirements_training.txt: ghim cứng cho Colab, đổi là phải chạy thử
+    target-branch: "feat/workflow-format-and-deterministic-core"
+    schedule:
+      interval: "monthly"
+      timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 2
+    labels: ["enhancement"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
