@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from sample_data.make_sample_data import CONG_TY_MAU, hoa_don_xml
+from src.core import xml_an_toan
 from src.core.hoa_don_dien_tu import (
     TOI_DA_DONG,
     TOI_DA_MUC_BANG,
@@ -247,7 +248,8 @@ def test_hoa_don_ban_chi_doi_chieu():
 
 def test_hoa_don_dieu_chinh_cho_ke_toan():
     kq = doc_va_kiem(hoa_don_xml("hoa_don_dieu_chinh_mau.xml"), CTY)
-    assert kq["hoa_don"]["lien_quan"] == {"tinh_chat": "điều chỉnh", "ky_hieu": "C26TMA", "so": "123", "ngay": "2026-11-20"}
+    assert kq["hoa_don"]["lien_quan"] == {"tinh_chat": "điều chỉnh", "ky_hieu": "C26TMA", "so": "123", "ngay": "2026-11-20",
+                                          "mau_so": "1", "loai": "1"}
     assert kq["nhap"] is None and "kế toán" in kq["ly_do_khong_nhap"]
 
 
@@ -329,3 +331,63 @@ def test_bang_thue_va_bang_phi_co_tran(bao, muc):
     with pytest.raises(ValueError, match="vượt trần"):
         doc_hoa_don_xml(du)
     doc_hoa_don_xml(du.replace(f"<{muc}/>".encode(), b"", 1))      # đúng bằng trần thì đọc được
+
+
+# ---------------------------------------------------------------------------
+# Theo nghiên cứu chuẩn dữ liệu 2026 (QĐ 1233, bảng thẻ chưa đọc)
+# ---------------------------------------------------------------------------
+def test_tinh_chat_so_5_de_nguoi_duyet_khong_cong_khong_nhap():
+    kq = kiem(("<TChat>1</TChat>", "<TChat>5</TChat>"))
+    assert loai(kq)["line_nature_review"] == "trung bình" and "line_nature_unknown" not in loai(kq)
+    assert "total_before_tax_mismatch" not in loai(kq)
+    assert kq["nhap"]["dong_bo_qua"][0]["ly_do"] == "tính chất số 5, kế toán xử lý"
+
+
+@pytest.mark.parametrize("nhan", ["KHAC", "CTTC", "KTPVDC", "KTGTT", "KHAC:%"])
+def test_nhan_thue_suat_moi_la_chua_biet_khong_phai_0(nhan):
+    assert doc_thue_suat(nhan) is None
+
+
+@pytest.mark.parametrize("phien_ban", ["3.0.0", "2.2.0", ""])
+def test_phien_ban_la_van_doc_nhung_canh_bao(phien_ban):
+    kq = kiem(("<PBan>2.0.0</PBan>", f"<PBan>{phien_ban}</PBan>"))
+    assert loai(kq)["xml_version_unknown"] == "trung bình" and kq["hoa_don"]["so"] == "123"
+
+
+@pytest.mark.parametrize("phien_ban", ["2.0.1", "2.1.0", "2.1.1"])
+def test_phien_ban_da_biet_khong_canh_bao(phien_ban):
+    assert "xml_version_unknown" not in loai(kiem(("<PBan>2.0.0</PBan>", f"<PBan>{phien_ban}</PBan>")))
+
+
+def test_thieu_so_luong_thi_co_phat_hien():
+    assert loai(kiem(("<SLuong>5</SLuong>", "")))["line_quantity_missing"] == "trung bình"
+    assert "line_quantity_missing" not in loai(kiem())
+
+
+def test_ma_bam_phan_biet_hai_tep_cung_so_hoa_don():
+    a, b = kiem(), kiem(("<SLuong>5</SLuong>", "<SLuong>6</SLuong>"))
+    assert a["khoa"] == b["khoa"] and a["ma_bam_tep"] != b["ma_bam_tep"] and len(a["ma_bam_tep"]) == 64
+    assert kiem()["ma_bam_tep"] == a["ma_bam_tep"]
+
+
+def test_tep_qua_lon_bi_tu_choi():
+    du = mua() + b" " * xml_an_toan.TOI_DA_BYTE
+    with pytest.raises(ValueError, match="lớn hơn 5 MB"):
+        doc_hoa_don_xml(du)
+
+
+def test_qua_nhieu_phan_tu_bi_tu_choi():
+    du = b"<HDon>" + b"<a/>" * (xml_an_toan.TOI_DA_PHAN_TU + 1) + b"</HDon>"
+    with pytest.raises(ValueError, match="quá nhiều phần tử"):
+        doc_hoa_don_xml(du)
+
+
+def test_long_qua_sau_bi_tu_choi():
+    n = xml_an_toan.TOI_DA_SAU + 1
+    with pytest.raises(ValueError, match="quá sâu"):
+        doc_hoa_don_xml(b"<a>" * n + b"</a>" * n)
+
+
+def test_nhieu_phan_tu_canh_nhau_khong_tinh_la_sau():
+    xml_an_toan.doc_xml(b"<a>" + b"<b><c/></b>" * 1000 + b"</a>")
+
