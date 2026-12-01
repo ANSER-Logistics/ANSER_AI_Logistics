@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional, TypedDict
+from typing import Any, Callable, Iterable, Optional, TypedDict, TypeVar
 
 # ---------------------------------------------------------------------------
 # Trọng số mặc định
@@ -198,6 +198,22 @@ def _mo_ta_gia_chao(offers: list[QuoteOffer]) -> str:
     return ", ".join(nhan)
 
 
+_T = TypeVar("_T")
+
+
+def gom_trung(cac: Iterable[_T], khoa: Callable[[_T], Any]) -> tuple[dict[Any, _T], dict[Any, list[_T]]]:
+    """
+    Luật dòng trùng dùng chung (issue #37): theo khoá, dòng GIỐNG HỆT (`==`) gộp làm một; trả (khoá có đúng một dòng, khoá có nhiều dòng KHÁC nhau).
+    Không chọn hộ dòng nào khi chúng khác nhau.
+    """
+    nhom: dict[Any, list[_T]] = {}
+    for o in cac:
+        da_co = nhom.setdefault(khoa(o), [])
+        if o not in da_co:
+            da_co.append(o)
+    return {k: ds[0] for k, ds in nhom.items() if len(ds) == 1}, {k: ds for k, ds in nhom.items() if len(ds) > 1}
+
+
 def _gom_gia_chao(
     offers: Iterable[QuoteOffer],
 ) -> tuple[dict[Any, QuoteOffer], dict[Any, list[QuoteOffer]]]:
@@ -219,14 +235,7 @@ def _gom_gia_chao(
     hơn có thể là bản mới và mới đúng. Chọn là quy tắc nghiệp vụ, thuộc quyền
     chủ dự án — ở đây chỉ tách ra để `_hard_filter` loại và nói rõ lý do.
     """
-    nhom: dict[Any, list[QuoteOffer]] = {}
-    for o in offers:
-        da_co = nhom.setdefault(o.carrier_id, [])
-        if o not in da_co:
-            da_co.append(o)
-    mot_gia = {cid: ds[0] for cid, ds in nhom.items() if len(ds) == 1}
-    nhieu_gia = {cid: ds for cid, ds in nhom.items() if len(ds) > 1}
-    return mot_gia, nhieu_gia
+    return gom_trung(offers, lambda o: o.carrier_id)
 
 
 def _hard_filter(

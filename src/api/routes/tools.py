@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.api import dependencies as _deps
 from src.api.chay_ngoai_loop import chay_ngoai_loop
 from src.api.dependencies import MAX_UPLOAD_BYTES, require_api_token
+from src.core import bang_gia_van_tai as bgvt
 from src.core import carrier_selection as cs
 from src.core import forecasting as fc
 from src.core import han_nghia_vu
@@ -934,6 +935,86 @@ async def tool_obligations_upcoming(body: NghiaVuIn, x_api_token: Optional[str] 
     d["phuong_tien"] = tuple(han_nghia_vu.PhuongTien(**x) for x in d["phuong_tien"])
     return await chay_ngoai_loop(
         han_nghia_vu.tinh_han_sap_toi, han_nghia_vu.HoSo(**d), body.tu_ngay or hom_nay_vn(), body.so_ngay, body.qua_ngay)
+
+
+# ===========================================================================
+# 15) Bảng giá cước nhà xe: đọc .xlsx, so theo tuyến. Không ghi gì, không đặt xe.
+# ===========================================================================
+@router.post("/freight-rates-import")
+async def tool_freight_rates_import(
+    request: Request,
+    file: UploadFile = File(..., description="Bảng giá cước của nhà xe (.xlsx)"),
+    carrier: str = Form("", max_length=100, description="Tên nhà xe cho các dòng không ghi"),
+    sheet: Optional[str] = Form(None, max_length=100),
+    don_vi: str = Form("", description="Người dùng khai: bảng ghi giá theo chuyen | tan | km; bỏ trống = không rõ"),
+    thue: str = Form("", description="Người dùng khai: chua_gom | gom_8 | gom_10; bỏ trống = không rõ"),
+    gio_ca: Optional[float] = Form(None, ge=0.5, le=48),
+    gio_mien_phi: Optional[float] = Form(None, ge=0, le=240),
+    x_api_token: Optional[str] = Header(None),
+):
+    """Đọc một bảng giá thành các dòng giá. Chỗ không đọc được thì nêu; không đoán giá, tải trọng hay thuế."""
+    require_api_token(x_api_token)
+    if don_vi and don_vi not in bgvt.DON_VI:
+        raise HTTPException(status_code=422, detail="don_vi phải là chuyen, tan hoặc km")
+    if thue and thue not in bgvt.THUE:
+        raise HTTPException(status_code=422, detail="thue phải là chua_gom, gom_8 hoặc gom_10")
+    data = await _doc_file(request, file)
+    try:
+        return await chay_ngoai_loop(
+            bgvt.doc_bang_gia_xlsx, data, sheet or None, nha_xe=carrier, ten_tep=(file.filename or "")[:120],
+            don_vi_mac_dinh=don_vi or None, thue_mac_dinh=thue or None, gio_ca_mac_dinh=gio_ca, gio_mien_phi_mac_dinh=gio_mien_phi)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+_NgayChu = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+
+
+class DongGiaIn(_ToolIn):
+    """Đúng các trường một dòng mà /freight-rates-import trả về."""
+
+    nha_xe: str = Field(..., min_length=1, max_length=200)
+    diem_di: str = Field(..., min_length=1, max_length=200)
+    diem_den: str = Field(..., min_length=1, max_length=200)
+    loai_thung: str = Field("", max_length=200)
+    tai_tan: Optional[float] = Field(None, gt=0, le=100)
+    container: Optional[Literal["20", "40", "45"]] = None
+    gia: Optional[int] = Field(None, ge=0, le=10**12)
+    don_vi: Optional[Literal["chuyen", "tan", "km"]] = None
+    thue: Optional[Literal["chua_gom", "gom_8", "gom_10", "gom"]] = None
+    phi_luu_ca: Optional[int] = Field(None, ge=0, le=10**12)
+    gio_ca: Optional[float] = Field(None, ge=0, le=240)
+    gio_mien_phi: Optional[float] = Field(None, ge=0, le=240)
+    tu_ngay: Optional[_NgayChu] = None
+    den_ngay: Optional[_NgayChu] = None
+    ghi_chu: str = Field("", max_length=300)
+    nguon: str = Field("", max_length=200)
+
+
+class SoBangGiaIn(_ToolIn):
+    dong: list[DongGiaIn] = Field(..., min_length=1, max_length=20000)
+    diem_di: str = Field(..., min_length=1, max_length=200)
+    diem_den: str = Field(..., min_length=1, max_length=200)
+    tai_trong: str = Field(..., min_length=1, max_length=40, description='Ví dụ "5 tấn", "1T25", "cont 20"')
+    loai_thung: str = Field("", max_length=200)
+    don_vi: Literal["chuyen", "tan", "km"] = "chuyen"
+    gio_cho: float = Field(0, ge=0, le=720, description="Số giờ chờ dự kiến, để tính phí lưu ca")
+    ngay: Optional[date] = Field(None, description="Ngày áp dụng; mặc định hôm nay (giờ Việt Nam)")
+    bi_danh: dict[str, str] = Field(default_factory=dict, max_length=200, description="Tên địa danh người dùng coi là một")
+
+
+@router.post("/freight-rates-compare")
+async def tool_freight_rates_compare(body: SoBangGiaIn, x_api_token: Optional[str] = Header(None)):
+    """Xếp giá các nhà xe cho một tuyến. Dòng thiếu thông tin nằm ở "chưa so được", kèm lý do."""
+    require_api_token(x_api_token)
+    d = body.model_dump()
+    d["ngay"] = body.ngay or hom_nay_vn()
+    try:
+        return await chay_ngoai_loop(bgvt.so_bang_gia, d.pop("dong"), **d)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 # ===========================================================================
