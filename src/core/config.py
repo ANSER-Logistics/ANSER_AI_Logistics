@@ -1,6 +1,11 @@
+import logging
 import os
+from pathlib import Path
+from typing import Optional
 
 from src.core.prompts import Prompts
+
+logger = logging.getLogger("projecta.config")
 
 # Trần kích thước tệp tải lên (ảnh hoá đơn, tài liệu KB). Ở đây — tầng T1 — vì
 # HAI tầng cùng cần: route nhận file (`api/routes`, T4) và client vision qua HTTP
@@ -33,6 +38,53 @@ def kb_embedder_id() -> str:
 
 def kb_reranker_id() -> str:
     return os.getenv("KB_RERANKER_ID", KB_RERANKER_MAC_DINH)
+
+
+# Commit GHIM cho mọi model Brain tự nạp từ Hugging Face (#306, giảm nhẹ GHSA-29pf-2h5f-8g72 của #287).
+# Lỗ đó: `config.json` của repo chứa `_attn_implementation_internal` thì `from_pretrained()` tải và CHẠY mã từ repo
+# khác, vượt `trust_remote_code=False`; `transformers` 4.x không có bản vá (vá ở 5.3.0). Nạp theo tên không ghim
+# nghĩa là mỗi lần khởi động tải bản MỚI NHẤT của repo: ai chiếm được repo (ViRanker là repo của một cá nhân) là
+# chạy được mã trong container Brain. Ghim commit thì nội dung cố định. Ba commit dưới đọc từ API công khai của
+# Hugging Face ngày 01/12/2026; `config.json` ở đúng ba commit đó đã kiểm: không có `_attn_implementation_internal`,
+# không có `auto_map`. ĐỔI một dòng ở đây là phải kiểm lại `config.json` của commit mới, ghi vào mô tả PR.
+REVISION_GHIM: dict[str, str] = {
+    KB_EMBEDDER_MAC_DINH: "5617a9f61b028005a4858fdac845db406aefb181",
+    KB_RERANKER_MAC_DINH: "922bd0d698b12e02f37717051374f40a5297e6a9",
+    # Embedder SemanticRouter tự nạp ở ENV=GPU/COLAB khi không được đưa embedder của kho (`agents/manager.py`).
+    "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+}
+
+
+def la_duong_dan_cuc_bo(model_id: str) -> bool:
+    """Id là thư mục trên đĩa (ví dụ `/models/bge-m3`): nạp từ đĩa, không có commit Hugging Face nào để ghim."""
+    return Path(model_id).expanduser().is_dir()
+
+
+def hf_revision(model_id: str, bien_env: Optional[str] = None) -> Optional[str]:
+    """
+    Commit để truyền vào `revision=` khi nạp `model_id`. None nghĩa là KHÔNG truyền `revision`.
+
+    Thứ tự: thư mục cục bộ -> None; env `bien_env` có giá trị -> giá trị đó; id có trong `REVISION_GHIM` -> commit
+    ghim; còn lại -> None kèm cảnh báo (người vận hành đổi sang model khác mà chưa ghim: vẫn chạy, nhưng nói ra).
+    """
+    if la_duong_dan_cuc_bo(model_id):
+        return None
+    if bien_env and (tu_env := os.getenv(bien_env, "").strip()):
+        return tu_env
+    if model_id in REVISION_GHIM:
+        return REVISION_GHIM[model_id]
+    logger.warning(
+        "Model %s nạp từ Hugging Face KHÔNG ghim commit (#306): repo đổi là bản tải về đổi theo. "
+        "Đặt %s hoặc thêm vào REVISION_GHIM.", model_id, bien_env or "REVISION_GHIM")
+    return None
+
+
+def kb_embedder_revision() -> Optional[str]:
+    return hf_revision(kb_embedder_id(), "KB_EMBEDDER_REVISION")
+
+
+def kb_reranker_revision() -> Optional[str]:
+    return hf_revision(kb_reranker_id(), "KB_RERANKER_REVISION")
 
 
 KB_RERANKER_MAX_LENGTH_TOI_THIEU = 64

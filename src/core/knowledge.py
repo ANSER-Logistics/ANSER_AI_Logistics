@@ -55,7 +55,13 @@ from datetime import date
 from typing import Any, Optional, Protocol
 
 from src.core.chunking import chunk_document, looks_tabular
-from src.core.config import kb_embedder_id, kb_reranker_id, kb_reranker_max_length
+from src.core.config import (
+    kb_embedder_id,
+    kb_embedder_revision,
+    kb_reranker_id,
+    kb_reranker_max_length,
+    kb_reranker_revision,
+)
 from src.core.utils import hom_nay_vn, loai_loi
 
 logger = logging.getLogger("projecta.knowledge")
@@ -326,8 +332,10 @@ class KnowledgeBase:
         if self._embedder is None:
             from sentence_transformers import SentenceTransformer
             ten = kb_embedder_id()
-            logger.info("Nạp embedder %s trên %s", ten, self.device)
-            self._embedder = SentenceTransformer(ten, device=self.device)
+            # Ghim commit (#306): None = thư mục cục bộ hoặc model chưa ghim, thì không truyền `revision` (như trước).
+            rev = kb_embedder_revision()
+            logger.info("Nạp embedder %s@%s trên %s", ten, rev or "-", self.device)
+            self._embedder = SentenceTransformer(ten, device=self.device, **({"revision": rev} if rev else {}))
         return self._embedder
 
     def loaded_embedder(self) -> Optional[Embedder]:
@@ -349,6 +357,8 @@ class KnowledgeBase:
             logger.info("Nạp reranker %s trên %s (max_length=%s)", ten, self.device, self._reranker_max_length or "mặc định")
             # `max_length` chỉ truyền khi đã đặt: bỏ trống thì đúng như trước, không phụ thuộc phiên bản sentence-transformers nhận tham số này hay không.
             kwargs: dict[str, Any] = {"max_length": self._reranker_max_length} if self._reranker_max_length else {}
+            if rev := kb_reranker_revision():      # ghim commit (#306)
+                kwargs["revision"] = rev
             self._reranker = CrossEncoder(ten, device=self.device, **kwargs)
         return self._reranker
 

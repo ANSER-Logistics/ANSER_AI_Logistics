@@ -226,8 +226,11 @@ class SemanticRouter:
             return None
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        logger.info("SemanticRouter tự nạp embedder (device=%s)", device)
-        return SentenceTransformer(model_name, device=device)
+        # Ghim commit như embedder của kho (#306): bảng commit ở `core/config.py`, một nơi (R4).
+        from src.core.config import hf_revision
+        rev = hf_revision(model_name)
+        logger.info("SemanticRouter tự nạp embedder %s@%s (device=%s)", model_name, rev or "-", device)
+        return SentenceTransformer(model_name, device=device, **({"revision": rev} if rev else {}))
 
     def __init__(
         self,
