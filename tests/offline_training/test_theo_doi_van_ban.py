@@ -7,6 +7,9 @@ from __future__ import annotations
 import datetime as dt
 import http.client
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -145,3 +148,12 @@ def test_van_ban_nhac_can_cu_cua_han_thi_bao_ra_lai_va_dung_dau(tmp_path, capsys
     assert ra.index("14/2099/NĐ-CP") < ra.index("13/2099/NĐ-CP")      # đứng trước cả văn bản dính từ khoá
     md = bao_cao.read_text(encoding="utf-8")
     assert md.count("RÀ LẠI BẢNG HẠN") == 1 and "6 tháng đầu năm" in md and "6 tháng cuối năm" in md      # một dòng, hai hạn phòng cháy
+
+
+def test_lenh_chay_duoc_chi_voi_thu_vien_chuan():
+    """Lịch ở repo tài liệu chạy lệnh này mà không cài gói nào; `-S` tắt site-packages."""
+    goc = str(Path(__file__).resolve().parents[2])
+    ma = f"import sys; sys.path.insert(0, {goc!r}); import offline_training.theo_doi_van_ban"
+    kq = subprocess.run([sys.executable, "-I", "-S", "-c", ma], capture_output=True, text=True, timeout=60)
+    assert kq.returncode == 0, kq.stderr[-2000:]
+

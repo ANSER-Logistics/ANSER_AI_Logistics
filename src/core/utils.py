@@ -1,11 +1,14 @@
+from __future__ import annotations
+
 import json
 import logging
 import re
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-import httpx
+if TYPE_CHECKING:      # nhập lúc dùng (bên dưới): lệnh theo dõi văn bản nhập module này mà chỉ có thư viện chuẩn
+    import httpx
 
 logger = logging.getLogger("projecta.utils")
 
@@ -58,6 +61,8 @@ class HttpClientPool:
 
     @classmethod
     def get_client(cls) -> httpx.AsyncClient:
+        import httpx
+
         if cls._client is None or cls._client.is_closed:
             cls._client = httpx.AsyncClient(timeout=httpx.Timeout(15.0))
         return cls._client
