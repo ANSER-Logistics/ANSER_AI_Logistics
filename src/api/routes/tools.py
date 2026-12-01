@@ -26,6 +26,7 @@ CỐ Ý không nằm trong manifest — model không sinh ra được một file
 
 from __future__ import annotations
 
+import base64
 import logging
 from dataclasses import asdict
 from datetime import date, datetime, timezone
@@ -38,6 +39,7 @@ from src.api import dependencies as _deps
 from src.api.chay_ngoai_loop import chay_ngoai_loop
 from src.api.dependencies import MAX_UPLOAD_BYTES, require_api_token
 from src.core import bang_gia_van_tai as bgvt
+from src.core import bieu_mau as bm
 from src.core import carrier_selection as cs
 from src.core import forecasting as fc
 from src.core import han_nghia_vu
@@ -1015,6 +1017,69 @@ async def tool_freight_rates_compare(body: SoBangGiaIn, x_api_token: Optional[st
         return await chay_ngoai_loop(bgvt.so_bang_gia, d.pop("dong"), **d)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+# ===========================================================================
+# 16) Biểu mẫu Word từ dữ liệu bán hàng. Mẫu nằm trong mã, số do mã tính; không lưu tệp.
+# ===========================================================================
+_Chu = Annotated[str, Field(max_length=500)]
+_Dong15 = Annotated[int, Field(ge=-(10**15), le=10**15)]
+
+
+class BenBieuMauIn(_ToolIn):
+    ten: Optional[_Chu] = None
+    dia_chi: Optional[_Chu] = None
+    ma_so_thue: Optional[_Chu] = None
+    dien_thoai: Optional[_Chu] = None
+    tai_khoan: Optional[_Chu] = None
+    ngan_hang: Optional[_Chu] = None
+
+
+class DongBieuMauIn(_ToolIn):
+    ten: str = Field(..., min_length=1, max_length=500)
+    don_vi: str = Field("", max_length=50)
+    so_luong: float = Field(..., ge=-1e9, le=1e9)
+    don_gia: _Dong15
+    thanh_tien: _Dong15
+
+
+class HoaDonNoIn(_ToolIn):
+    so: str = Field("", max_length=100)
+    ngay: Optional[_NgayHopLy] = None
+    tong: int = Field(..., ge=0, le=10**15)
+    da_thu: int = Field(..., ge=0, le=10**15)
+
+
+class BieuMauIn(_ToolIn):
+    mau: Literal["bao_gia", "de_nghi_thanh_toan", "bien_ban_giao_nhan", "doi_chieu_cong_no"]
+    ngay: Optional[_NgayHopLy] = Field(None, description="Ngày ghi trên văn bản; mặc định hôm nay (giờ Việt Nam)")
+    so: Optional[_Chu] = None
+    ben_lap: BenBieuMauIn = Field(default_factory=lambda: BenBieuMauIn.model_validate({}))
+    doi_tac: BenBieuMauIn = Field(default_factory=lambda: BenBieuMauIn.model_validate({}))
+    cong_trinh: Optional[_Chu] = None
+    dia_diem: Optional[_Chu] = None
+    thue_ghi_chu: Optional[_Chu] = None
+    hieu_luc_den: Optional[_NgayHopLy] = None
+    han_thanh_toan: Optional[_NgayHopLy] = None
+    tong: Optional[int] = Field(None, ge=-(10**15), le=10**15, description="Tổng trên sổ; khác tổng các dòng thì từ chối")
+    da_thu: int = Field(0, ge=0, le=10**15)
+    dong: list[DongBieuMauIn] = Field(default_factory=list, max_length=bm.TOI_DA_DONG)
+    hoa_don: list[HoaDonNoIn] = Field(default_factory=list, max_length=bm.TOI_DA_DONG)
+
+
+@router.post("/document-render")
+async def tool_document_render(body: BieuMauIn, x_api_token: Optional[str] = Header(None)):
+    """Dựng một biểu mẫu .docx (trả dạng base64) kèm danh sách chỗ còn thiếu."""
+    require_api_token(x_api_token)
+    d = body.model_dump()
+    d["ngay"] = body.ngay or hom_nay_vn()
+    try:
+        kq = await chay_ngoai_loop(bm.dung_bieu_mau, d.pop("mau"), d)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**{k: v for k, v in kq.items() if k != "noi_dung"}, "noi_dung_base64": base64.b64encode(kq["noi_dung"]).decode("ascii")}
 
 
 # ===========================================================================
