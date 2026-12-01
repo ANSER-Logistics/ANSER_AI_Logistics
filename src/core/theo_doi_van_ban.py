@@ -18,6 +18,7 @@ import urllib.request
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
+from src.core import han_nghia_vu
 from src.core import nguon_van_ban as nvb
 
 logger = logging.getLogger("projecta.core.van_ban")
@@ -157,6 +158,7 @@ class BoKiemVanBan:
                 trang_thai = "da_doc" if ngay else "chua_doc"
             van_ban.append({"khoa": v.khoa, "so_hieu": v.so_hieu, "ngay_ban_hanh": v.ngay_ban_hanh.isoformat(),
                             "ngay_hieu_luc": ngay.isoformat() if ngay else None, "trang_thai_hieu_luc": "da_doc" if ngay else trang_thai,
-                            "trich_yeu": v.trich_yeu, "url": v.url, "nguon": nguon_co, "co_the_lien_quan": v.co_the_lien_quan})
+                            "trich_yeu": v.trich_yeu, "url": v.url, "nguon": nguon_co, "co_the_lien_quan": v.co_the_lien_quan,
+                            "han_can_ra_lai": han_nghia_vu.can_cu_lien_quan(v.trich_yeu)})
         return {"ok": all(n["ok"] for n in cac_nguon), "kiem_luc": luc.isoformat(timespec="minutes"), "tu_bo_nho_dem": False,
                 "nguon": cac_nguon, "van_ban": van_ban, "luu_y": list(LUU_Y)}

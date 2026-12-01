@@ -130,3 +130,18 @@ def test_bao_cao_qua_dai_thi_cat_va_noi_ra():
     ra = td.bao_cao_markdown("đầu", [], [(v, "")] * 100)
     assert len(ra) <= td.TOI_DA_KY_TU_BAO_CAO and "văn bản không chép vào đây" in ra
 
+
+
+NHAC_CAN_CU = ("14/2099/NĐ-CP", "30/11/2026", "Sửa đổi một số điều của Nghị định 105/2025/NĐ-CP", 6)
+
+
+def test_van_ban_nhac_can_cu_cua_han_thi_bao_ra_lai_va_dung_dau(tmp_path, capsys):
+    tep, bao_cao = tmp_path / "tt.json", tmp_path / "bc.md"
+    chay(tep)
+    capsys.readouterr()
+    td.chay(tep, tai=gia(cong=trang_cong([MOI, NHAC_CAN_CU, *MAC_DINH])), bay_gio=BAY_GIO, nghi=0, bao_cao=bao_cao)
+    ra = capsys.readouterr().out
+    assert "RÀ LẠI BẢNG HẠN" in ra and "phòng cháy" in ra
+    assert ra.index("14/2099/NĐ-CP") < ra.index("13/2099/NĐ-CP")      # đứng trước cả văn bản dính từ khoá
+    md = bao_cao.read_text(encoding="utf-8")
+    assert md.count("RÀ LẠI BẢNG HẠN") == 1 and "6 tháng đầu năm" in md and "6 tháng cuối năm" in md      # một dòng, hai hạn phòng cháy
