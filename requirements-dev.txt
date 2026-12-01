@@ -2,7 +2,10 @@
 # (đo 04/11/2026). Sàn 8.2 giữ lại vì đó là bản `requirements.txt` từng ghim
 # — ai đang ở đó thì không bị buộc nâng. Trần <10 vì major sau chưa ai thử,
 # và pytest đổi cách thu test ở các mốc major.
-pytest>=8.2,<10
+# Sàn nâng lên 9.0.3 (#287, 01/12/2026): bản tới 9.0.2 dính GHSA-6w46-j5rx-g56g
+# (CVE-2025-71176, thư mục tạm `/tmp/pytest-of-<user>` trên UNIX). CI đã chạy
+# 9.2.0 nên sàn mới không đổi gì ở CI, chỉ chặn máy nào còn giữ bản cũ.
+pytest>=9.0.3,<10
 pytest-cov
 # tests/integration/api/test_server.py::test_chat_background_task dùng @pytest.mark.asyncio nhưng
 # thiếu plugin -> test này FAIL im lặng suốt (không phải skip, mà là fail).

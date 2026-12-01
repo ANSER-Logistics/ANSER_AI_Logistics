@@ -191,3 +191,26 @@ def test_file_requirements_ket_thuc_bang_xuong_dong():
     for p in (RUNTIME, GPU, DEV):
         noi_dung = p.read_text(encoding="utf-8")
         assert noi_dung.endswith("\n"), f"{p.name} không kết thúc bằng xuống dòng"
+
+
+def test_san_pytest_da_qua_ban_va_bao_mat():
+    """#287: pytest tới 9.0.2 dính GHSA-6w46-j5rx-g56g. Sàn của file dev phải từ 9.0.3 trở lên."""
+    rb = _doc(DEV)["pytest"]
+    san = re.search(r">=\s*([0-9.]+)", rb)
+    assert san, f"pytest trong requirements-dev.txt không có sàn: {rb!r}"
+    assert tuple(int(x) for x in san.group(1).split(".")) >= (9, 0, 3), rb
+
+
+def test_dependabot_nham_nhanh_tich_hop_khong_nham_main():
+    """#287: PR nâng bản tự động phải vào nhánh tích hợp (AGENTS.md §6.0), không nhảy bản lớn.
+
+    Đọc bằng chữ thay vì YAML để không cần thêm thư viện cho CI. Mỗi khối `package-ecosystem` phải có
+    `target-branch` khác `main` và một luật bỏ qua bản lớn.
+    """
+    noi_dung = (GOC / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    khoi = [k for k in re.split(r"\n\s*-\s*package-ecosystem:", noi_dung)[1:]]
+    assert khoi, "dependabot.yml không có khối package-ecosystem nào"
+    for k in khoi:
+        nhanh = re.search(r'target-branch:\s*"?([^"\s#]+)', k)
+        assert nhanh and nhanh.group(1) != "main", f"khối thiếu target-branch hoặc nhắm main:\n{k[:200]}"
+        assert "version-update:semver-major" in k, f"khối không chặn bản lớn:\n{k[:200]}"
