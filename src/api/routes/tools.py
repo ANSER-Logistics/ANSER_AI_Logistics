@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict
-from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from datetime import date, datetime, timezone
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,6 +39,7 @@ from src.api.chay_ngoai_loop import chay_ngoai_loop
 from src.api.dependencies import MAX_UPLOAD_BYTES, require_api_token
 from src.core import carrier_selection as cs
 from src.core import forecasting as fc
+from src.core import han_nghia_vu
 from src.core import hoa_don_dien_tu as hddt
 from src.core import inventory as inv
 from src.core import inventory_import as inv_import
@@ -55,7 +56,7 @@ from src.core.pricing import (
     compute_quote,
     doc_nguong_tuoi_gia_dau,
 )
-from src.core.utils import loai_loi
+from src.core.utils import hom_nay_vn, loai_loi
 
 logger = logging.getLogger("projecta.api.tools")
 router = APIRouter(prefix="/tools")
@@ -880,6 +881,59 @@ async def tool_legal_updates(body: LegalUpdatesIn, x_api_token: Optional[str] = 
         return await chay_ngoai_loop(BO_KIEM_VAN_BAN.kiem, body.lam_moi)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+# ===========================================================================
+# 14) Hạn nghĩa vụ sắp tới. Bảng quy tắc có nguồn, ngày tính bằng mã; không mô hình.
+# ===========================================================================
+class TaiSanIn(_ToolIn):
+    nam: int = Field(..., ge=2000, le=2100, description="Năm của báo cáo tài chính (số tại ngày 31/12)")
+    so_tien: int = Field(..., ge=0, le=10**16, description="Tổng tài sản, đồng")
+
+
+# Chặn năm vô lý ngay ở cửa: trừ ngày trên năm 1 hay 9999 là tràn số (HTTP 500).
+_NgayHopLy = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
+
+
+class XeIn(_ToolIn):
+    ten: str = Field(..., min_length=1, max_length=60, description="Tên gọi hoặc biển số, chỉ để hiện lại cho người dùng")
+    phu_hieu_het_han: Optional[_NgayHopLy] = None
+    kiem_dinh_het_han: Optional[_NgayHopLy] = None
+    bao_hiem_het_han: Optional[_NgayHopLy] = None
+
+
+class HoSoNghiaVuIn(_ToolIn):
+    ky_khai_thue: Optional[Literal["thang", "quy"]] = None
+    loai_hinh: Optional[Literal["dntn_hop_danh", "khac"]] = None
+    tinh: Optional[str] = Field(None, max_length=60)
+    co_lao_dong: Optional[bool] = None
+    dong_bhxh_hang_thang: Optional[bool] = None
+    cho_thue_lai_lao_dong: Optional[bool] = None
+    pccc: Optional[Literal["phu_luc_2", "phu_luc_1", "khong"]] = None
+    co_giay_phep_moi_truong: Optional[bool] = None
+    nop_phi_duong_bo_theo_nam: Optional[bool] = None
+    dung_hoa_don_dien_tu: Optional[bool] = None
+    ngay_bat_dau_nghi_tet: Optional[_NgayHopLy] = None
+    tong_tai_san: list[TaiSanIn] = Field(default_factory=list, max_length=20)
+    phuong_tien: list[XeIn] = Field(default_factory=list, max_length=500)
+
+
+class NghiaVuIn(_ToolIn):
+    ho_so: HoSoNghiaVuIn = Field(default_factory=lambda: HoSoNghiaVuIn.model_validate({}))
+    tu_ngay: Optional[date] = Field(None, ge=date(2020, 1, 1), le=date(2090, 12, 31), description="Mặc định là hôm nay, giờ Việt Nam")
+    so_ngay: int = Field(60, ge=1, le=400)
+    qua_ngay: int = Field(14, ge=0, le=90, description="Còn hiện hạn đã qua bao nhiêu ngày")
+
+
+@router.post("/obligations-upcoming")
+async def tool_obligations_upcoming(body: NghiaVuIn, x_api_token: Optional[str] = Header(None)):
+    """Hạn thuế, bảo hiểm, báo cáo, giấy tờ xe sắp tới theo hồ sơ doanh nghiệp. Trường chưa biết thì dòng ghi "chưa biết"."""
+    require_api_token(x_api_token)
+    d = body.ho_so.model_dump()
+    d["tong_tai_san"] = {x["nam"]: x["so_tien"] for x in d["tong_tai_san"]}
+    d["phuong_tien"] = tuple(han_nghia_vu.PhuongTien(**x) for x in d["phuong_tien"])
+    return await chay_ngoai_loop(
+        han_nghia_vu.tinh_han_sap_toi, han_nghia_vu.HoSo(**d), body.tu_ngay or hom_nay_vn(), body.so_ngay, body.qua_ngay)
 
 
 # ===========================================================================

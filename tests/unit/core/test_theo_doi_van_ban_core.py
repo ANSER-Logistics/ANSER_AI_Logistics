@@ -165,3 +165,15 @@ def test_trang_moi_khong_trung_lan_truoc_thi_bao_co_the_sot():
     bo.kiem()
     g.cong, g.giay = trang_cong([("99/2099/TT-BTC", "30/11/2026", "Thuế", 99)]), g.giay + tdvb.DEM_GIAY + 1
     assert any("có thể đã sót" in x for n in bo.kiem()["nguon"] for x in n["loi"]), MAC_DINH
+
+
+def test_ket_qua_kiem_ngay_gan_co_han_can_ra_lai():
+    trang = trang_cong([("14/2099/NĐ-CP", "30/11/2026", "Sửa đổi Luật Bảo hiểm xã hội số 41/2024/QH15", 6), *MAC_DINH])
+    def tai(url):
+        du = trang if url == nvb.GOC[nvb.CONG_VAN_BAN] else rss() if url == nvb.GOC[nvb.CONG_BAO] else chi_tiet()
+        return du.encode("utf-8") if isinstance(du, str) else du
+
+    kq = tdvb.BoKiemVanBan(tai=tai, bay_gio=lambda: dt.datetime(2026, 11, 30, 9, 0, tzinfo=tdvb.GIO_VN)).kiem()
+    theo = {v["so_hieu"]: v["han_can_ra_lai"] for v in kq["van_ban"]}
+    assert theo["14/2099/NĐ-CP"] == ["Đóng bảo hiểm xã hội bắt buộc theo tháng"]
+    assert all(v == [] for k, v in theo.items() if k != "14/2099/NĐ-CP")
