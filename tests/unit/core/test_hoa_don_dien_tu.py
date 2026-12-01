@@ -391,3 +391,33 @@ def test_long_qua_sau_bi_tu_choi():
 def test_nhieu_phan_tu_canh_nhau_khong_tinh_la_sau():
     xml_an_toan.doc_xml(b"<a>" + b"<b><c/></b>" * 1000 + b"</a>")
 
+
+# ---------------------------------------------------------------------------
+# Chứng từ không dùng tiền mặt từ 5 triệu
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("tong, nhac", [("29808000", True), ("5000000", True), ("4999999", False)])
+def test_hoa_don_mua_tu_5_trieu_thi_nhac_chung_tu(tong, nhac):
+    kq = kiem(("<TgTTTBSo>29808000</TgTTTBSo>", f"<TgTTTBSo>{tong}</TgTTTBSo>"))
+    assert ("non_cash_payment_proof" in loai(kq)) is nhac
+
+
+def test_hoa_don_ban_khong_nhac():
+    assert "non_cash_payment_proof" not in loai(doc_va_kiem(hoa_don_xml("hoa_don_ban_mau.xml"), CTY))
+
+
+def test_chua_biet_chieu_khong_nhac():
+    assert "non_cash_payment_proof" not in loai(doc_va_kiem(mua(), ""))
+
+
+def test_thieu_tong_thi_khong_nhac_nguong():
+    assert "non_cash_payment_proof" not in loai(kiem(("<TgTTTBSo>29808000</TgTTTBSo>", "")))
+
+
+@pytest.mark.parametrize("tong, ngay, tien_te, co", [
+    (5_000_000, "2025-07-01", None, True), (5_000_000, "2025-06-30", None, False), (10, "2026-01-01", "USD", True),
+    (None, "2026-01-01", None, False), (6_000_000, None, "VND", True),
+])
+def test_ham_nhac_khong_tien_mat(tong, ngay, tien_te, co):
+    from src.core.vat_catalog import canh_bao_khong_tien_mat
+    assert bool(canh_bao_khong_tien_mat(tong, ngay, tien_te)) is co
+

@@ -429,10 +429,10 @@ HOA_DON_XML: dict[str, dict[str, Any]] = {
 # Đáp án, tính tay: mua 5×4.300.000 + 20×305.000 = 27.600.000, thuế 8% = 2.208.000; bán 10×420.000 + 24×85.000 = 6.240.000, thuế 499.200;
 # điều chỉnh 5×4.300.000 = 21.500.000, thuế 1.720.000.
 DAP_AN_HOA_DON: dict[str, dict[str, Any]] = {
-    "hoa_don_mua_mau.xml": {"chieu": "mua", "tong": 29_808_000, "loai": ["seller_signature_missing"], "co_nhap": True},
+    "hoa_don_mua_mau.xml": {"chieu": "mua", "tong": 29_808_000, "loai": ["seller_signature_missing", "non_cash_payment_proof"], "co_nhap": True},
     "hoa_don_ban_mau.xml": {"chieu": "ban", "tong": 6_739_200, "loai": ["seller_signature_missing"], "co_nhap": False},
-    "hoa_don_sai_tong_mau.xml": {"chieu": "mua", "tong": 29_908_000, "loai": ["grand_total_mismatch", "seller_signature_missing"], "co_nhap": True},
-    "hoa_don_dieu_chinh_mau.xml": {"chieu": "mua", "tong": 23_220_000, "loai": ["seller_signature_missing"], "co_nhap": False},
+    "hoa_don_sai_tong_mau.xml": {"chieu": "mua", "tong": 29_908_000, "loai": ["grand_total_mismatch", "seller_signature_missing", "non_cash_payment_proof"], "co_nhap": True},
+    "hoa_don_dieu_chinh_mau.xml": {"chieu": "mua", "tong": 23_220_000, "loai": ["seller_signature_missing", "non_cash_payment_proof"], "co_nhap": False},
 }
 
 

@@ -369,6 +369,12 @@ def doc_va_kiem(du: bytes, ma_so_thue_cong_ty: str = "") -> dict[str, Any]:
     hd = doc_hoa_don_xml(du)
     chieu, ly_do = xac_dinh_chieu(hd, ma_so_thue_cong_ty)
     phat_hien = kiem_so_hoc(hd)
+    if chieu == "mua":
+        tong = hd["tong_thanh_toan"]
+        nhac = vat_catalog.canh_bao_khong_tien_mat(None if tong is None else float(tong), hd["ngay_lap"] or None, hd["tien_te"])
+        if nhac:
+            phat_hien = sap_xep(phat_hien + [finding("non_cash_payment_proof", "trung bình", "Cần chứng từ thanh toán không dùng tiền mặt",
+                                                     {"tổng_thanh_toán": _so_ra(tong), "ngưỡng": vat_catalog.NGUONG_KHONG_TIEN_MAT}, nhac)])
     co_loi_nang = any(f["severity"] == "cao" for f in phat_hien)
     with localcontext() as ngu_canh:
         ngu_canh.prec = _DO_CHINH_XAC

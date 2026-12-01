@@ -47,6 +47,25 @@ HIEU_LUC_TU = "2025-07-01"
 HIEU_LUC_DEN = "2026-12-31"
 CAN_CU_CHUNG = "Nghị quyết 204/2025/QH15 và Nghị định 174/2025/NĐ-CP"
 
+# Chứng từ thanh toán không dùng tiền mặt: theo Nghị định 181/2025/NĐ-CP (điều 26) và các bài tóm tắt, hàng hoá dịch vụ mua vào từ 5.000.000 đồng
+# (đã gồm thuế GTGT) cần chứng từ này mới được khấu trừ thuế đầu vào và tính chi phí được trừ; mua nhiều lần của một người bán trong ngày thì cộng dồn.
+# Áp dụng từ 01/7/2025. Chưa đọc nguyên văn: phần mềm chỉ CẢNH BÁO, kế toán kết luận.
+NGUONG_KHONG_TIEN_MAT = 5_000_000
+KHONG_TIEN_MAT_TU = "2025-07-01"
+
+
+def canh_bao_khong_tien_mat(tong_gom_thue: Optional[float], ngay: Optional[str], tien_te: Optional[str] = None) -> Optional[str]:
+    """Lời nhắc cho một hoá đơn MUA, hoặc None khi dưới ngưỡng, trước ngày áp dụng hay thiếu tổng tiền. Một định nghĩa cho mọi nơi cần (R4)."""
+    if tong_gom_thue is None or (ngay is not None and ngay < KHONG_TIEN_MAT_TU):
+        return None
+    if tien_te not in (None, "VND"):
+        return "Hoá đơn ghi ngoại tệ: kế toán quy đổi để xét ngưỡng 5.000.000 đồng cần chứng từ thanh toán không dùng tiền mặt."
+    if tong_gom_thue < NGUONG_KHONG_TIEN_MAT:
+        return None
+    return ("Hoá đơn mua từ 5.000.000 đồng (đã gồm thuế): cần chứng từ thanh toán không dùng tiền mặt để khấu trừ thuế GTGT và tính chi phí "
+            "được trừ; nhiều lần mua của cùng người bán trong một ngày được cộng dồn.")
+
+
 def kiem_hieu_luc_giam_thue(ngay_hoa_don: Optional[str], co_dong_giam: bool) -> tuple[Optional[str], list[str]]:
     """
     Mức 8% chỉ áp cho hoá đơn LẬP trong [HIEU_LUC_TU, HIEU_LUC_DEN]. Trả `(lỗi, cảnh báo)`.
