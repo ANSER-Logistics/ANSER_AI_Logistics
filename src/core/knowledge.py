@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Optional, Protocol
 
+from src.core import kiem_nap_model
 from src.core.chunking import chunk_document, looks_tabular
 from src.core.config import kb_embedder_id, kb_reranker_id, kb_reranker_max_length
 from src.core.utils import hom_nay_vn, loai_loi
@@ -324,8 +325,10 @@ class KnowledgeBase:
     @property
     def embedder(self) -> Embedder:
         if self._embedder is None:
-            from sentence_transformers import SentenceTransformer
             ten = kb_embedder_id()
+            # Thử trong tiến trình con trước: model làm con CHẾT (lỗi native, #289) thì ném lỗi thay vì kéo Brain chết theo.
+            kiem_nap_model.kiem_truoc("embedder", ten, {"device": self.device})
+            from sentence_transformers import SentenceTransformer
             logger.info("Nạp embedder %s trên %s", ten, self.device)
             self._embedder = SentenceTransformer(ten, device=self.device)
         return self._embedder
@@ -344,11 +347,12 @@ class KnowledgeBase:
     @property
     def reranker(self) -> Reranker:
         if self._reranker is None:
-            from sentence_transformers import CrossEncoder
             ten = kb_reranker_id()
-            logger.info("Nạp reranker %s trên %s (max_length=%s)", ten, self.device, self._reranker_max_length or "mặc định")
             # `max_length` chỉ truyền khi đã đặt: bỏ trống thì đúng như trước, không phụ thuộc phiên bản sentence-transformers nhận tham số này hay không.
             kwargs: dict[str, Any] = {"max_length": self._reranker_max_length} if self._reranker_max_length else {}
+            kiem_nap_model.kiem_truoc("reranker", ten, {"device": self.device, **kwargs})      # #289, như embedder
+            from sentence_transformers import CrossEncoder
+            logger.info("Nạp reranker %s trên %s (max_length=%s)", ten, self.device, self._reranker_max_length or "mặc định")
             self._reranker = CrossEncoder(ten, device=self.device, **kwargs)
         return self._reranker
 
