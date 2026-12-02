@@ -23,7 +23,7 @@
 # thẻ, #124). Đặt trong .env:
 #     VISION_MODEL_ID=/models/<thư mục trọng số GPTQ>      (MODELS_DIR mount ở /models; cách đặt: RUNBOOK §8, #271)
 # Mặc định của VISION_MODEL_ID vẫn là Qwen3-VL-2B, khớp src/core/config.py và .env.example
-# (tests/test_giay_phep_model.py): một đường dẫn cục bộ không làm được mặc định chung.
+# (tests/contracts/test_giay_phep_model.py): một đường dẫn cục bộ không làm được mặc định chung.
 #
 # Vì sao Brain KHÔNG cần GPU: mọi phần nặng nằm sau HTTP. Brain còn lại là
 # FastAPI + các engine tất định (pricing, reporting, inventory, calibration) —

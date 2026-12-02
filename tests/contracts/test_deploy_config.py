@@ -546,3 +546,56 @@ def test_compose_khong_ep_cung_luong_tu_hoa():
     assert re.search(r"^TEXT_QUANTIZATION=\s*$", ENV_MAU.read_text(encoding="utf-8"), re.M), (
         ".env.example phải khai TEXT_QUANTIZATION và để RỖNG mặc định"
     )
+
+
+# ---------------------------------------------------------------------------
+# .env.example không được nói hai điều ngược nhau (#273, review của Thành trên PR #277)
+# ---------------------------------------------------------------------------
+# Pilot phục vụ tên `anser-v5`. Một chú thích còn bảo chép `anser-v3-awq` ngay trên
+# `TEXT_MODEL_DIR=anser-v5-awq` thì người dựng máy chép nhầm trọng số v3: `/health` vẫn
+# xanh mà bóc yêu cầu chỉ 62/98 thay vì 91/98 (#176). Tương tự, chú thích về mặc định cũ
+# (32768 / 0.62) bị bỏ lơ lửng trên một khoảng trống thì không biết nó nói về biến nào.
+
+
+def test_chu_thich_tren_text_model_dir_khong_chi_trong_so_v3():
+    """Khối chú thích ngay trên `TEXT_MODEL_DIR=` không được bảo chép v3.
+
+    Chỉ khoá đúng khối này: server n8n thứ hai (#176) dùng v3 hợp lệ, chú thích của nó được nhắc v3.
+    """
+    dong = ENV_MAU.read_text(encoding="utf-8").splitlines()
+    vi_tri = [i for i, s in enumerate(dong) if s.startswith("TEXT_MODEL_DIR=")]
+    assert len(vi_tri) == 1, "cần đúng một dòng TEXT_MODEL_DIR= trong .env.example"
+    i = vi_tri[0]
+    assert dong[i] == "TEXT_MODEL_DIR=anser-v5-awq"
+    while i > 0 and dong[i - 1].lstrip().startswith("#"):
+        i -= 1
+        assert "anser-v3-awq" not in dong[i], f".env.example dòng {i + 1}: chú thích trên TEXT_MODEL_DIR còn bảo chép anser-v3-awq"
+
+
+def test_readme_deploy_khong_con_chi_trong_so_v3():
+    noi_dung = (GOC / "deploy" / "README.md").read_text(encoding="utf-8")
+    assert "anser-v3-awq" not in noi_dung
+
+
+def test_env_mau_ket_thuc_bang_xuong_dong():
+    assert ENV_MAU.read_bytes().endswith(b"\n"), ".env.example thiếu ký tự xuống dòng cuối tệp"
+
+
+def test_chu_thich_mac_dinh_cu_phai_nam_ngay_tren_mot_khoa():
+    """Chú thích nhắc 32768 hay 0.62 phải đi liền với khoá nó mô tả, không treo trên dòng trống."""
+    dong = ENV_MAU.read_text(encoding="utf-8").splitlines()
+    treo = []
+    i = 0
+    while i < len(dong):
+        if not dong[i].lstrip().startswith("#"):
+            i += 1
+            continue
+        dau = i
+        while i < len(dong) and dong[i].lstrip().startswith("#"):
+            i += 1
+        khoi = dong[dau:i]
+        if any("32768" in s or "0.62" in s for s in khoi):
+            sau = dong[i] if i < len(dong) else ""
+            if not re.match(r"^[A-Z][A-Z0-9_]*=", sau):
+                treo.append(dau + 1)
+    assert not treo, f".env.example có chú thích 32768/0.62 không đi liền một khoá, bắt đầu ở dòng {treo}"
