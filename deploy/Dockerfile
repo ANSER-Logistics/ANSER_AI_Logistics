@@ -35,9 +35,12 @@ COPY src/ ./src/
 COPY offline_training/ ./offline_training/
 
 # Chạy bằng user thường: container này nhận traffic từ Internet qua tunnel.
+# /sao-luu: chỗ gắn volume của service `sao-luu-redis` (#204). Tạo sẵn và giao cho
+# anser để volume mới mang đúng chủ sở hữu; không có thì volume thuộc root và
+# user thường không ghi được.
 RUN useradd --create-home --uid 10001 anser \
- && mkdir -p /app/data/vector_db \
- && chown -R anser:anser /app
+ && mkdir -p /app/data/vector_db /sao-luu \
+ && chown -R anser:anser /app /sao-luu
 USER anser
 
 EXPOSE 8000
