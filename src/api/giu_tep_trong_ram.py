@@ -49,19 +49,26 @@ from src.api.gioi_han_than import TRAN_THAN_MAC_DINH
 TEN_NGUONG = ("spool_max_size", "max_file_size")
 
 
-def giu_trong_ram(tran: int = TRAN_THAN_MAC_DINH) -> str:
-    """
-    Đặt ngưỡng giữ tệp multipart trong RAM ≥ `tran`. Không bao giờ hạ ngưỡng xuống.
-
-    Trả về tên thuộc tính đã dùng. Không tìm thấy thuộc tính nào hợp lệ thì ném RuntimeError.
-    """
+def ten_nguong(lop: type = MultiPartParser) -> str:
+    """Tên thuộc tính ngưỡng mà `lop` thật sự có (int, không phải bool). Không có thì ném RuntimeError."""
     for ten in TEN_NGUONG:
-        hien_tai = getattr(MultiPartParser, ten, None)
-        if isinstance(hien_tai, int) and not isinstance(hien_tai, bool):
-            if hien_tai < tran:
-                setattr(MultiPartParser, ten, tran)
+        gia_tri = getattr(lop, ten, None)
+        if isinstance(gia_tri, int) and not isinstance(gia_tri, bool):
             return ten
     raise RuntimeError(
         "starlette.formparsers.MultiPartParser không có thuộc tính spool_max_size (Starlette ≥ 0.46) hay max_file_size "
         "(0.27–0.45). Không biết tệp tải lên có chạm đĩa hay không, nên dừng thay vì chạy tiếp (#219, R2)."
     )
+
+
+def giu_trong_ram(tran: int = TRAN_THAN_MAC_DINH, lop: type = MultiPartParser) -> str:
+    """
+    Đặt ngưỡng giữ tệp multipart trong RAM của `lop` ≥ `tran`. Không bao giờ hạ ngưỡng xuống.
+
+    Trả về tên thuộc tính đã dùng. `lop` mặc định là parser thật; test truyền lớp giả để mô phỏng phiên bản Starlette khác mà
+    không sửa lớp thật đang chạy.
+    """
+    ten = ten_nguong(lop)
+    if getattr(lop, ten) < tran:
+        setattr(lop, ten, tran)
+    return ten

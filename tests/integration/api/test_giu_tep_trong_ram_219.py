@@ -1,13 +1,18 @@
 """
-tests/test_giu_tep_trong_ram_219.py — tệp tải lên tới các route hứa "KHÔNG ghi ra đĩa" thật sự không tạo tệp tạm (#219, R2).
+tests/integration/api/test_giu_tep_trong_ram_219.py — tệp tải lên tới các route hứa "KHÔNG ghi ra đĩa" thật sự không tạo tệp tạm (#219, R2).
 
 Đếm mọi lần `tempfile` tạo tệp trên đĩa (`TemporaryFile`, `NamedTemporaryFile`, `mkstemp`; `SpooledTemporaryFile.rollover` đi qua
 `TemporaryFile`) trong lúc xử lý request. Có ca đối chứng: hạ ngưỡng về 1 MiB như mặc định của Starlette thì bộ đếm PHẢI thấy tệp tạm,
 nên phép đo không câm. Dữ liệu là byte ngẫu nhiên (hư cấu).
+
+Chạy được trên cả hai họ Starlette mà `fastapi<1` cho phép (review của Minh trên PR #279): ca dùng parser THẬT đọc tên ngưỡng bằng
+`ten_nguong()` (`spool_max_size` từ 0.46, `max_file_size` ở 0.27–0.45) thay vì gõ cứng một tên; ca mô phỏng phiên bản dùng lớp giả
+truyền vào `giu_trong_ram(lop=...)`, không sửa lớp thật.
 """
 
 from __future__ import annotations
 
+import inspect
 import os
 import tempfile
 
@@ -73,74 +78,78 @@ def test_tep_lon_hon_1mb_khong_tao_tep_tam(dem_tep_tam, path, form, so_byte):
 
 def test_doi_chung_nguong_mac_dinh_cua_starlette_thi_co_tep_tam(dem_tep_tam, monkeypatch):
     """Chứng minh bộ đếm không câm: đúng ngưỡng 1 MiB cũ thì tệp 2 MB PHẢI chạm đĩa (đây là lỗi #219 trước khi sửa)."""
-    monkeypatch.setattr(MultiPartParser, "spool_max_size", 1024 * 1024)
+    monkeypatch.setattr(MultiPartParser, NGUONG, 1024 * 1024)
     _gui("/tools/inventory-import", {}, 2 * 1024 * 1024)
     assert dem_tep_tam["n"] >= 1
 
 
+# --- Parser THẬT đang cài -------------------------------------------------------------------------------------------------
+
+NGUONG = giu_tep_trong_ram.ten_nguong()
+
+
+def test_ten_nguong_la_thu_dat_co_ban_dem_cua_parser_dang_cai():
+    """Tên tìm được phải đúng là thứ parser đang cài đưa vào `SpooledTemporaryFile(max_size=...)`, không chỉ là một thuộc tính trùng tên."""
+    assert f"SpooledTemporaryFile(max_size=self.{NGUONG})" in inspect.getsource(MultiPartParser)
+
+
 def test_nguong_giu_trong_ram_bang_tran_than_request():
     """Một phần tệp không thể lớn hơn trần thân (middleware cắt trước), nên ngưỡng >= trần là đủ để không bao giờ tràn ra đĩa."""
-    assert MultiPartParser.spool_max_size >= TRAN_THAN_MAC_DINH
+    assert getattr(MultiPartParser, NGUONG) >= TRAN_THAN_MAC_DINH
 
 
-def test_khong_ha_nguong_da_cao_hon(monkeypatch):
-    monkeypatch.setattr(MultiPartParser, "spool_max_size", TRAN_THAN_MAC_DINH * 2)
-    giu_tep_trong_ram.giu_trong_ram()
-    assert MultiPartParser.spool_max_size == TRAN_THAN_MAC_DINH * 2
+def test_parser_that_khong_ha_nguong_da_cao_hon(monkeypatch):
+    monkeypatch.setattr(MultiPartParser, NGUONG, TRAN_THAN_MAC_DINH * 2)
+    assert giu_tep_trong_ram.giu_trong_ram() == NGUONG
+    assert getattr(MultiPartParser, NGUONG) == TRAN_THAN_MAC_DINH * 2
 
 
-def test_nang_nguong_thap(monkeypatch):
-    monkeypatch.setattr(MultiPartParser, "spool_max_size", 1024 * 1024)
-    giu_tep_trong_ram.giu_trong_ram()
-    assert MultiPartParser.spool_max_size == TRAN_THAN_MAC_DINH
+def test_parser_that_nang_nguong_thap(monkeypatch):
+    monkeypatch.setattr(MultiPartParser, NGUONG, 1024 * 1024)
+    assert giu_tep_trong_ram.giu_trong_ram() == NGUONG
+    assert getattr(MultiPartParser, NGUONG) == TRAN_THAN_MAC_DINH
 
 
-def test_starlette_khong_co_ca_hai_thuoc_tinh_thi_dung_khong_lang_le(monkeypatch):
-    """Không thấy thuộc tính ngưỡng nào: không biết tệp có chạm đĩa không, nên phải ném lỗi chứ không chạy tiếp."""
-    monkeypatch.delattr(MultiPartParser, "spool_max_size")
-    assert not hasattr(MultiPartParser, "max_file_size")
-    with pytest.raises(RuntimeError, match="spool_max_size.*max_file_size"):
-        giu_tep_trong_ram.giu_trong_ram()
+# --- Lớp giả mô phỏng từng họ Starlette (không đụng lớp thật) -------------------------------------------------------------
 
 
-# --- Starlette 0.27–0.45 gọi ngưỡng là `max_file_size` (review của Minh trên PR #279) ----------------------------------
-# FastAPI 0.115.8 + Starlette 0.45.3 thoả `fastapi<1`. CI cài bản mới, nên giả lập lớp parser cũ bằng cách đổi tên thuộc tính.
+def _lop(**thuoc_tinh):
+    return type("ParserGia", (), dict(thuoc_tinh))
 
 
-@pytest.fixture
-def parser_starlette_cu(monkeypatch):
-    """MultiPartParser kiểu 0.45.3: có `max_file_size` = 1 MiB, không có `spool_max_size`."""
-    monkeypatch.delattr(MultiPartParser, "spool_max_size")
-    monkeypatch.setattr(MultiPartParser, "max_file_size", 1024 * 1024, raising=False)
+MIB = 1024 * 1024
 
 
-def test_starlette_cu_nang_max_file_size(parser_starlette_cu):
-    assert giu_tep_trong_ram.giu_trong_ram() == "max_file_size"
-    assert MultiPartParser.max_file_size == TRAN_THAN_MAC_DINH
-    assert not hasattr(MultiPartParser, "spool_max_size")
+@pytest.mark.parametrize("ten", ["spool_max_size", "max_file_size"], ids=["starlette>=0.46", "starlette-0.27..0.45"])
+def test_lop_gia_nang_dung_thuoc_tinh(ten):
+    lop = _lop(**{ten: MIB})
+    assert giu_tep_trong_ram.giu_trong_ram(lop=lop) == ten
+    assert getattr(lop, ten) == TRAN_THAN_MAC_DINH
 
 
-def test_starlette_cu_khong_ha_nguong_da_cao_hon(parser_starlette_cu, monkeypatch):
-    monkeypatch.setattr(MultiPartParser, "max_file_size", TRAN_THAN_MAC_DINH * 2)
-    giu_tep_trong_ram.giu_trong_ram()
-    assert MultiPartParser.max_file_size == TRAN_THAN_MAC_DINH * 2
+@pytest.mark.parametrize("ten", ["spool_max_size", "max_file_size"])
+def test_lop_gia_khong_ha_nguong_da_cao_hon(ten):
+    lop = _lop(**{ten: TRAN_THAN_MAC_DINH * 2})
+    giu_tep_trong_ram.giu_trong_ram(lop=lop)
+    assert getattr(lop, ten) == TRAN_THAN_MAC_DINH * 2
 
 
-def test_starlette_moi_dung_spool_max_size():
-    assert giu_tep_trong_ram.giu_trong_ram() == "spool_max_size"
-
-
-def test_co_ca_hai_ten_thi_uu_tien_ten_moi(monkeypatch):
+def test_lop_gia_co_ca_hai_ten_thi_uu_tien_ten_moi():
     """Bản nào đó có cả hai: `spool_max_size` mới là cái đặt cỡ bản đệm, `max_file_size` có thể mang nghĩa khác."""
-    monkeypatch.setattr(MultiPartParser, "spool_max_size", 1024 * 1024)
-    monkeypatch.setattr(MultiPartParser, "max_file_size", 7, raising=False)
-    assert giu_tep_trong_ram.giu_trong_ram() == "spool_max_size"
-    assert MultiPartParser.spool_max_size == TRAN_THAN_MAC_DINH
-    assert MultiPartParser.max_file_size == 7
+    lop = _lop(spool_max_size=MIB, max_file_size=7)
+    assert giu_tep_trong_ram.giu_trong_ram(lop=lop) == "spool_max_size"
+    assert lop.spool_max_size == TRAN_THAN_MAC_DINH
+    assert lop.max_file_size == 7
+
+
+def test_lop_gia_khong_co_thuoc_tinh_nao_thi_dung_khong_lang_le():
+    """Không thấy thuộc tính ngưỡng nào (ví dụ Starlette 0.13): không biết tệp có chạm đĩa không, nên phải ném lỗi."""
+    with pytest.raises(RuntimeError, match="spool_max_size.*max_file_size"):
+        giu_tep_trong_ram.giu_trong_ram(lop=_lop())
 
 
 @pytest.mark.parametrize("gia_tri", [None, True, "1048576", 1.5])
-def test_thuoc_tinh_sai_kieu_thi_dung(monkeypatch, gia_tri):
-    monkeypatch.setattr(MultiPartParser, "spool_max_size", gia_tri)
+@pytest.mark.parametrize("ten", ["spool_max_size", "max_file_size"])
+def test_lop_gia_thuoc_tinh_sai_kieu_thi_dung(ten, gia_tri):
     with pytest.raises(RuntimeError):
-        giu_tep_trong_ram.giu_trong_ram()
+        giu_tep_trong_ram.giu_trong_ram(lop=_lop(**{ten: gia_tri}))
