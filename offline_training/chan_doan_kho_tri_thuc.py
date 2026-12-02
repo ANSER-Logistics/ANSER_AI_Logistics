@@ -19,7 +19,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.core.config import kb_embedder_id, kb_reranker_id  # noqa: E402
+from src.core.config import (  # noqa: E402
+    kb_embedder_id,
+    kb_embedder_revision,
+    kb_reranker_id,
+    kb_reranker_max_length,
+    kb_reranker_revision,
+)
 from src.core.kiem_nap_model import KhoTriThucKhongChayDuoc, kiem_truoc  # noqa: E402
 
 
@@ -36,9 +42,14 @@ def main() -> int:
     print(f"Python {platform.python_version()} | {platform.system()} {platform.release()} | {ban}")
 
     hong = 0
-    for loai, ten in (("embedder", kb_embedder_id()), ("reranker", kb_reranker_id())):
+    do_dai = kb_reranker_max_length()
+    for loai, ten, rev, them in (
+        ("embedder", kb_embedder_id(), kb_embedder_revision(), {}),
+        ("reranker", kb_reranker_id(), kb_reranker_revision(), {"max_length": do_dai} if do_dai else {}),
+    ):
         try:
-            tt = kiem_truoc(loai, ten, {"device": thiet_bi})
+            # Đúng tham số Brain sẽ nạp, gồm commit đã ghim (#306).
+            tt = kiem_truoc(loai, ten, {"device": thiet_bi, **them, **({"revision": rev} if rev else {})})
             print(f"{loai:9} {ten}: " + {"ok": "nạp và chạy được",
                                         "thieu_thu_vien": "máy chưa cài sentence-transformers: chưa thử được",
                                         "loi_python": "lỗi Python thường (sai tên model, mạng...), không chết: xem log",

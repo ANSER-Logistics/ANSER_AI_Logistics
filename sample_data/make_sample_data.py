@@ -429,10 +429,10 @@ HOA_DON_XML: dict[str, dict[str, Any]] = {
 # Đáp án, tính tay: mua 5×4.300.000 + 20×305.000 = 27.600.000, thuế 8% = 2.208.000; bán 10×420.000 + 24×85.000 = 6.240.000, thuế 499.200;
 # điều chỉnh 5×4.300.000 = 21.500.000, thuế 1.720.000.
 DAP_AN_HOA_DON: dict[str, dict[str, Any]] = {
-    "hoa_don_mua_mau.xml": {"chieu": "mua", "tong": 29_808_000, "loai": ["seller_signature_missing"], "co_nhap": True},
+    "hoa_don_mua_mau.xml": {"chieu": "mua", "tong": 29_808_000, "loai": ["seller_signature_missing", "non_cash_payment_proof"], "co_nhap": True},
     "hoa_don_ban_mau.xml": {"chieu": "ban", "tong": 6_739_200, "loai": ["seller_signature_missing"], "co_nhap": False},
-    "hoa_don_sai_tong_mau.xml": {"chieu": "mua", "tong": 29_908_000, "loai": ["grand_total_mismatch", "seller_signature_missing"], "co_nhap": True},
-    "hoa_don_dieu_chinh_mau.xml": {"chieu": "mua", "tong": 23_220_000, "loai": ["seller_signature_missing"], "co_nhap": False},
+    "hoa_don_sai_tong_mau.xml": {"chieu": "mua", "tong": 29_908_000, "loai": ["grand_total_mismatch", "seller_signature_missing", "non_cash_payment_proof"], "co_nhap": True},
+    "hoa_don_dieu_chinh_mau.xml": {"chieu": "mua", "tong": 23_220_000, "loai": ["seller_signature_missing", "non_cash_payment_proof"], "co_nhap": False},
 }
 
 
@@ -554,6 +554,46 @@ def ghi_doi_tac(path: Path, vai_tro: str) -> Path:
     return _ghi(path, bang_doi_tac(vai_tro), "Danh sach")
 
 
+# ---------------------------------------------------------------------------
+# Bảng giá cước của ba nhà xe HƯ CẤU: mỗi tệp một bố cục và vài chỗ khó gieo sẵn.
+# ---------------------------------------------------------------------------
+_TIEU_DE_CUOC = ["Tuyến", "Tải trọng", "Loại thùng", "Giá cước (VNĐ/chuyến)", "Đơn vị tính", "VAT", "Phí lưu ca", "Số giờ/ca", "Giờ miễn phí",
+                 "Hiệu lực đến"]
+BANG_GIA_NHA_XE: dict[str, dict[str, Any]] = {
+    "bang_gia_nha_xe_A_mau.xlsx": {"khai": {"nha_xe": "Nhà xe Mẫu A"}, "dong": [
+        ["BẢNG GIÁ CƯỚC - NHÀ XE MẪU A (hư cấu)"],
+        _TIEU_DE_CUOC,
+        ["Hải Phòng - Hà Nội", "5 tấn", "thùng kín", 3_500_000, "chuyến", "Chưa gồm VAT", 500_000, 8, 4, "31/12/2026"],
+        ["Hải Phòng - Hà Nội", "8 tấn", "thùng kín", 4_800_000, "chuyến", "Chưa gồm VAT", 600_000, 8, 4, "31/12/2026"],
+        ["Hải Phòng - Thái Bình", "5 tấn", "thùng kín", 2_900_000, "chuyến", "Chưa gồm VAT", 500_000, 8, 4, "31/12/2026"],
+        ["Hà Nội - Hải Phòng", "5 tấn", "thùng kín", 3_200_000, "chuyến", "Chưa gồm VAT", 500_000, 8, 4, "31/12/2026"],
+    ]},
+    # Ma trận tuyến × trọng tải, không ghi thuế và đơn vị: người dùng khai khi tải; không có phí lưu ca.
+    "bang_gia_nha_xe_B_mau.xlsx": {"khai": {"nha_xe": "Nhà xe Mẫu B", "don_vi_mac_dinh": "chuyen", "thue_mac_dinh": "chua_gom"}, "dong": [
+        ["Tuyến", "1,25 tấn", "5 tấn", "8 tấn", "Cont 20"],
+        ["Hải Phòng - Hà Nội", 1_900_000, 3_300_000, 4_500_000, "liên hệ"],
+        ["Hải Phòng - Thái Bình", 1_500_000, 2_700_000, None, None],
+    ]},
+    "bang_gia_nha_xe_C_mau.xlsx": {"khai": {"nha_xe": "Nhà xe Mẫu C"}, "dong": [
+        _TIEU_DE_CUOC,
+        ["Hải Phòng - Hà Nội", "5T", "thùng kín", 3_780_000, "chuyến", "Đã gồm VAT 8%", 400_000, 8, 6, "31/12/2026"],
+        ["Hải Phòng - Hà Nội", "5T", "mui bạt", 3_000_000, "chuyến", "Chưa gồm VAT", 400_000, 8, 6, "30/11/2026"],       # hết hạn
+        ["Hải Phòng - Thái Bình", "5T", "thùng kín", 2_600_000, "chuyến", "Chưa gồm VAT", None, None, None, None],
+        ["Hải Phòng - Thái Bình", "5T", "thùng kín", 2_800_000, "chuyến", "Chưa gồm VAT", None, None, None, None],        # trùng khác giá
+    ]},
+}
+# Câu hỏi mẫu: Hải Phòng → Hà Nội, 5 tấn, ngày 01/12/2026. Đáp án tính tay: (nhà xe, tổng trước thuế) theo từng nhóm loại thùng.
+DAP_AN_BANG_GIA: dict[int, dict[str, list[tuple[str, int]]]] = {
+    0: {"không ghi": [("Nhà xe Mẫu B", 3_300_000)], "thùng kín": [("Nhà xe Mẫu A", 3_500_000), ("Nhà xe Mẫu C", 3_500_000)]},
+    # 13 giờ chờ: A quá 9 giờ = 2 ca; C quá 7 giờ = 1 ca 400.000 đã gồm 8% = 370.370 trước thuế; B không ghi phí chờ nên không xếp hạng.
+    13: {"không ghi": [], "thùng kín": [("Nhà xe Mẫu C", 3_870_370), ("Nhà xe Mẫu A", 4_500_000)]},
+}
+
+
+def ghi_bang_gia(path: Path, ten: str) -> Path:
+    return _ghi(path, BANG_GIA_NHA_XE[ten]["dong"], "Bảng giá")
+
+
 def main() -> None:
     path = ghi_xlsx(Path(__file__).parent / "ton_kho_mau.xlsx")
     sau = ghi_xlsx(Path(__file__).parent / "ton_kho_mau_ban_sau.xlsx", KY_DEN_SAU, DONG_BAN_SAU)
@@ -575,6 +615,9 @@ def main() -> None:
         f = ghi_hoa_don(Path(__file__).parent / ten, ten)
         dap = DAP_AN_HOA_DON[ten]
         print(f"Đã ghi: {f}  (chiều {dap['chieu']}, tổng in trên hoá đơn {_tien(dap['tong'])}, {'có' if dap['co_nhap'] else 'không có'} bản nháp nhập kho)")
+    for ten in BANG_GIA_NHA_XE:
+        f = ghi_bang_gia(Path(__file__).parent / ten, ten)
+        print(f"Đã ghi: {f}  (khai khi tải: {BANG_GIA_NHA_XE[ten]['khai']})")
     try:
         for ten, lech in (("hoa_don_cuoc_mau.png", 0), ("hoa_don_cuoc_mau_sai_tong.png", LECH_HOA_DON)):
             a = ghi_anh_hoa_don(Path(__file__).parent / ten, lech)

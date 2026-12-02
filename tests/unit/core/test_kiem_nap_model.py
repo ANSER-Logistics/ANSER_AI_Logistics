@@ -118,3 +118,12 @@ def test_nap_tai_lieu_khi_model_lam_con_chet_tra_503_va_brain_van_song(monkeypat
     assert r.status_code == 503, r.text
     assert r.json()["error"] == "kho_tri_thuc_khong_chay" and "#289" in r.json()["detail"]
     assert client.get("/health").status_code == 200
+
+
+def test_import_hong_khong_phai_importerror_la_loi_thuong(monkeypatch, tmp_path):
+    """Gói có mà import ném lỗi khác (vd OSError khi nạp DLL): lỗi Python thường, không bị tính là chết, không trả 503."""
+    goi = tmp_path / "sentence_transformers"
+    goi.mkdir()
+    (goi / "__init__.py").write_text("raise OSError('không nạp được DLL (giả)')\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    assert kiem_truoc("embedder", "x/y", {"device": "cpu"}) == "loi_python"

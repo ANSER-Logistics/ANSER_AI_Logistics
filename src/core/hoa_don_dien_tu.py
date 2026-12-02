@@ -5,7 +5,8 @@ Toàn bộ bằng mã (R1): số lấy nguyên từ XML (`Decimal`), không có 
 
 CĂN CỨ CẤU TRÚC THẺ
     Quyết định 1450/QĐ-TCT (07/10/2021), phần hoá đơn GTGT, đọc ngày 30/11/2026 qua một trang chép văn bản (luatvietnam.vn), CHƯA đối chiếu bản chính thức,
-    chưa đọc bản sửa đổi 1510/QĐ-TCT và các phụ lục; Nghị định 254/2026 và Thông tư 91/2026 (từ 01/7/2026) có thể đã đổi định dạng, chưa kiểm.
+    chưa đọc bản sửa đổi 1510/QĐ-TCT và các phụ lục. Chuẩn dữ liệu hiện hành là Quyết định 1233/QĐ-CT (27/8/2026): BẢNG THẺ CHƯA ĐỌC (Brain #300).
+    Theo bài tóm tắt, chuẩn mới có `TChat` 1-5 (giá trị 5 chưa rõ nghĩa: để người duyệt) và thêm nhãn thuế suất (nhãn lạ là "chưa biết", không là 0).
     Giá trị `TChat`: văn bản đọc được chỉ nêu "4 - ghi chú/diễn giải"; 1 hàng hoá, 2 khuyến mại, 3 chiết khấu thương mại là theo thông lệ phần mềm hoá đơn.
     Chỗ nào không chắc, bộ đọc trả "chưa kiểm được", không đoán.
 
@@ -15,6 +16,7 @@ KHÔNG làm: kiểm chữ ký số, tra trạng thái hoá đơn trên cổng th
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -32,6 +34,9 @@ TOI_DA_MUC_BANG = 100      # bảng thuế suất và bảng phí: hoá đơn th
 LUU_Y_CHUNG = ("Chưa kiểm chữ ký số và chưa tra trạng thái hoá đơn trên cổng thuế: bản nháp không chứng minh hoá đơn hợp lệ.",
                "Người duyệt đối chiếu với hoá đơn gốc trước khi ghi sổ.")
 HANG_HOA, KHUYEN_MAI, CHIET_KHAU, GHI_CHU = 1, 2, 3, 4
+TINH_CHAT_MOI = 5      # có trong chuẩn 2026 theo bài tóm tắt, chưa đọc được nghĩa: không cộng, không lập phiếu, người duyệt xử lý
+# Phiên bản định dạng đã gặp trong văn bản đọc được. Phiên bản khác vẫn đọc nhưng cảnh báo: tên thẻ có thể đã đổi.
+PHIEN_BAN_DA_BIET = ("2.0.0", "2.0.1", "2.1.0", "2.1.1")
 _SO = re.compile(r"-?\d{1,21}(\.\d{1,6})?", re.ASCII)
 _DO_CHINH_XAC = 80      # tích hai số 21 chữ số không được bị làm tròn hay làm vỡ `quantize`
 
@@ -134,7 +139,8 @@ def doc_hoa_don_xml(du: bytes) -> dict[str, Any]:
     lq = _tim(chung, "TTHDLQuan")
     lien_quan = None if lq is None else {
         "tinh_chat": {"1": "thay thế", "2": "điều chỉnh"}.get(_chu(lq, "TCHDon"), "không rõ"),
-        "ky_hieu": _chu(lq, "KHHDCLQuan"), "so": _chu(lq, "SHDCLQuan"), "ngay": _chu(lq, "NLHDCLQuan")}
+        "ky_hieu": _chu(lq, "KHHDCLQuan"), "so": _chu(lq, "SHDCLQuan"), "ngay": _chu(lq, "NLHDCLQuan"),
+        "mau_so": _chu(lq, "KHMSHDCLQuan"), "loai": _chu(lq, "LHDCLQuan")}
     return {
         "phien_ban": _chu(chung, "PBan"), "mau_so": _chu(chung, "KHMSHDon"), "ky_hieu": _chu(chung, "KHHDon"), "so": _chu(chung, "SHDon"),
         "ngay_lap": _chu(chung, "NLap"), "tien_te": _chu(chung, "DVTTe").upper() or None, "ty_gia": so(chung, "TGia", "thông tin chung"),
@@ -197,12 +203,23 @@ def _kiem_so_hoc(hd: dict[str, Any]) -> list[dict[str, Any]]:
             bao("line_amount_mismatch", "cao", f"Dòng {d['stt']}: thành tiền không bằng số lượng × đơn giá trừ chiết khấu",
                 {"số_lượng": d["so_luong"], "đơn_giá": d["don_gia"], "chiết_khấu": d["chiet_khau"], "thành_tiền": d["thanh_tien"], "tính_lại": tinh},
                 "Đối chiếu dòng này với hoá đơn gốc.", abs(tinh - d["thanh_tien"]), product=d["ten"], code=d["ma"] or None)
-    la = [d["stt"] for d in dong if d["tinh_chat"] not in (HANG_HOA, KHUYEN_MAI, CHIET_KHAU, GHI_CHU)]
+    if hd["phien_ban"] not in PHIEN_BAN_DA_BIET:
+        bao("xml_version_unknown", "trung bình", "Phiên bản định dạng hoá đơn chưa được đối chiếu", {"phiên_bản": hd["phien_ban"][:20] or "không ghi"},
+            "Đối chiếu các số đọc được với bản in của hoá đơn.")
+    moi = [d["stt"] for d in dong if d["tinh_chat"] == TINH_CHAT_MOI]
+    if moi:
+        bao("line_nature_review", "trung bình", "Có dòng tính chất số 5: phần mềm chưa biết cách tính", {"dòng": moi[:20]},
+            "Kế toán xác định cách ghi sổ; tổng tiền chưa được kiểm theo dòng.")
+    la = [d["stt"] for d in dong if d["tinh_chat"] not in (HANG_HOA, KHUYEN_MAI, CHIET_KHAU, GHI_CHU, TINH_CHAT_MOI)]
     if la:
         bao("line_nature_unknown", "trung bình", "Có dòng không rõ tính chất (TChat)", {"dòng": la[:20]},
             "Người duyệt xác định dòng là hàng hoá, khuyến mại, chiết khấu hay ghi chú.")
 
     hang = [d for d in dong if d["tinh_chat"] == HANG_HOA]
+    thieu_luong = [d["stt"] for d in hang if d["so_luong"] is None]
+    if thieu_luong:
+        bao("line_quantity_missing", "trung bình", "Có dòng hàng hoá không có số lượng: không kiểm được và không nhập kho được", {"dòng": thieu_luong[:20]},
+            "Đối chiếu các dòng này với hoá đơn gốc.")
     thieu_tien = [d["stt"] for d in hang if d["thanh_tien"] is None]
     if thieu_tien:
         bao("line_amount_missing", "trung bình", "Có dòng hàng hoá không có thành tiền: không cộng được các dòng", {"dòng": thieu_tien[:20]},
@@ -215,7 +232,7 @@ def _kiem_so_hoc(hd: dict[str, Any]) -> list[dict[str, Any]]:
     if km_co_tien:
         bao("total_unverified", "trung bình", "Dòng khuyến mại có ghi tiền: chưa kiểm được tổng tiền trước thuế", {"dòng": km_co_tien[:20]},
             "Người duyệt cộng lại theo hoá đơn gốc.")
-    cong_duoc = bool(hang) and not la and not km_co_tien and not thieu_tien
+    cong_duoc = bool(hang) and not la and not moi and not km_co_tien and not thieu_tien
     tong_dong = _tong(d["thanh_tien"] for d in hang) if cong_duoc else None
     if not co_chiet_khau:
         lech("total_before_tax_mismatch", "Tổng tiền trước thuế không bằng tổng các dòng", hd["tong_chua_thue"], tong_dong)
@@ -320,7 +337,8 @@ def _dung_nhap(hd: dict[str, Any], chieu: Optional[str], co_loi_nang: bool) -> t
     vnd = hd["tien_te"] in (None, "VND")
     for d in hd["dong"]:
         if d["tinh_chat"] not in (HANG_HOA, KHUYEN_MAI):
-            bo_qua.append({"stt": d["stt"], "ten": d["ten"], "ly_do": {CHIET_KHAU: "chiết khấu thương mại", GHI_CHU: "ghi chú"}.get(d["tinh_chat"], "không rõ tính chất")})
+            ly_do = {CHIET_KHAU: "chiết khấu thương mại", GHI_CHU: "ghi chú", TINH_CHAT_MOI: "tính chất số 5, kế toán xử lý"}
+            bo_qua.append({"stt": d["stt"], "ten": d["ten"], "ly_do": ly_do.get(d["tinh_chat"], "không rõ tính chất")})
             continue
         ghi_chu: list[str] = []
         gia_von = None
@@ -351,6 +369,12 @@ def doc_va_kiem(du: bytes, ma_so_thue_cong_ty: str = "") -> dict[str, Any]:
     hd = doc_hoa_don_xml(du)
     chieu, ly_do = xac_dinh_chieu(hd, ma_so_thue_cong_ty)
     phat_hien = kiem_so_hoc(hd)
+    if chieu == "mua":
+        tong = hd["tong_thanh_toan"]
+        nhac = vat_catalog.canh_bao_khong_tien_mat(None if tong is None else float(tong), hd["ngay_lap"] or None, hd["tien_te"])
+        if nhac:
+            phat_hien = sap_xep(phat_hien + [finding("non_cash_payment_proof", "trung bình", "Cần chứng từ thanh toán không dùng tiền mặt",
+                                                     {"tổng_thanh_toán": _so_ra(tong), "ngưỡng": vat_catalog.NGUONG_KHONG_TIEN_MAT}, nhac)])
     co_loi_nang = any(f["severity"] == "cao" for f in phat_hien)
     with localcontext() as ngu_canh:
         ngu_canh.prec = _DO_CHINH_XAC
@@ -363,7 +387,9 @@ def doc_va_kiem(du: bytes, ma_so_thue_cong_ty: str = "") -> dict[str, Any]:
             return {k: ra(x) for k, x in v.items()}
         return [ra(x) for x in v] if isinstance(v, list) else v
 
-    return {"ok": True, "hoa_don": ra(hd), "khoa": khoa_hoa_don(hd), "chieu": chieu, "ly_do_chieu": ly_do, "findings": phat_hien,
+    # Mã băm cho nơi lưu trữ: cùng khoá mà khác mã băm là hai tệp khác nhau của một số hoá đơn (xung đột, người xử lý).
+    return {"ok": True, "hoa_don": ra(hd), "khoa": khoa_hoa_don(hd), "ma_bam_tep": hashlib.sha256(du).hexdigest(),
+            "chieu": chieu, "ly_do_chieu": ly_do, "findings": phat_hien,
             "co_loi_nang": co_loi_nang, "nhap": nhap, "ly_do_khong_nhap": ly_do_khong, "luu_y": list(LUU_Y_CHUNG)}
 
 

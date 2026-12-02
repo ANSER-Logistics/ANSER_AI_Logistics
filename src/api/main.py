@@ -153,9 +153,6 @@ async def handle_validation(request: Request, exc: RequestValidationError):
     )
 
 
-# Quá tải KHÔNG phải lỗi máy chủ — nó là câu trả lời hợp lệ "đang bận, quay
-# lại sau". Trả 500 ở đây khiến client retry ngay lập tức và làm tình hình tệ
-# thêm; 503 kèm Retry-After nói cho client biết chờ bao lâu là đủ.
 @app.exception_handler(KhoTriThucKhongChayDuoc)
 async def handle_kho_tri_thuc_khong_chay(request: Request, exc: KhoTriThucKhongChayDuoc):
     """
@@ -166,6 +163,9 @@ async def handle_kho_tri_thuc_khong_chay(request: Request, exc: KhoTriThucKhongC
     return JSONResponse(status_code=503, content={"error": "kho_tri_thuc_khong_chay", "detail": str(exc)})
 
 
+# Quá tải KHÔNG phải lỗi máy chủ — nó là câu trả lời hợp lệ "đang bận, quay
+# lại sau". Trả 500 ở đây khiến client retry ngay lập tức và làm tình hình tệ
+# thêm; 503 kèm Retry-After nói cho client biết chờ bao lâu là đủ.
 @app.exception_handler(Overloaded)
 async def handle_overloaded(request: Request, exc: Overloaded):
     return JSONResponse(

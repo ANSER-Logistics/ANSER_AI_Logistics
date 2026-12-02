@@ -16,13 +16,16 @@ Test đi qua ĐÚNG đường thật: ghi .xlsx, đọc lại bằng bộ nạp,
 
 from __future__ import annotations
 
+from datetime import date
 from io import BytesIO
 
 import pytest
 
 from sample_data.make_sample_data import (
+    BANG_GIA_NHA_XE,
     CONG_TY_MAU,
     DANH_MUC,
+    DAP_AN_BANG_GIA,
     DAP_AN_HOA_DON,
     DOI_TAC,
     DONG,
@@ -33,11 +36,13 @@ from sample_data.make_sample_data import (
     LOI_GIEO,
     LOI_HOI_TO,
     bang,
+    ghi_bang_gia,
     ghi_danh_muc,
     ghi_doi_tac,
     ghi_hoa_don,
     ghi_xlsx,
 )
+from src.core.bang_gia_van_tai import doc_bang_gia_xlsx, so_bang_gia
 from src.core.hoa_don_dien_tu import doc_va_kiem, khop_hang
 from src.core.inventory import audit_inventory
 from src.core.inventory_import import parse_inventory_table
@@ -322,3 +327,19 @@ def test_dong_hoa_don_mau_khop_dung_hang_trong_kho(tmp_path, ten, cach_khop):
     ket = khop_hang(dong, kho, kq["chieu"])
     assert [m["status"] for m in ket] == [cach_khop] * len(dong)
     assert all(m["ref"] for m in ket)
+
+
+@pytest.mark.parametrize("gio_cho", sorted(DAP_AN_BANG_GIA))
+def test_so_ba_bang_gia_mau_ra_dung_dap_an(tmp_path, gio_cho):
+    dong = []
+    for ten, mau in BANG_GIA_NHA_XE.items():
+        du = ghi_bang_gia(tmp_path / ten, ten).read_bytes()
+        kq = doc_bang_gia_xlsx(du, ten_tep=ten, **mau["khai"])
+        assert kq["ok"], (ten, kq)
+        dong += kq["dong"]
+    r = so_bang_gia(dong, diem_di="Hải Phòng", diem_den="Hà Nội", tai_trong="5 tấn", gio_cho=gio_cho, ngay=date(2026, 12, 1))
+    assert {n["loai_thung"]: [(m["nha_xe"], m["tong_truoc_thue"]) for m in n["xep_hang"]] for n in r["nhom"]} == DAP_AN_BANG_GIA[gio_cho]
+    assert [m["nha_xe"] for m in r["bi_loai"]] == ["Nhà xe Mẫu C"] and "hết hiệu lực" in r["bi_loai"][0]["ly_do"]
+    thai_binh = so_bang_gia(dong, diem_di="Hải Phòng", diem_den="Thái Bình", tai_trong="5 tấn", ngay=date(2026, 12, 1))
+    assert [f["kind"] for f in thai_binh["findings"]] == ["freight_conflicting_rows"]
+

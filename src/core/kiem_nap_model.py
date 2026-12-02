@@ -18,6 +18,8 @@ với đúng tham số rồi nhúng (hoặc xếp hạng) một câu thử cố 
   gặp đúng lỗi đó dưới dạng exception thường, không chết. Nhờ vậy hành vi với lỗi thường không đổi.
 - Con CHẾT (mã thoát khác: tín hiệu trên Linux, `0xC0000005` trên Windows...): ném `KhoTriThucKhongChayDuoc`. Route trả 503
   kèm lời giải thích; Brain sống, các chức năng không cần kho tri thức vẫn chạy. Kết quả này nhớ tới khi khởi động lại.
+  Hệ quả khi bật `KB_KIEM_TRUOC=1` trên Linux: con bị hệ điều hành giết vì hết RAM (OOM) cũng tính là chết, kho tắt tới khi
+  khởi động lại. Chấp nhận: máy thiếu RAM để nạp model thì tiến trình chính nạp cũng dễ chết theo.
 
 Bật bằng `KB_KIEM_TRUOC`: `auto` (mặc định, chỉ trên Windows, nơi đã thấy lỗi), `1` (luôn), `0` (tắt). Giá trị khác là lỗi
 cấu hình. Chi phí: lần nạp đầu của mỗi model chậm thêm đúng một lần nạp model (con tải vào bộ nhớ đệm Hugging Face, cha dùng lại,
@@ -49,6 +51,9 @@ try:
     import sentence_transformers as st
 except ImportError:
     sys.exit(%d)
+except BaseException as exc:   # import hỏng mà không phải ImportError (vd OSError khi nạp DLL): lỗi thường, không phải chết
+    print(type(exc).__name__, str(exc)[:300], file=sys.stderr)
+    sys.exit(%d)
 try:
     if loai == "embedder":
         st.SentenceTransformer(ten, **kw).encode(["kiểm tra nạp model"])
@@ -57,7 +62,7 @@ try:
 except BaseException as exc:
     print(type(exc).__name__, str(exc)[:300], file=sys.stderr)
     sys.exit(%d)
-""" % (MA_THIEU_THU_VIEN, MA_LOI_PYTHON)
+""" % (MA_THIEU_THU_VIEN, MA_LOI_PYTHON, MA_LOI_PYTHON)
 
 
 class KhoTriThucKhongChayDuoc(RuntimeError):

@@ -24,6 +24,7 @@ from typing import Optional
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from src.core import han_nghia_vu  # noqa: E402
 from src.core import nguon_van_ban as nvb  # noqa: E402
 from src.core import theo_doi_van_ban as tdvb  # noqa: E402
 
@@ -64,6 +65,8 @@ def bao_cao_markdown(dau_de: str, loi: list[str], muc: list[tuple[nvb.VanBan, st
     for i, (v, hieu_luc) in enumerate(muc):
         dong = (f"- {'**Có thể liên quan** · ' if v.co_the_lien_quan else ''}{v.ngay_ban_hanh.isoformat()} · {_sach(v.so_hieu)}{hieu_luc}\n"
                 f"  {_sach(v.trich_yeu)}\n  {v.url}")
+        if ra_lai := han_nghia_vu.can_cu_lien_quan(v.trich_yeu):
+            dong += f"\n  RÀ LẠI BẢNG HẠN (tiêu đề nhắc tới căn cứ của): {'; '.join(ra_lai)}"
         con_lai -= len(dong) + 1
         if con_lai < 200:
             ra.append(f"- … còn {len(muc) - i} văn bản không chép vào đây (quá dài): xem nhật ký lượt chạy hoặc mở trang nguồn.")
@@ -102,10 +105,12 @@ def chay(tep: Path, tai: tdvb.Tai = tdvb.tai_trang, bay_gio: Optional[dt.datetim
     print(f"Kiểm lúc {bay_gio.isoformat(timespec='minutes')}")
     for dong in loi:
         print("CẢNH BÁO", dong)
-    xep = sorted(moi.values(), key=lambda v: (not v.co_the_lien_quan, -v.ngay_ban_hanh.toordinal(), v.so_hieu))
+    # Văn bản nhắc tới căn cứ của một hạn đứng đầu, kể cả khi không dính từ khoá: bản báo cáo dài bị cắt ở cuối.
+    xep = sorted(moi.values(), key=lambda v: (not han_nghia_vu.can_cu_lien_quan(v.trich_yeu), not v.co_the_lien_quan,
+                                              -v.ngay_ban_hanh.toordinal(), v.so_hieu))
     if lan_dau:
         print(f"Lần đầu: ghi {len(xep)} văn bản làm mốc. Dưới đây chỉ in văn bản có thể liên quan.")
-        xep = [v for v in xep if v.co_the_lien_quan]
+        xep = [v for v in xep if v.co_the_lien_quan or han_nghia_vu.can_cu_lien_quan(v.trich_yeu)]
     else:
         print(f"Văn bản mới: {len(xep)} (có thể liên quan: {sum(v.co_the_lien_quan for v in xep)})")
     da_hoi = 0
@@ -122,6 +127,8 @@ def chay(tep: Path, tai: tdvb.Tai = tdvb.tai_trang, bay_gio: Optional[dt.datetim
         muc.append((v, hieu_luc))
         nhan = "*" if v.co_the_lien_quan else " "
         print(f"{nhan} {v.ngay_ban_hanh.isoformat()} {v.so_hieu}{hieu_luc}\n    {v.trich_yeu}\n    {v.url}")
+        if ra_lai := han_nghia_vu.can_cu_lien_quan(v.trich_yeu):
+            print(f"    RÀ LẠI BẢNG HẠN (tiêu đề nhắc tới căn cứ của): {'; '.join(ra_lai)}")
     print("Dấu * là gợi ý theo từ khoá, không phải kết luận văn bản áp cho ai. Ngày hiệu lực là ngày chung trang nguồn ghi, từng điều khoản có thể khác.")
     print("Không thấy gì mới KHÔNG có nghĩa là không có quy định mới.")
     sys.stdout.flush()      # in xong mới ghi: hỏng giữa chừng thì lượt sau báo lại

@@ -26,10 +26,11 @@ CỐ Ý không nằm trong manifest — model không sinh ra được một file
 
 from __future__ import annotations
 
+import base64
 import logging
 from dataclasses import asdict
-from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from datetime import date, datetime, timezone
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -37,8 +38,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.api import dependencies as _deps
 from src.api.chay_ngoai_loop import chay_ngoai_loop
 from src.api.dependencies import MAX_UPLOAD_BYTES, require_api_token
+from src.core import bang_gia_van_tai as bgvt
+from src.core import bieu_mau as bm
 from src.core import carrier_selection as cs
 from src.core import forecasting as fc
+from src.core import han_nghia_vu
 from src.core import hoa_don_dien_tu as hddt
 from src.core import inventory as inv
 from src.core import inventory_import as inv_import
@@ -55,7 +59,7 @@ from src.core.pricing import (
     compute_quote,
     doc_nguong_tuoi_gia_dau,
 )
-from src.core.utils import loai_loi
+from src.core.utils import hom_nay_vn, loai_loi
 
 logger = logging.getLogger("projecta.api.tools")
 router = APIRouter(prefix="/tools")
@@ -880,6 +884,202 @@ async def tool_legal_updates(body: LegalUpdatesIn, x_api_token: Optional[str] = 
         return await chay_ngoai_loop(BO_KIEM_VAN_BAN.kiem, body.lam_moi)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+# ===========================================================================
+# 14) Hạn nghĩa vụ sắp tới. Bảng quy tắc có nguồn, ngày tính bằng mã; không mô hình.
+# ===========================================================================
+class TaiSanIn(_ToolIn):
+    nam: int = Field(..., ge=2000, le=2100, description="Năm của báo cáo tài chính (số tại ngày 31/12)")
+    so_tien: int = Field(..., ge=0, le=10**16, description="Tổng tài sản, đồng")
+
+
+# Chặn năm vô lý ngay ở cửa: trừ ngày trên năm 1 hay 9999 là tràn số (HTTP 500).
+_NgayHopLy = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
+
+
+class XeIn(_ToolIn):
+    ten: str = Field(..., min_length=1, max_length=60, description="Tên gọi hoặc biển số, chỉ để hiện lại cho người dùng")
+    phu_hieu_het_han: Optional[_NgayHopLy] = None
+    kiem_dinh_het_han: Optional[_NgayHopLy] = None
+    bao_hiem_het_han: Optional[_NgayHopLy] = None
+
+
+class HoSoNghiaVuIn(_ToolIn):
+    ky_khai_thue: Optional[Literal["thang", "quy"]] = None
+    loai_hinh: Optional[Literal["dntn_hop_danh", "khac"]] = None
+    tinh: Optional[str] = Field(None, max_length=60)
+    co_lao_dong: Optional[bool] = None
+    dong_bhxh_hang_thang: Optional[bool] = None
+    cho_thue_lai_lao_dong: Optional[bool] = None
+    pccc: Optional[Literal["phu_luc_2", "phu_luc_1", "khong"]] = None
+    co_giay_phep_moi_truong: Optional[bool] = None
+    nop_phi_duong_bo_theo_nam: Optional[bool] = None
+    dung_hoa_don_dien_tu: Optional[bool] = None
+    ngay_bat_dau_nghi_tet: Optional[_NgayHopLy] = None
+    tong_tai_san: list[TaiSanIn] = Field(default_factory=list, max_length=20)
+    phuong_tien: list[XeIn] = Field(default_factory=list, max_length=500)
+
+
+class NghiaVuIn(_ToolIn):
+    ho_so: HoSoNghiaVuIn = Field(default_factory=lambda: HoSoNghiaVuIn.model_validate({}))
+    tu_ngay: Optional[date] = Field(None, ge=date(2020, 1, 1), le=date(2090, 12, 31), description="Mặc định là hôm nay, giờ Việt Nam")
+    so_ngay: int = Field(60, ge=1, le=400)
+    qua_ngay: int = Field(14, ge=0, le=90, description="Còn hiện hạn đã qua bao nhiêu ngày")
+
+
+@router.post("/obligations-upcoming")
+async def tool_obligations_upcoming(body: NghiaVuIn, x_api_token: Optional[str] = Header(None)):
+    """Hạn thuế, bảo hiểm, báo cáo, giấy tờ xe sắp tới theo hồ sơ doanh nghiệp. Trường chưa biết thì dòng ghi "chưa biết"."""
+    require_api_token(x_api_token)
+    d = body.ho_so.model_dump()
+    d["tong_tai_san"] = {x["nam"]: x["so_tien"] for x in d["tong_tai_san"]}
+    d["phuong_tien"] = tuple(han_nghia_vu.PhuongTien(**x) for x in d["phuong_tien"])
+    return await chay_ngoai_loop(
+        han_nghia_vu.tinh_han_sap_toi, han_nghia_vu.HoSo(**d), body.tu_ngay or hom_nay_vn(), body.so_ngay, body.qua_ngay)
+
+
+# ===========================================================================
+# 15) Bảng giá cước nhà xe: đọc .xlsx, so theo tuyến. Không ghi gì, không đặt xe.
+# ===========================================================================
+@router.post("/freight-rates-import")
+async def tool_freight_rates_import(
+    request: Request,
+    file: UploadFile = File(..., description="Bảng giá cước của nhà xe (.xlsx)"),
+    carrier: str = Form("", max_length=100, description="Tên nhà xe cho các dòng không ghi"),
+    sheet: Optional[str] = Form(None, max_length=100),
+    don_vi: str = Form("", description="Người dùng khai: bảng ghi giá theo chuyen | tan | km; bỏ trống = không rõ"),
+    thue: str = Form("", description="Người dùng khai: chua_gom | gom_8 | gom_10; bỏ trống = không rõ"),
+    gio_ca: Optional[float] = Form(None, ge=0.5, le=48),
+    gio_mien_phi: Optional[float] = Form(None, ge=0, le=240),
+    x_api_token: Optional[str] = Header(None),
+):
+    """Đọc một bảng giá thành các dòng giá. Chỗ không đọc được thì nêu; không đoán giá, tải trọng hay thuế."""
+    require_api_token(x_api_token)
+    if don_vi and don_vi not in bgvt.DON_VI:
+        raise HTTPException(status_code=422, detail="don_vi phải là chuyen, tan hoặc km")
+    if thue and thue not in bgvt.THUE:
+        raise HTTPException(status_code=422, detail="thue phải là chua_gom, gom_8 hoặc gom_10")
+    data = await _doc_file(request, file)
+    try:
+        return await chay_ngoai_loop(
+            bgvt.doc_bang_gia_xlsx, data, sheet or None, nha_xe=carrier, ten_tep=(file.filename or "")[:120],
+            don_vi_mac_dinh=don_vi or None, thue_mac_dinh=thue or None, gio_ca_mac_dinh=gio_ca, gio_mien_phi_mac_dinh=gio_mien_phi)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+_NgayChu = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+
+
+class DongGiaIn(_ToolIn):
+    """Đúng các trường một dòng mà /freight-rates-import trả về."""
+
+    nha_xe: str = Field(..., min_length=1, max_length=200)
+    diem_di: str = Field(..., min_length=1, max_length=200)
+    diem_den: str = Field(..., min_length=1, max_length=200)
+    loai_thung: str = Field("", max_length=200)
+    tai_tan: Optional[float] = Field(None, gt=0, le=100)
+    container: Optional[Literal["20", "40", "45"]] = None
+    gia: Optional[int] = Field(None, ge=0, le=10**12)
+    don_vi: Optional[Literal["chuyen", "tan", "km"]] = None
+    thue: Optional[Literal["chua_gom", "gom_8", "gom_10", "gom"]] = None
+    phi_luu_ca: Optional[int] = Field(None, ge=0, le=10**12)
+    gio_ca: Optional[float] = Field(None, ge=0, le=240)
+    gio_mien_phi: Optional[float] = Field(None, ge=0, le=240)
+    tu_ngay: Optional[_NgayChu] = None
+    den_ngay: Optional[_NgayChu] = None
+    ghi_chu: str = Field("", max_length=300)
+    nguon: str = Field("", max_length=200)
+
+
+class SoBangGiaIn(_ToolIn):
+    dong: list[DongGiaIn] = Field(..., min_length=1, max_length=20000)
+    diem_di: str = Field(..., min_length=1, max_length=200)
+    diem_den: str = Field(..., min_length=1, max_length=200)
+    tai_trong: str = Field(..., min_length=1, max_length=40, description='Ví dụ "5 tấn", "1T25", "cont 20"')
+    loai_thung: str = Field("", max_length=200)
+    don_vi: Literal["chuyen", "tan", "km"] = "chuyen"
+    gio_cho: float = Field(0, ge=0, le=720, description="Số giờ chờ dự kiến, để tính phí lưu ca")
+    ngay: Optional[date] = Field(None, description="Ngày áp dụng; mặc định hôm nay (giờ Việt Nam)")
+    bi_danh: dict[str, str] = Field(default_factory=dict, max_length=200, description="Tên địa danh người dùng coi là một")
+
+
+@router.post("/freight-rates-compare")
+async def tool_freight_rates_compare(body: SoBangGiaIn, x_api_token: Optional[str] = Header(None)):
+    """Xếp giá các nhà xe cho một tuyến. Dòng thiếu thông tin nằm ở "chưa so được", kèm lý do."""
+    require_api_token(x_api_token)
+    d = body.model_dump()
+    d["ngay"] = body.ngay or hom_nay_vn()
+    try:
+        return await chay_ngoai_loop(bgvt.so_bang_gia, d.pop("dong"), **d)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+# ===========================================================================
+# 16) Biểu mẫu Word từ dữ liệu bán hàng. Mẫu nằm trong mã, số do mã tính; không lưu tệp.
+# ===========================================================================
+_Chu = Annotated[str, Field(max_length=500)]
+_Dong15 = Annotated[int, Field(ge=-(10**15), le=10**15)]
+
+
+class BenBieuMauIn(_ToolIn):
+    ten: Optional[_Chu] = None
+    dia_chi: Optional[_Chu] = None
+    ma_so_thue: Optional[_Chu] = None
+    dien_thoai: Optional[_Chu] = None
+    tai_khoan: Optional[_Chu] = None
+    ngan_hang: Optional[_Chu] = None
+
+
+class DongBieuMauIn(_ToolIn):
+    ten: str = Field(..., min_length=1, max_length=500)
+    don_vi: str = Field("", max_length=50)
+    so_luong: float = Field(..., ge=-1e9, le=1e9)
+    don_gia: _Dong15
+    thanh_tien: _Dong15
+
+
+class HoaDonNoIn(_ToolIn):
+    so: str = Field("", max_length=100)
+    ngay: Optional[_NgayHopLy] = None
+    tong: int = Field(..., ge=0, le=10**15)
+    da_thu: int = Field(..., ge=0, le=10**15)
+
+
+class BieuMauIn(_ToolIn):
+    mau: Literal["bao_gia", "de_nghi_thanh_toan", "bien_ban_giao_nhan", "doi_chieu_cong_no"]
+    ngay: Optional[_NgayHopLy] = Field(None, description="Ngày ghi trên văn bản; mặc định hôm nay (giờ Việt Nam)")
+    so: Optional[_Chu] = None
+    ben_lap: BenBieuMauIn = Field(default_factory=lambda: BenBieuMauIn.model_validate({}))
+    doi_tac: BenBieuMauIn = Field(default_factory=lambda: BenBieuMauIn.model_validate({}))
+    cong_trinh: Optional[_Chu] = None
+    dia_diem: Optional[_Chu] = None
+    thue_ghi_chu: Optional[_Chu] = None
+    hieu_luc_den: Optional[_NgayHopLy] = None
+    han_thanh_toan: Optional[_NgayHopLy] = None
+    tong: Optional[int] = Field(None, ge=-(10**15), le=10**15, description="Tổng trên sổ; khác tổng các dòng thì từ chối")
+    da_thu: int = Field(0, ge=0, le=10**15)
+    dong: list[DongBieuMauIn] = Field(default_factory=list, max_length=bm.TOI_DA_DONG)
+    hoa_don: list[HoaDonNoIn] = Field(default_factory=list, max_length=bm.TOI_DA_DONG)
+
+
+@router.post("/document-render")
+async def tool_document_render(body: BieuMauIn, x_api_token: Optional[str] = Header(None)):
+    """Dựng một biểu mẫu .docx (trả dạng base64) kèm danh sách chỗ còn thiếu."""
+    require_api_token(x_api_token)
+    d = body.model_dump()
+    d["ngay"] = body.ngay or hom_nay_vn()
+    try:
+        kq = await chay_ngoai_loop(bm.dung_bieu_mau, d.pop("mau"), d)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**{k: v for k, v in kq.items() if k != "noi_dung"}, "noi_dung_base64": base64.b64encode(kq["noi_dung"]).decode("ascii")}
 
 
 # ===========================================================================
