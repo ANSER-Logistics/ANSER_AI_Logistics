@@ -123,7 +123,11 @@ def kiem_truoc(loai: str, ten: str, tham_so: dict[str, Any], han_giay: float = H
         if kq.returncode == MA_LOI_PYTHON:
             logger.warning("Thử nạp %s %s: lỗi Python ở tiến trình con (%s); tiến trình chính sẽ báo lỗi như thường",
                            loai, ten, kq.stderr.strip()[-300:])
-        _KET_QUA[khoa] = None
+        # Chỉ NHỚ là an toàn khi con đã chạy qua `.encode()`/`.predict()` (mã 0). Lỗi Python hay thiếu thư viện thì con chưa
+        # tới đoạn native: có thể chỉ là mạng rớt lúc tải lần đầu. Nhớ chúng là "an toàn" thì lần sau bỏ qua bước thử, và máy
+        # có lỗi native vẫn chết như trước #289 (wikiepeidia tái hiện, review #308). Như nhánh quá hạn: không kết luận.
+        if kq.returncode == 0:
+            _KET_QUA[khoa] = None
         return {0: "ok", MA_THIEU_THU_VIEN: "thieu_thu_vien"}.get(kq.returncode, "loi_python")
 
     loi = (f"Nạp {loai} {ten} làm tiến trình con chết ({mo_ta_ma_thoat(kq.returncode)}). Brain không nạp model này để khỏi "

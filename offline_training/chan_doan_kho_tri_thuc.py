@@ -34,11 +34,13 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     os.environ["KB_KIEM_TRUOC"] = "1"
     thiet_bi = os.getenv("KB_DEVICE", "cpu")
-    try:
-        import importlib.metadata as md
-        ban = {g: md.version(g) for g in ("torch", "sentence-transformers", "transformers")}
-    except Exception as exc:  # thiếu gói thì vẫn in phần còn lại
-        ban = {"lỗi đọc phiên bản": f"{type(exc).__name__}: {exc}"}
+    import importlib.metadata as md
+    ban: dict[str, str] = {}
+    for g in ("torch", "sentence-transformers", "transformers"):
+        try:
+            ban[g] = md.version(g)
+        except md.PackageNotFoundError:   # thiếu một gói thì vẫn in phiên bản các gói còn lại
+            ban[g] = "chưa cài"
     print(f"Python {platform.python_version()} | {platform.system()} {platform.release()} | {ban}")
 
     hong = 0

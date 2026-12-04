@@ -82,7 +82,18 @@ def test_con_thoat_binh_thuong_hay_loi_thuong_thi_khong_chan(monkeypatch, ma, tr
     """Lỗi thường (thiếu thư viện, sai tên model) để tiến trình chính tự báo như cũ: hành vi với lỗi thường không đổi."""
     _ma_con(monkeypatch, ma)
     assert kiem_truoc("reranker", "x/y", {"device": "cpu", "max_length": 384}) == trang_thai
-    assert kiem_truoc("reranker", "x/y", {"device": "cpu", "max_length": 384}) == "da_kiem"
+    # Chỉ nạp được thật (mã 0) mới được nhớ là an toàn; lỗi thường thì lần sau thử lại.
+    lan_hai = "da_kiem" if trang_thai == "ok" else trang_thai
+    assert kiem_truoc("reranker", "x/y", {"device": "cpu", "max_length": 384}) == lan_hai
+
+
+def test_loi_python_lan_dau_khong_duoc_nho_la_an_toan(monkeypatch):
+    """Hồi quy (review #308): lượt 1 lỗi Python tạm thời (vd mạng rớt khi tải), lượt 2 con CHẾT thì vẫn phải chặn."""
+    _ma_con(monkeypatch, f"import sys; sys.exit({knm.MA_LOI_PYTHON})")
+    assert kiem_truoc("embedder", "x/y", {"device": "cpu"}) == "loi_python"
+    _ma_con(monkeypatch, CHET)
+    with pytest.raises(KhoTriThucKhongChayDuoc):
+        kiem_truoc("embedder", "x/y", {"device": "cpu"})
 
 
 def test_qua_han_thi_khong_ket_luan_va_lan_sau_thu_lai(monkeypatch):
