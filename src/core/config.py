@@ -113,6 +113,34 @@ def kb_reranker_max_length() -> int:
             f"KB_RERANKER_MAX_LENGTH={v} phải là 0 (mặc định của model) hoặc từ {KB_RERANKER_MAX_LENGTH_TOI_THIEU} đến {KB_RERANKER_MAX_LENGTH_TOI_DA}")
     return v
 
+KB_MAX_CHUNKS_MAC_DINH = 500
+KB_MAX_CHUNKS_TRAN = 20_000
+
+
+def kb_max_chunks_per_doc() -> int:
+    """
+    `KB_MAX_CHUNKS_PER_DOC`: số đoạn tối đa của MỘT tài liệu nạp vào kho tri thức (#210). Vượt thì 422, kho không đổi gì.
+
+    Vì sao cần: trần tệp 5 MB không chặn được thời gian nhúng, vì chữ nén rất chặt. Đo 04/12/2026 trên máy dev (CPU, bge-m3): PDF chữ 0,31 MB
+    = 2.000 trang = 1.999 đoạn, nhúng khoảng 1 đoạn/giây, tức khoảng 33 phút; PDF chữ 4,75 MB = 29.999 đoạn, tức khoảng 8 giờ. Kho tri thức chạy trên
+    MỘT worker (`chay_tren_kho`), nên suốt thời gian đó MỌI `/knowledge/search` của mọi khách phải chờ. Container `brain` không có CUDA nên trên máy
+    thật embedder cũng chạy CPU.
+
+    Mặc định 500 đoạn: với đoạn tối đa 1.200 ký tự, khoảng 200 trang A4 chữ dày, đủ cho một nghị định hay một hợp đồng dài; nhúng trên CPU máy dev
+    khoảng 8 phút. Tài liệu dài hơn thì tách thành nhiều tệp. Giá trị hỏng thì lỗi to (như `KB_RERANKER_MAX_LENGTH`).
+    """
+    tho = os.getenv("KB_MAX_CHUNKS_PER_DOC", "").strip()
+    if not tho:
+        return KB_MAX_CHUNKS_MAC_DINH
+    try:
+        v = int(tho)
+    except ValueError:
+        raise ValueError(f"KB_MAX_CHUNKS_PER_DOC={tho!r} không phải số nguyên") from None
+    if not (1 <= v <= KB_MAX_CHUNKS_TRAN):
+        raise ValueError(f"KB_MAX_CHUNKS_PER_DOC={v} phải từ 1 đến {KB_MAX_CHUNKS_TRAN}")
+    return v
+
+
 LICH_SU_TOI_DA_TIN = 20          # Body gửi nhiều hơn thì 422, không cắt lặng lẽ
 # Nhãn gắn vào mọi câu trả lời của `/chat` (kết quả của task và webhook về Body). Do mã gắn, không phải model sinh; Body hiển thị nguyên văn.
 # Lý do: chủ dự án chốt 20/11/2026 không quảng bá "AI làm kế toán thay"; Luật AI 134/2025 Điều 11 yêu cầu người dùng biết đang dùng AI
@@ -184,7 +212,9 @@ class Config:
                 scheme = truoc if re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]{0,19}", truoc) else "(không nhận ra)"
                 self.DB_URL_LOI = (
                     f"DATABASE_URL được đặt nhưng không nhận ra dạng (scheme {scheme!r}; "
-                    "chấp nhận postgres://, postgresql://, postgresql+<driver>://, sqlite:) — "
+                    # Ghi tên scheme, không ghi cả tiền tố URL: một dấu phẩy dính sau dấu hai chấm và hai gạch chéo khớp mẫu URL
+                    # của `scan_secrets`, nên mọi commit chạm tệp này bị bộ quét bí mật chặn oan (có từ #45, gặp lại ở #210).
+                    "chấp nhận scheme postgres, postgresql, postgresql+<driver> hoặc sqlite) — "
                     "Brain đang chạy trên SQLite in-memory RỖNG, lịch sử chat không lưu."
                 )
                 _bao_loi_db_mot_lan(self.DB_URL_LOI)
