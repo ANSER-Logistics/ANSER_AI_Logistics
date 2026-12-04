@@ -32,6 +32,8 @@ BIEN = ("KB_EMBEDDER_ID", "KB_RERANKER_ID", "KB_EMBEDDER_REVISION", "KB_RERANKER
 def _env_sach(monkeypatch):
     for b in BIEN:
         monkeypatch.delenv(b, raising=False)
+    # Mô-đun giả chỉ có trong tiến trình này. Để bước thử nạp (#289) bật thì trên Windows tiến trình con nạp model THẬT.
+    monkeypatch.setenv("KB_KIEM_TRUOC", "0")
 
 
 @pytest.fixture
@@ -123,6 +125,24 @@ def test_reranker_giu_max_length_khi_them_revision(st_gia, monkeypatch):
     _ = kb.reranker
     kw = st_gia["ce"][1]
     assert kw["max_length"] == 384 and kw["revision"] == REVISION_GHIM[KB_RERANKER_MAC_DINH]
+
+
+def test_tien_trinh_thu_nhan_dung_tham_so_nap_that(st_gia, monkeypatch):
+    """#289 + #306: tiến trình thử nạp phải nhận cùng `revision` (và `max_length`) với lần nạp thật."""
+    da_thu: dict[str, tuple[str, dict]] = {}
+    monkeypatch.setattr(
+        knowledge.kiem_nap_model, "kiem_truoc",
+        lambda loai, ten, tham_so: da_thu.__setitem__(loai, (ten, dict(tham_so))),
+    )
+    monkeypatch.setenv("KB_RERANKER_MAX_LENGTH", "384")
+    kb = knowledge.KnowledgeBase("./data/vector_db")
+    _ = kb.embedder
+    _ = kb.reranker
+    assert da_thu["embedder"] == st_gia["st"]
+    ten, kw = st_gia["ce"]
+    assert da_thu["reranker"] == (ten, kw)
+    assert da_thu["embedder"][1]["revision"] == REVISION_GHIM[KB_EMBEDDER_MAC_DINH]
+    assert da_thu["reranker"][1]["revision"] == REVISION_GHIM[KB_RERANKER_MAC_DINH]
 
 
 def test_router_tu_nap_minilm_cung_ghim_commit(st_gia, monkeypatch):

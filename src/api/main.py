@@ -30,6 +30,7 @@ from src.api.gioi_han_toc_do import kiem_cau_hinh as kiem_gioi_han_toc_do
 from src.api.giu_tep_trong_ram import giu_trong_ram
 from src.core import llm_suc_khoe, metrics, nguong_p95
 from src.core.engine import TASK_REGISTRY
+from src.core.kiem_nap_model import KhoTriThucKhongChayDuoc
 from src.core.serving import Overloaded
 
 logger = logging.getLogger("projecta.api")
@@ -153,6 +154,16 @@ async def handle_validation(request: Request, exc: RequestValidationError):
         status_code=422,
         content=_so_huu_han_hoac_chuoi(jsonable_encoder({"detail": exc.errors()})),
     )
+
+
+@app.exception_handler(KhoTriThucKhongChayDuoc)
+async def handle_kho_tri_thuc_khong_chay(request: Request, exc: KhoTriThucKhongChayDuoc):
+    """
+    Model kho tri thức làm tiến trình con chết khi thử nạp (#289): Brain KHÔNG nạp nó, nên không chết theo.
+    503 vì đây là môi trường chưa chạy được (sửa máy rồi khởi động lại), không phải lỗi của request; không Retry-After
+    vì thử lại ngay không có ích. Mọi route chạm kho tri thức đi qua đây, không phải bắt ở từng route.
+    """
+    return JSONResponse(status_code=503, content={"error": "kho_tri_thuc_khong_chay", "detail": str(exc)})
 
 
 # Quá tải KHÔNG phải lỗi máy chủ — nó là câu trả lời hợp lệ "đang bận, quay

@@ -69,6 +69,8 @@ def test_kho_nap_dung_model_theo_env_luc_nap_khong_luc_import(monkeypatch):
     gia.SentenceTransformer = _ST  # type: ignore[attr-defined]
     gia.CrossEncoder = _CE  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "sentence_transformers", gia)
+    # Mô-đun giả chỉ có trong tiến trình này; bước thử nạp ở tiến trình con (#289) không thấy nó, nên tắt ở đây.
+    monkeypatch.setenv("KB_KIEM_TRUOC", "0")
     monkeypatch.setenv("KB_EMBEDDER_ID", "x/embedder-sau-import")
     monkeypatch.setenv("KB_RERANKER_ID", "x/reranker-sau-import")
 
