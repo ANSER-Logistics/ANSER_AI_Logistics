@@ -171,3 +171,52 @@ hoá). Nay cả hai container dùng `vllm/vllm-openai:v0.11.2`, và `--quantizat
 định rỗng — vLLM tự nhận từ `config.json`, chọn nhân `awq_marlin`).
 `tests/contracts/test_deploy_config.py` khoá cả hai điều. **Chưa chạy trên GPU**: cần
 `docker compose up` rồi `/health` trả `vllm_server.ok: true` với model AWQ.
+
+## 8. Sao lưu Redis và khôi phục (#204)
+
+Redis giữ trạng thái tác vụ nền. Service `sao-luu-redis` chụp một bản RDB vào
+đầu mỗi giờ, lưu vào volume `redis-sao-luu`:
+
+| Thư mục | Giữ | Đổi bằng |
+|---|---|---|
+| `/sao-luu/gio/redis-<UTC>.rdb` | 24 bản mới nhất | `SAO_LUU_GIU_GIO` trong `environment` của service |
+| `/sao-luu/ngay/redis-<ngày UTC>.rdb` | 7 bản (bản đầu tiên của mỗi ngày) | `SAO_LUU_GIU_NGAY` |
+
+Mỗi bản có tệp `.json` đi kèm, ghi số khoá ngay trước lúc chụp và mã sha256.
+Healthcheck của service chuyển đỏ khi bản mới nhất đã cũ hơn 2 giờ:
+`docker compose ps` phải thấy `sao-luu-redis` ở trạng thái `healthy`.
+
+**Chưa có:** bản sao mã hoá gửi ra ngoài máy mỗi ngày. Việc này cần chủ dự án
+chọn khoá mã hoá và nơi lưu (R2b, R3). Trong lúc chờ, mất máy thuê là mất luôn
+các bản sao lưu.
+
+```bash
+# Chụp ngay một bản, không chờ tới đầu giờ
+docker compose exec sao-luu-redis python offline_training/sao_luu_redis.py chup
+
+# Kiểm một bản: nạp vào Redis tạm (chỉ nghe 127.0.0.1), đếm khoá, so với số ghi lúc chụp
+docker compose cp sao-luu-redis:/sao-luu/ngay ./sao-luu-ngay
+python offline_training/sao_luu_redis.py kiem-ban --ban ./sao-luu-ngay/redis-<ngày>.rdb
+
+# Diễn tập đầu cuối trên dữ liệu hư cấu (cần Docker): mã thoát 0 = số khoá khớp 100% trong 30 phút
+python offline_training/sao_luu_redis.py dien-tap
+```
+
+Khôi phục thật, khi Redis mất dữ liệu:
+
+```bash
+docker compose stop brain sao-luu-redis redis
+# Chép bản muốn khôi phục thành dump.rdb của volume redis-data
+docker run --rm -v deploy_redis-data:/data -v deploy_redis-sao-luu:/sao-luu:ro redis:7-alpine \
+    sh -c 'cp /sao-luu/gio/redis-<UTC>.rdb /data/dump.rdb && chown redis:redis /data/dump.rdb'
+docker compose up -d redis
+docker compose exec redis redis-cli DBSIZE   # so với so_khoa_truoc_bgsave trong tệp .json cùng tên
+docker compose up -d
+```
+
+Tên volume có tiền tố là tên project compose (mặc định là tên thư mục,
+`deploy`): kiểm bằng `docker volume ls`.
+
+**Chưa chạy trên máy thuê.** Lần đầu `docker compose up` (#273) phải kiểm
+service này: user `anser` của image đọc được `/redis-data/dump.rdb` (tệp do
+Redis ghi), và sau một giờ có tệp trong `/sao-luu/gio/`.

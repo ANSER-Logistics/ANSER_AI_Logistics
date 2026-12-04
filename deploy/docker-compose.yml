@@ -236,6 +236,48 @@ services:
     command: ["redis-server", "--save", "60", "1", "--appendonly", "no"]
     volumes:
       - redis-data:/data
+    # Khoẻ = trả PONG. Lúc đang nạp dump.rdb Redis trả LOADING, nên so đúng
+    # chuỗi PONG thay vì tin mã thoát của redis-cli. `sao-luu-redis` chờ mốc này.
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  # Sao lưu Redis (#204): chụp đầu mỗi giờ vào volume `redis-sao-luu`, giữ 24 bản
+  # giờ và 7 bản ngày. Dùng lại image của `brain` (có Python và redis-py), đọc
+  # `redis-data` CHỈ ĐỌC. Đổi số bản giữ: thêm SAO_LUU_GIU_GIO / SAO_LUU_GIU_NGAY
+  # vào `environment` dưới đây (rỗng = 24 / 7; giá trị hỏng thì service dừng).
+  # Healthcheck đỏ khi bản mới nhất cũ hơn 2 giờ: sao lưu chết thì phải thấy.
+  # Chưa có: bản mã hoá gửi ra ngoài máy mỗi ngày, chờ chủ dự án chọn khoá và
+  # nơi lưu (R2b, R3). Khôi phục và diễn tập: deploy/README.md §8.
+  sao-luu-redis:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: anser-sao-luu-redis
+    restart: unless-stopped
+    command: ["python", "offline_training/sao_luu_redis.py", "chay"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      SAO_LUU_TEP_RDB: /redis-data/dump.rdb
+      SAO_LUU_THU_MUC: /sao-luu
+    volumes:
+      - redis-data:/redis-data:ro
+      - redis-sao-luu:/sao-luu
+    healthcheck:
+      test: ["CMD", "python", "offline_training/sao_luu_redis.py", "tuoi"]
+      interval: 10m
+      timeout: 30s
+      start_period: 5m
+      retries: 1
+    # Chờ Redis trả PONG rồi mới chạy: lượt chụp đầu không gặp Redis chưa nghe
+    # hay đang LOADING. Lượt nào hỏng thì script tự thử lại sau 30 giây, giãn
+    # dần (sao_luu_redis.cho_sau_luot), không ngủ tới đầu giờ sau.
+    depends_on:
+      redis:
+        condition: service_healthy
 
   # Đưa Brain ra Internet mà KHÔNG mở cổng nào trên máy thuê: không IP tĩnh,
   # không cấu hình tường lửa, không tự lo chứng chỉ TLS.
@@ -253,4 +295,5 @@ services:
 volumes:
   vector-db:
   redis-data:
+  redis-sao-luu:
   hf-cache:
