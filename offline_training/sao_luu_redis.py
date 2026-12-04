@@ -54,7 +54,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 logger = logging.getLogger("anser.sao_luu_redis")
 
@@ -140,15 +140,32 @@ def _cho_het_bgsave(r: RedisClient, han: float) -> dict[str, Any]:
         time.sleep(0.2)
 
 
+def _la_loi_dang_luu(loi: Exception) -> bool:
+    # Redis trả "ERR Background save already in progress". So theo chuỗi để không phải import redis ở đầu module (lớp giả trong test
+    # ném Exception thường).
+    return "already in progress" in str(loi).lower()
+
+
 def bgsave_va_cho(r: RedisClient, cho_toi_da_s: float = CHO_BGSAVE_TOI_DA_S) -> int:
-    """Gọi BGSAVE và chờ nó xong. Trả số khoá đọc ngay trước khi gọi. Lưu hỏng thì ném RuntimeError."""
+    """Gọi BGSAVE và chờ nó xong. Trả số khoá đọc ngay trước khi gọi. Lưu hỏng thì ném RuntimeError.
+
+    Giữa lúc chờ xong lượt lưu cũ và lúc gọi BGSAVE, lịch `--save 60 1` của chính Redis có thể vừa mở một lượt mới; BGSAVE khi đó
+    trả "already in progress". Gặp vậy thì chờ lượt đó xong rồi gọi lại MỘT lần, đọc lại `rdb_saves` để vẫn đếm đúng lượt của mình.
+    """
     han = time.monotonic() + cho_toi_da_s
-    info = _cho_het_bgsave(r, han)
-    if "rdb_saves" not in info:
-        raise RuntimeError("INFO persistence không có rdb_saves (cần Redis >= 7.0): không biết lượt lưu nào là của mình")
-    truoc = int(info["rdb_saves"])
-    so_khoa = int(r.dbsize())
-    r.bgsave()
+    for lan in range(2):
+        info = _cho_het_bgsave(r, han)
+        if "rdb_saves" not in info:
+            raise RuntimeError("INFO persistence không có rdb_saves (cần Redis >= 7.0): không biết lượt lưu nào là của mình")
+        truoc = int(info["rdb_saves"])
+        so_khoa = int(r.dbsize())
+        try:
+            r.bgsave()
+            break
+        except Exception as loi:
+            if lan == 1 or not _la_loi_dang_luu(loi):
+                raise
+            logger.info("Redis vừa tự mở một lượt lưu, chờ nó xong rồi gọi BGSAVE lại")
     while True:
         info = r.info("persistence")
         if int(info["rdb_saves"]) > truoc and not int(info.get("rdb_bgsave_in_progress", 0)):
@@ -159,6 +176,35 @@ def bgsave_va_cho(r: RedisClient, cho_toi_da_s: float = CHO_BGSAVE_TOI_DA_S) -> 
     if info.get("rdb_last_bgsave_status") != "ok":
         raise RuntimeError(f"Redis báo BGSAVE hỏng: rdb_last_bgsave_status={info.get('rdb_last_bgsave_status')!r}")
     return so_khoa
+
+
+def _tep_tam_canh(dich: Path) -> Path:
+    fd, tam = tempfile.mkstemp(dir=dich.parent, prefix=".dang-chep-", suffix=dich.suffix)
+    os.close(fd)
+    return Path(tam)
+
+
+def _chep_nguyen_tu(nguon: Path, dich: Path, kiem_dau_rdb: bool = False) -> None:
+    """Chép `nguon` sang tệp tạm cùng thư mục rồi `os.replace` thành `dich`: `dich` hoặc chưa có, hoặc trọn vẹn."""
+    tep_tam = _tep_tam_canh(dich)
+    try:
+        shutil.copyfile(nguon, tep_tam)
+        if kiem_dau_rdb:
+            with tep_tam.open("rb") as f:
+                if f.read(len(DAU_TEP_RDB)) != DAU_TEP_RDB:
+                    raise RuntimeError(f"{nguon} không bắt đầu bằng {DAU_TEP_RDB!r}: không phải tệp RDB")
+        os.replace(tep_tam, dich)
+    finally:
+        tep_tam.unlink(missing_ok=True)
+
+
+def _ghi_nguyen_tu(dich: Path, noi_dung: bytes) -> None:
+    tep_tam = _tep_tam_canh(dich)
+    try:
+        tep_tam.write_bytes(noi_dung)
+        os.replace(tep_tam, dich)
+    finally:
+        tep_tam.unlink(missing_ok=True)
 
 
 def chup(
@@ -178,29 +224,22 @@ def chup(
     ngay.mkdir(parents=True, exist_ok=True)
     dich = gio / ten_ban_gio(luc)
 
-    fd, tam = tempfile.mkstemp(dir=gio, prefix=".dang-chep-", suffix=".rdb")
-    os.close(fd)
-    tep_tam = Path(tam)
-    try:
-        shutil.copyfile(tep_rdb, tep_tam)
-        with tep_tam.open("rb") as f:
-            if f.read(len(DAU_TEP_RDB)) != DAU_TEP_RDB:
-                raise RuntimeError(f"{tep_rdb} không bắt đầu bằng {DAU_TEP_RDB!r}: không phải tệp RDB")
-        os.replace(tep_tam, dich)
-    finally:
-        tep_tam.unlink(missing_ok=True)
+    _chep_nguyen_tu(tep_rdb, dich, kiem_dau_rdb=True)
 
     sha = _sha256(dich)
     so_byte = dich.stat().st_size
     meta = {"so_khoa_truoc_bgsave": so_khoa, "sha256": sha, "so_byte": so_byte, "luc": luc.astimezone(timezone.utc).isoformat()}
-    dich.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    meta_json = json.dumps(meta, ensure_ascii=False, indent=2)
+    _ghi_nguyen_tu(dich.with_suffix(".json"), meta_json.encode("utf-8"))
 
+    # Bản ngày: "đã có tệp .rdb" nghĩa là "hôm nay xong rồi", nên tệp đó chỉ được xuất hiện khi đã trọn vẹn. Ghi .json trước, .rdb
+    # sau, cả hai qua tệp tạm + os.replace: bị dừng giữa chừng thì không có .rdb nào, và lượt giờ sau làm lại bản ngày.
     tep_ngay: Path | None = ngay / ten_ban_ngay(luc)
     if tep_ngay is not None and tep_ngay.exists():
         tep_ngay = None
     elif tep_ngay is not None:
-        shutil.copyfile(dich, tep_ngay)
-        tep_ngay.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        _ghi_nguyen_tu(tep_ngay.with_suffix(".json"), meta_json.encode("utf-8"))
+        _chep_nguyen_tu(dich, tep_ngay)
 
     for thu, mau, giu in ((gio, MAU_TEN_GIO, giu_gio), (ngay, MAU_TEN_NGAY, giu_ngay)):
         for ten in tep_can_xoa((p.name for p in thu.iterdir()), mau, giu):
@@ -228,14 +267,44 @@ def tuoi_ban_moi_nhat(thu_muc: Path, bay_gio: datetime | None = None) -> float |
     return ((bay_gio or datetime.now(timezone.utc)) - luc).total_seconds()
 
 
-def chay_mai(r: RedisClient, tep_rdb: Path, thu_muc: Path, giu_gio: int, giu_ngay: int) -> None:
-    """Chụp ngay một bản, rồi chụp đầu mỗi giờ. Một lượt hỏng thì ghi lỗi và thử ở giờ sau, không chết lặng lẽ."""
-    while True:
+THU_LAI_DAU_S = 30
+THU_LAI_TOI_DA_LAN = 5  # 30 + 60 + 120 + 240 + 480 giây ≈ 15 phút, rồi chờ đầu giờ sau
+
+
+def cho_sau_luot(so_lan_hong_lien_tiep: int, bay_gio: datetime) -> float:
+    """Số giây ngủ trước lượt kế. Xong thì tới đầu giờ sau. Hỏng thì thử lại sớm, giãn dần 30, 60, 120… giây, không quá đầu giờ sau;
+    hỏng quá `THU_LAI_TOI_DA_LAN` lần liền thì chờ đầu giờ sau (Redis hỏng thật thì đừng gọi BGSAVE mỗi phút)."""
+    toi_dau_gio = _cho_toi_dau_gio_ke(bay_gio)
+    if so_lan_hong_lien_tiep == 0 or so_lan_hong_lien_tiep > THU_LAI_TOI_DA_LAN:
+        return toi_dau_gio
+    return min(THU_LAI_DAU_S * 2 ** (so_lan_hong_lien_tiep - 1), toi_dau_gio)
+
+
+def chay_mai(
+    r: RedisClient,
+    tep_rdb: Path,
+    thu_muc: Path,
+    giu_gio: int,
+    giu_ngay: int,
+    ngu: Callable[[float], None] = time.sleep,
+    so_vong: int | None = None,
+) -> None:
+    """Chụp ngay một bản, rồi chụp đầu mỗi giờ. Lượt hỏng thì ghi lỗi và thử lại sớm (`cho_sau_luot`), không chết lặng lẽ.
+
+    Thử lại sớm là để lúc khởi động: Redis chưa nghe hay còn đang nạp `dump.rdb` (LOADING) thì lượt đầu hỏng, và nếu ngủ tới đầu giờ
+    sau thì healthcheck `tuoi` đỏ gần một giờ sau mỗi lần dựng máy. `so_vong` chỉ dùng trong test.
+    """
+    hong = 0
+    vong = 0
+    while so_vong is None or vong < so_vong:
+        vong += 1
         try:
             chup(r, tep_rdb, thu_muc, giu_gio=giu_gio, giu_ngay=giu_ngay)
+            hong = 0
         except Exception:
-            logger.exception("sao lưu Redis hỏng, thử lại đầu giờ sau")
-        time.sleep(_cho_toi_dau_gio_ke(datetime.now(timezone.utc)))
+            hong += 1
+            logger.exception("sao lưu Redis hỏng", extra={"so_lan_hong_lien_tiep": hong})
+        ngu(cho_sau_luot(hong, datetime.now(timezone.utc)))
 
 
 # ---------------------------------------------------------------------------------------------------------------------------

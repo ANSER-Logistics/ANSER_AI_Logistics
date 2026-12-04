@@ -200,6 +200,108 @@ def test_cho_toi_dau_gio_ke():
     assert sl._cho_toi_dau_gio_ke(datetime(2026, 12, 3, 14, 0, 0, tzinfo=UTC)) == 3600
 
 
+# --- review #317: thử lại sớm, bản ngày nguyên tử, BGSAVE đụng lượt lưu tự động ------------------------------------------
+
+
+def test_cho_sau_luot_thu_lai_som_gian_dan_roi_cho_dau_gio():
+    dau_gio = datetime(2026, 12, 3, 14, 0, 0, tzinfo=UTC)  # còn 3600 giây tới đầu giờ sau
+    assert sl.cho_sau_luot(0, dau_gio) == 3600, "xong thì chờ đầu giờ sau"
+    assert [sl.cho_sau_luot(n, dau_gio) for n in range(1, 6)] == [30, 60, 120, 240, 480]
+    assert sl.cho_sau_luot(6, dau_gio) == 3600, "hỏng quá 5 lần liền thì thôi gọi BGSAVE dồn dập"
+    sat_gio = datetime(2026, 12, 3, 14, 59, 50, tzinfo=UTC)
+    assert sl.cho_sau_luot(3, sat_gio) == 10, "không bao giờ ngủ quá đầu giờ sau"
+
+
+def test_chay_mai_luot_dau_hong_thi_thu_lai_sau_30_giay_khong_ngu_toi_dau_gio(moi_truong):
+    """Review #317 mục 1: Redis chưa sẵn sàng lúc dựng máy thì lượt đầu hỏng; trước đây ngủ tới đầu giờ sau (healthcheck đỏ ~1 giờ)."""
+    r, tep, tm = moi_truong
+    bgsave_that = r.bgsave
+    lan = {"n": 0}
+
+    def bgsave_luc_dau_hong():
+        lan["n"] += 1
+        if lan["n"] == 1:
+            raise ConnectionError("Error 111 connecting to redis:6379. Connection refused.")
+        return bgsave_that()
+
+    r.bgsave = bgsave_luc_dau_hong  # type: ignore[method-assign]
+    da_ngu: list[float] = []
+    sl.chay_mai(r, tep, tm, 24, 7, ngu=da_ngu.append, so_vong=2)
+    assert da_ngu[0] == 30
+    assert da_ngu[1] > 30, "lượt hai xong thì quay về nhịp đầu giờ"
+    assert sl.tuoi_ban_moi_nhat(tm) is not None, "có bản ngay sau lượt thử lại, healthcheck xanh"
+
+
+def test_ban_ngay_bi_ngat_giua_chung_thi_khong_de_lai_tep_hong_va_luot_sau_lam_lai(moi_truong, monkeypatch):
+    """Review #317 mục 2: chép vào ngay/ ghi thẳng tên đích; ngắt giữa chừng để lại .rdb cụt và cả ngày bị bỏ qua."""
+    r, tep, tm = moi_truong
+    chep_that = sl.shutil.copyfile
+
+    def chep_cut_khi_vao_ngay(nguon, dich):
+        if Path(dich).parent.name == "ngay":
+            Path(dich).write_bytes(b"REDIS00")  # ghi dở rồi chết
+            raise OSError("container bị dừng giữa lúc chép")
+        return chep_that(nguon, dich)
+
+    monkeypatch.setattr(sl.shutil, "copyfile", chep_cut_khi_vao_ngay)
+    with pytest.raises(OSError):
+        sl.chup(r, tep, tm, luc=LUC)
+    assert list((tm / "ngay").glob("*.rdb")) == [], "không được có .rdb ngày nào, kể cả tệp tạm"
+    assert [p for p in (tm / "ngay").iterdir() if p.name.startswith(".dang-chep-")] == []
+
+    monkeypatch.setattr(sl.shutil, "copyfile", chep_that)
+    kq = sl.chup(r, tep, tm, luc=LUC + timedelta(hours=1))
+    assert kq.tep_ngay == tm / "ngay" / "redis-20261203.rdb", "lượt giờ sau phải làm lại bản ngày"
+    assert kq.tep_ngay.read_bytes() == kq.tep.read_bytes()
+    meta = json.loads(kq.tep_ngay.with_suffix(".json").read_text(encoding="utf-8"))
+    assert meta["sha256"] == kq.sha256
+
+
+def test_bgsave_dung_luot_luu_tu_dong_thi_cho_roi_goi_lai_mot_lan(moi_truong):
+    """Góp ý review #317: `--save 60 1` mở lượt lưu ngay trước BGSAVE của mình -> "already in progress"."""
+    r, tep, tm = moi_truong
+    bgsave_that = r.bgsave
+    lan = {"n": 0}
+
+    def bgsave_dung_lich(*_a):
+        lan["n"] += 1
+        if lan["n"] == 1:
+            r.rdb_saves += 1  # lượt tự động của Redis
+            r.dang_luu_con = 2
+            raise Exception("ERR Background save already in progress")
+        return bgsave_that()
+
+    r.bgsave = bgsave_dung_lich  # type: ignore[method-assign]
+    kq = sl.chup(r, tep, tm, luc=LUC)
+    assert lan["n"] == 2
+    assert kq.tep.read_bytes() == b"REDIS0011lan-1", "bản chép là của BGSAVE do mình gọi"
+
+
+def test_bgsave_dung_lich_hai_lan_lien_hay_loi_khac_thi_nem(moi_truong):
+    r, tep, tm = moi_truong
+    r.bgsave = lambda: (_ for _ in ()).throw(Exception("ERR Background save already in progress"))  # type: ignore[method-assign]
+    with pytest.raises(Exception, match="already in progress"):
+        sl.chup(r, tep, tm, luc=LUC)
+    r.bgsave = lambda: (_ for _ in ()).throw(Exception("MISCONF Errors writing to disk"))  # type: ignore[method-assign]
+    with pytest.raises(Exception, match="MISCONF"):
+        sl.chup(r, tep, tm, luc=LUC)
+
+
+def _khoi_service(ten: str) -> str:
+    text = (Path(__file__).resolve().parents[2] / "deploy" / "docker-compose.yml").read_text(encoding="utf-8")
+    m = re.search(rf"^  {re.escape(ten)}:\n(.*?)(?=^  [a-z][\w-]*:\n|^\S)", text, re.M | re.S)
+    assert m, f"không thấy service {ten} trong compose"
+    return m.group(1)
+
+
+def test_compose_sao_luu_cho_redis_khoe_roi_moi_chay():
+    """Review #317 mục 1, phía compose: `service_started` không đợi Redis nghe được; phải là `service_healthy` và Redis có healthcheck."""
+    redis = _khoi_service("redis")
+    assert "healthcheck:" in redis and "PONG" in redis, "Redis cần healthcheck so đúng PONG (LOADING không tính là khoẻ)"
+    sao_luu = _khoi_service("sao-luu-redis")
+    assert re.search(r"redis:\n\s+condition: service_healthy", sao_luu)
+
+
 # --- so sánh ------------------------------------------------------------------------------------------------------------
 
 
