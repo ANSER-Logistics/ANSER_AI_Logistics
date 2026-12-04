@@ -105,11 +105,15 @@ Ngoại lệ duy nhất — nguồn công khai, **chỉ đọc, không kèm tham
 
 **Lưu ý trung thực với khách:** ở bậc hạ tầng T0/T1 (GPU thuê), R2 mới thỏa mãn *một phần* — xem [ARCHITECTURE.md §4.3](https://github.com/ANSER-Logistics/anser-brain-docs/blob/main/ARCHITECTURE.md). Không quảng cáo "dữ liệu không rời hệ thống" trước khi đạt T3 (máy tự sở hữu).
 
+**Dữ liệu thật của khách pilot (chủ dự án chốt 04/12/2026, #290):** được phép nằm trên pod **RunPod Secure** (không dùng Community, không qua Colab hay thư mục Drive chung), và được xem bởi **toàn bộ thành viên bên Brain và bên Body**. Quyết định này chấp nhận đánh đổi chủ quyền dữ liệu lấy chi phí cho giai đoạn pilot, nên R2 vẫn chỉ đạt một phần ở bậc này. Chưa nhận tệp thật của khách trước khi thoả thuận xử lý dữ liệu (anser-brain-docs#30) được ký; thoả thuận phải ghi đúng nơi lưu và nhóm người được xem nêu ở đây. Dữ liệu thật vẫn không được vào `src/data/`, issue, PR hay bình luận (repo này là public).
+
 ### R3 — Kỷ luật ngân sách
 
-Trần hạ tầng phục vụ pilot miễn phí: **500.000 đến 700.000đ/tháng cho GPU cloud thuê** (chủ dự án chốt 21/11/2026; trước đó 5.000.000đ). Thấp hơn càng tốt. Mục tiêu hiện tại là bậc T0 ≈ 750.000đ/tháng.
+Trần hạ tầng phục vụ pilot miễn phí (chủ dự án chốt 04/12/2026): **GPU cloud thuê tối đa 1.200.000 đến 1.300.000đ/tháng, và toàn bộ hạ tầng (GPU, VPS Body, database, đĩa mạng) dưới 2.000.000đ/tháng.** Thấp hơn càng tốt. GPU chạy theo giờ hành chính, không chạy 24/7.
 
-**Thử nghiệm trên Google Colab Pro không tính vào trần** (đo, huấn luyện, thử model: dùng thoải mái). Chỉ khoản thuê GPU phục vụ pilot thật mới bị trần. Với giá GPU 24GB thuê theo giờ (0,22 đến 0,89 USD/giờ, đo 20/11/2026) thì 500.000 đến 700.000đ chỉ đủ khoảng 60 đến 136 giờ GPU mỗi tháng: chạy theo giờ làm việc, không chạy 24/7.
+*(Mức này thay mức 500.000 đến 700.000đ/tháng cho GPU, mục tiêu bậc T0 ≈ 750.000đ, chủ dự án chốt 21/11/2026; trước đó 5.000.000đ. Hai con số 1,2–1,3 triệu và 2 triệu là trần do chủ dự án đặt; số giờ GPU và tổng chi phí cụ thể là ước tính, chưa đối chiếu với hoá đơn thật. Mỗi lần chọn máy, ghi nhà cung cấp, loại GPU, gói và giá mỗi giờ vào #315.)*
+
+**Thử nghiệm trên Google Colab Pro không tính vào trần** (đo, huấn luyện, thử model: dùng thoải mái). Chỉ khoản thuê GPU phục vụ pilot thật mới bị trần. Số giờ GPU mỗi tháng phụ thuộc loại GPU và gói thuê (Secure hay Community): chạy theo giờ làm việc, không chạy 24/7.
 
 Mọi PR làm tăng chi phí vận hành (model to hơn, context dài hơn, thêm GPU, thêm service thường trực) phải kèm:
 1. Chi phí tăng thêm, tính bằng VNĐ/tháng
