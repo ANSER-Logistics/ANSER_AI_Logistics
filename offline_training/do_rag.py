@@ -1,3 +1,25 @@
+"""
+Đo kho tài liệu (RAG) của Brain: truy hồi, từ chối khi không có tài liệu, trung thực số liệu (BR-06).
+
+Chạy thật cần mô hình nhúng và xếp hạng lại (GPU, chạy trên Colab, không chạy trên máy dev):
+
+    python offline_training/do_rag.py --ablation --json ket_qua_rag.json
+
+`--mock` dùng mô hình giả lập nhẹ, chỉ để kiểm đường chạy: số đo của nó KHÔNG nói gì về chất lượng thật.
+
+Cách đọc số:
+
+- Câu hỏi chia hai nhóm (`nhom`). Số chính là của nhóm `tu_nhien` (người gõ tay, không lộ đáp án).
+  Nhóm `co_goi_y` do máy trích, câu hỏi đã chứa tên tài liệu và 10 chữ đầu của đáp án nên Recall cao hơn
+  thật; nó nằm ở `nhom_khac` để so sánh, không dùng để chọn cấu hình hay tuyên bố đạt.
+- Tỷ lệ chưa đo được (mẫu số 0) in là "chưa đo" và ghi `null` trong JSON, không phải 0 hay 1.
+  Khoảng tin cậy theo cụm cần ít nhất 2 tài liệu độc lập, không đủ thì `null`.
+- "Trung thực số liệu" chấm ĐÁP ÁN MẪU của bộ đề so với đoạn tìm được (`guard_answer`), không phải câu Brain
+  sinh ra. Nó nói đoạn truy hồi có chứa số liệu của đáp án mẫu hay không.
+- Bộ đề chỉ gồm văn bản công khai trong `src/data/docs/` và câu hỏi hư cấu hoặc do người trong nhóm gõ.
+  Không đưa dữ liệu khách vào bộ đề này (AGENTS R2).
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -710,6 +732,39 @@ def _cau_hoi_noi_bo_go_tay() -> list[dict[str, Any]]:
     return ds
 
 
+# Câu của Minh (`wikiepeidia`) ở issue #126, giữ nguyên chữ, kể cả lỗi gõ. Chỉ lấy tám câu nhãn B chắc chắn
+# (chính sách riêng của công ty, kho không có câu trả lời, hệ thống phải từ chối). Câu nhãn A cần người đọc kho
+# để gắn đoạn đáp án, câu nhãn "?" cần kế toán xác nhận: chưa có nhãn thì chưa đưa vào bộ đề.
+CAU_MINH_NHAN_B: list[tuple[str, str]] = [
+    ("16", "bên mình cho KH nợ tối đa bao nhiêu ngày"),
+    ("17", "chiết khấu cho đại lý cấp 2 bên mình là mấy %"),
+    ("18", "tài xế chạy tuyến Long An được phụ cấp ăn bao nhiêu 1 chuyến"),
+    ("19", "quy đinh bên mình có cho tài xế đổ dầu ngoài trạm ko"),
+    ("21", "mẫu hợp đồng thuê xe bên mình đang dùng có điều khoản bồi thường hàng vỡ không"),
+    ("22", "HĐ NCC ghi sai giá, gửi ai bên mình duyệt lại vậy"),
+    ("23", "don tren 50tr ben minh phai trinh sep ky ha"),
+    ("24", "ngưỡng tồn kho tối thiểu cho dầu nhớt bên mình là bao nhiêu thùng"),
+]
+
+
+def _cau_hoi_minh_nhan_b() -> list[dict[str, Any]]:
+    """Câu ngoài kho do người thật viết trước khi đọc tài liệu: thêm vào nhóm `tu_nhien` để đo từ chối."""
+    return [
+        {
+            "id": f"RAG_MB_{idx:03d}",
+            "doc_id": f"ngoai_kho_minh_{so}",
+            "loai_du_lieu": "noi_bo_go_tay",
+            "nhom": NHOM_TU_NHIEN,
+            "da_ra_soat_nguoi": True,
+            "co_tai_lieu": False,
+            "cau_hoi": q,
+            "doan_chuan": "",
+            "cau_tra_loi_mau": KHONG_CO_TAI_LIEU,
+        }
+        for idx, (so, q) in enumerate(CAU_MINH_NHAN_B, start=1)
+    ]
+
+
 def _trich_cau_hoi_cong_khai(
     tai_lieu_ds: list[dict[str, Any]],
     *,
@@ -766,7 +821,7 @@ def tao_bo_de_tu_corpus(
     """Sinh và lưu bộ câu hỏi JSONL từ corpus `src/data/docs/`."""
     duong_dan.parent.mkdir(parents=True, exist_ok=True)
     tai_lieu_ds = doc_corpus_tu_thu_muc(thu_muc_docs)
-    cau_hoi = _cau_hoi_noi_bo_go_tay() + _trich_cau_hoi_cong_khai(tai_lieu_ds)
+    cau_hoi = _cau_hoi_noi_bo_go_tay() + _cau_hoi_minh_nhan_b() + _trich_cau_hoi_cong_khai(tai_lieu_ds)
     duong_dan.write_text(
         "\n".join(json.dumps(r, ensure_ascii=False) for r in cau_hoi) + "\n",
         encoding="utf-8",
@@ -836,6 +891,7 @@ def nap_kho_chia_doan_nho(
 
 
 CHUA_DO = "chưa đo"
+GROUNDING_CHAM = "dap_an_mau_cua_bo_de"
 
 
 def _so(x: float | None, nd: int = 3) -> str:
@@ -913,6 +969,10 @@ def in_bao_cao(ket_qua_ds: list[KetQuaDo], cau_hoi: list[dict[str, Any]], nguon_
         f"Trung thực số liệu (grounding.py): {_so(chinh.grounding_ok_rate)} "
         f"({chinh.grounding_ok}/{chinh.grounding_checked} ca kiểm đạt, trên {chinh.grounding_doi_tuong} câu hệ thống trả lời)"
     )
+    print(
+        "  Đối tượng được chấm: ĐÁP ÁN MẪU của bộ đề so với đoạn tìm được, không phải câu Brain sinh ra. "
+        "Số này nói đoạn truy hồi có đủ chứa số liệu của đáp án mẫu hay không."
+    )
 
     print("\n--- Đường cong ngưỡng ViRanker (sau sigmoid) ---")
     print(f"{'Ngưỡng':>8}{'Recall@3':>12}{'Recall từ chối':>18}{'Prec từ chối':>16}{'Từ chối nhầm':>16}")
@@ -955,6 +1015,7 @@ def _tom_tat_json(k: KetQuaDo) -> dict[str, Any]:
         "grounding_checked": k.grounding_checked,
         "grounding_ok": k.grounding_ok,
         "grounding_ok_rate": _lam_tron(k.grounding_ok_rate),
+        "grounding_cham": GROUNDING_CHAM,
     }
 
 

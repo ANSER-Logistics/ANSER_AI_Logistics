@@ -130,7 +130,7 @@ def test_danh_gia_tren_thu_muc_mau_nho_va_grounding(tmp_path):
 
     assert kq.nhom_ten == dr.NHOM_CHINH
     assert kq.n_cau_co_tai_lieu >= 15
-    assert kq.n_cau_tu_choi == 20
+    assert kq.n_cau_tu_choi == sum(1 for c in cau_hoi if not c["co_tai_lieu"]) >= 28
     assert kq.recall_15 is not None and kq.recall_20 is not None and kq.mrr is not None
     assert 0.0 <= kq.recall_15 <= kq.recall_20 <= 1.0
     assert 0.0 <= kq.mrr <= 1.0
@@ -220,6 +220,7 @@ def test_json_ghi_so_mau_so_va_null_cho_cai_chua_do(tmp_path):
     for khoa in ("grounding_doi_tuong", "grounding_checked", "grounding_ok", "grounding_ok_rate"):
         assert khoa in doc_lai
     assert doc_lai["grounding_ok_rate"] is None
+    assert doc_lai["grounding_cham"] == dr.GROUNDING_CHAM
     assert doc_lai["recall_20"] is None
     assert doc_lai["recall_20_ci"] is None
     assert doc_lai["nhom_khac"][dr.NHOM_CO_GOI_Y]["recall_20"] == 1.0
@@ -236,6 +237,8 @@ def test_bao_cao_in_chua_do_thay_vi_con_so_va_khong_tuyen_dat(tmp_path, capsys):
     assert dr.CHUA_DO in out
     assert "CHƯA ĐO" in out
     assert "(ĐẠT)" not in out
+    # ghi rõ thứ được chấm: đáp án mẫu của bộ đề, không phải câu Brain sinh ra
+    assert "ĐÁP ÁN MẪU" in out and "không phải câu Brain sinh" in out
 
 
 def test_nhom_cua_cau_hoi_doc_khoa_ro_va_suy_ra_cho_bo_de_cu():
@@ -258,6 +261,25 @@ def test_bo_de_da_commit_gan_nhom_dung_va_cau_co_goi_y_that_su_lo_dap_an():
             assert cum in r["cau_hoi"], r["id"]  # lý do phải tách nhóm
         else:
             assert r["da_ra_soat_nguoi"] is True, r["id"]
+
+
+def test_cau_ngoai_kho_cua_minh_nam_trong_nhom_tu_nhien_va_khop_bo_de_da_commit():
+    """Tám câu nhãn B ở #126 là câu người thật viết trước khi đọc kho; bộ đề đã commit phải khớp mã sinh ra."""
+    sinh = dr._cau_hoi_minh_nhan_b()
+    assert [c["id"] for c in sinh] == [f"RAG_MB_{i:03d}" for i in range(1, 9)]
+    for c in sinh:
+        assert c["nhom"] == dr.NHOM_TU_NHIEN
+        assert c["co_tai_lieu"] is False and c["doan_chuan"] == ""
+        assert c["da_ra_soat_nguoi"] is True
+    # giữ nguyên chữ của người viết, kể cả lỗi gõ
+    assert "quy đinh bên mình có cho tài xế đổ dầu ngoài trạm ko" in [c["cau_hoi"] for c in sinh]
+
+    trong_file = [
+        json.loads(line)
+        for line in dr.DEFAULT_DATASET_PATH.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert [r for r in trong_file if r["id"].startswith("RAG_MB_")] == sinh
 
 
 def test_cli_do_rag_mock_va_ablation_xuat_json(tmp_path, capsys):
