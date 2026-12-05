@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
 import random
 import re
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -36,6 +39,7 @@ DOCS_DIR = ROOT / "src" / "data" / "docs"
 INTERNAL_DOC_NAME = "chinh_sach_cua_hang.txt"
 DEFAULT_DATASET_PATH = GENERATED_DIR / "do_rag_eval.jsonl"
 NGUONG_RECALL20_MUC_TIEU = 0.80
+_DA_CANH_BAO_BM25 = False
 
 def _chuan_chuoi(text: str) -> str:
     return " ".join((text or "").split()).casefold()
@@ -198,6 +202,11 @@ def truy_hoi_ung_vien(
                 xep = sorted(zip(diem, pairs), key=lambda x: x[0], reverse=True)
                 lexical = [p for _, p in xep if is_effective(p[1], ngay)][:n_bm25]
         except Exception:
+            # Không nuốt im lặng (AGENTS §4.1): cấu hình "hybrid" mà BM25 hỏng thì thực chất chỉ chạy vector.
+            global _DA_CANH_BAO_BM25
+            if not _DA_CANH_BAO_BM25:
+                _DA_CANH_BAO_BM25 = True
+                logger.warning("BM25 không chạy được, truy hồi lai rơi về chỉ vector", exc_info=True)
             lexical = []
 
     candidates = merge_candidates(dense, lexical)
@@ -250,15 +259,16 @@ def cluster_bootstrap_ci(
     *,
     so_vong: int = 1000,
     seed: int = 20261123,
-) -> tuple[float, float]:
-    """Khoảng tin cậy 95% theo cụm tài liệu (`doc_id`) bằng bootstrap."""
+) -> tuple[float, float] | None:
+    """
+    Khoảng tin cậy 95% theo cụm tài liệu (`doc_id`) bằng bootstrap.
+
+    Dưới hai cụm thì KHÔNG ước lượng được và trả `None`: một khoảng rỗng (a, a) đọc như "chắc chắn
+    đúng a", còn (0, 0) cho bộ đề rỗng đọc như "chắc chắn bằng 0".
+    """
     cum_ids = sorted(ket_qua_theo_cum.keys())
-    if not cum_ids:
-        return 0.0, 0.0
-    if len(cum_ids) == 1:
-        vals = [x[khoa] for x in ket_qua_theo_cum[cum_ids[0]]]
-        tb = sum(vals) / len(vals) if vals else 0.0
-        return tb, tb
+    if len(cum_ids) < 2:
+        return None
 
     rng = random.Random(seed)
     mau: list[float] = []
@@ -268,47 +278,91 @@ def cluster_bootstrap_ci(
         vals = [x[khoa] for cid in chon for x in ket_qua_theo_cum[cid]]
         if vals:
             mau.append(sum(vals) / len(vals))
+    if not mau:
+        return None
     mau.sort()
     lo = mau[int(0.025 * len(mau))]
     hi = mau[min(len(mau) - 1, int(0.975 * len(mau)))]
     return lo, hi
 
 
+NHOM_TU_NHIEN = "tu_nhien"
+NHOM_CO_GOI_Y = "co_goi_y"
+# Nhóm dùng để kết luận. Nhóm "co_goi_y" chỉ để so sánh, xem `nhom_cua_cau_hoi`.
+NHOM_CHINH = NHOM_TU_NHIEN
+
+
+def nhom_cua_cau_hoi(item: dict[str, Any]) -> str:
+    """
+    Câu hỏi thuộc nhóm nào. Hai nhóm KHÔNG được gộp thành một con số:
+
+    - `tu_nhien`: người gõ tay, không lộ nguyên văn đáp án. Đây là nhóm dùng để kết luận.
+    - `co_goi_y`: máy trích từ tài liệu công khai, trong câu hỏi đã chèn sẵn 10 chữ đầu của đúng
+      câu đáp án (`_trich_cau_hoi_cong_khai`). Khớp từ khoá tìm ra ngay, nên Recall của nhóm này
+      cao hơn thật và không nói gì về câu hỏi người dùng gõ.
+
+    Bộ đề cũ chưa có khoá `nhom` thì suy ra từ `loai_du_lieu`.
+    """
+    ro = item.get("nhom")
+    if isinstance(ro, str) and ro:
+        return ro
+    return NHOM_CO_GOI_Y if item.get("loai_du_lieu") == "cong_khai" else NHOM_TU_NHIEN
+
+
+def _ty_le(tu: int, mau: int) -> float | None:
+    """Tỷ lệ; mẫu số 0 nghĩa là CHƯA ĐO, trả None chứ không điền 0 hay 1."""
+    return tu / mau if mau else None
+
+
+def _trung_binh(vals: list[float]) -> float | None:
+    return sum(vals) / len(vals) if vals else None
+
+
 @dataclass
 class KetQuaDo:
+    """
+    Mọi tỷ lệ là `None` khi chưa đo được (mẫu số 0): `1.0` hay `0.0` điền thay vào sẽ đọc như một
+    kết quả đo. `n_*` và `grounding_*` là số đếm nên luôn có giá trị.
+    """
+
     ten: str
+    nhom_ten: str
     n_cau_co_tai_lieu: int
     n_cau_tu_choi: int
     n_tai_lieu_doc_lap: int
     tong_doan_trong_kho: int
-    recall_15: float
-    recall_15_ci: tuple[float, float]
-    may_rui_15: float
-    recall_20: float
-    recall_20_ci: tuple[float, float]
-    may_rui_20: float
-    mrr: float
-    mrr_ci: tuple[float, float]
-    refusal_precision: float
-    refusal_recall: float
-    false_refusal_rate: float
-    grounding_ok_rate: float
-    grounding_checked: int
-    duong_cong_nguong: list[dict[str, float]]
+    recall_15: float | None
+    recall_15_ci: tuple[float, float] | None
+    may_rui_15: float | None
+    recall_20: float | None
+    recall_20_ci: tuple[float, float] | None
+    may_rui_20: float | None
+    mrr: float | None
+    mrr_ci: tuple[float, float] | None
+    refusal_precision: float | None
+    refusal_recall: float | None
+    false_refusal_rate: float | None
+    grounding_doi_tuong: int  # số câu hệ thống TRẢ LỜI (không từ chối) trên câu có tài liệu
+    grounding_checked: int  # trong đó, số câu có đáp án mẫu để kiểm (mẫu số của tỷ lệ)
+    grounding_ok: int
+    grounding_ok_rate: float | None
+    duong_cong_nguong: list[dict[str, float | None]]
+    nhom_khac: dict[str, KetQuaDo] = field(default_factory=dict)  # các nhóm còn lại, không gồm chính nó
 
 
-def danh_gia_cau_hinh(
+def _do_mot_nhom(
     kb: KnowledgeBase,
     workspace_id: str,
     bo_cau_hoi: list[dict[str, Any]],
     *,
-    ten: str = "mac_dinh",
-    dung_bm25: bool = True,
-    dung_reranker: bool = True,
-    nguong: float = RELEVANCE_THRESHOLD,
-    on_date: date | None = None,
+    ten: str,
+    nhom_ten: str,
+    dung_bm25: bool,
+    dung_reranker: bool,
+    nguong: float,
+    on_date: date | None,
 ) -> KetQuaDo:
-    """Chạy đánh giá đầy đủ tầng truy hồi, tầng sinh và đường cong ngưỡng."""
+    """Đo truy hồi, từ chối, trung thực số liệu và đường cong ngưỡng trên MỘT nhóm câu hỏi."""
     ngay = int((on_date or hom_nay_vn()).strftime("%Y%m%d"))
     got = kb.collection.get(where={"workspace_id": workspace_id})
     all_docs = got.get("documents") or []
@@ -402,7 +456,7 @@ def danh_gia_cau_hinh(
                     if guard_answer(cau_mau, ctx).ok:
                         grounding_ok += 1
 
-    duong_cong: list[dict[str, float]] = []
+    duong_cong: list[dict[str, float | None]] = []
     for th in [round(0.1 * i, 1) for i in range(1, 10)]:
         tp = fp = fn = tn = hit_after_th = 0
         for item, cand_15 in cache_ung_vien:
@@ -423,50 +477,78 @@ def danh_gia_cau_hinh(
                     tn += 1
                     if any(doan_khop_nhan(p.text, doan_chuan) for p in p_th):
                         hit_after_th += 1
-        n_co = fp + tn
-        n_khong = tp + fn
         duong_cong.append({
             "nguong": th,
-            "recall_top3": (hit_after_th / n_co) if n_co else 0.0,
-            "refusal_recall": (tp / n_khong) if n_khong else 1.0,
-            "refusal_precision": (tp / (tp + fp)) if (tp + fp) else 1.0,
-            "false_refusal_rate": (fp / n_co) if n_co else 0.0,
+            "recall_top3": _ty_le(hit_after_th, fp + tn),
+            "refusal_recall": _ty_le(tp, tp + fn),
+            "refusal_precision": _ty_le(tp, tp + fp),
+            "false_refusal_rate": _ty_le(fp, fp + tn),
         })
-
-    n_co_tl = len(r15_list)
-    n_tu_choi = tp_refusal + fn_refusal
-    r15 = sum(r15_list) / n_co_tl if n_co_tl else 0.0
-    r20 = sum(r20_list) / n_co_tl if n_co_tl else 0.0
-    mrr = sum(mrr_list) / n_co_tl if n_co_tl else 0.0
-    mr15 = sum(mr15_list) / n_co_tl if n_co_tl else 0.0
-    mr20 = sum(mr20_list) / n_co_tl if n_co_tl else 0.0
-
-    ref_prec = tp_refusal / (tp_refusal + fp_refusal) if (tp_refusal + fp_refusal) else 1.0
-    ref_rec = tp_refusal / (tp_refusal + fn_refusal) if (tp_refusal + fn_refusal) else 1.0
-    false_ref = fp_refusal / (fp_refusal + tn_answer) if (fp_refusal + tn_answer) else 0.0
-    g_rate = grounding_ok / grounding_checked if grounding_checked else 1.0
 
     return KetQuaDo(
         ten=ten,
-        n_cau_co_tai_lieu=n_co_tl,
-        n_cau_tu_choi=n_tu_choi,
+        nhom_ten=nhom_ten,
+        n_cau_co_tai_lieu=len(r15_list),
+        n_cau_tu_choi=tp_refusal + fn_refusal,
         n_tai_lieu_doc_lap=len(cum_metrics),
         tong_doan_trong_kho=n_tong_doan,
-        recall_15=r15,
+        recall_15=_trung_binh(r15_list),
         recall_15_ci=cluster_bootstrap_ci(cum_metrics, "r15"),
-        may_rui_15=mr15,
-        recall_20=r20,
+        may_rui_15=_trung_binh(mr15_list),
+        recall_20=_trung_binh(r20_list),
         recall_20_ci=cluster_bootstrap_ci(cum_metrics, "r20"),
-        may_rui_20=mr20,
-        mrr=mrr,
+        may_rui_20=_trung_binh(mr20_list),
+        mrr=_trung_binh(mrr_list),
         mrr_ci=cluster_bootstrap_ci(cum_metrics, "mrr"),
-        refusal_precision=ref_prec,
-        refusal_recall=ref_rec,
-        false_refusal_rate=false_ref,
-        grounding_ok_rate=g_rate,
+        refusal_precision=_ty_le(tp_refusal, tp_refusal + fp_refusal),
+        refusal_recall=_ty_le(tp_refusal, tp_refusal + fn_refusal),
+        false_refusal_rate=_ty_le(fp_refusal, fp_refusal + tn_answer),
+        grounding_doi_tuong=tn_answer,
         grounding_checked=grounding_checked,
+        grounding_ok=grounding_ok,
+        grounding_ok_rate=_ty_le(grounding_ok, grounding_checked),
         duong_cong_nguong=duong_cong,
     )
+
+
+def danh_gia_cau_hinh(
+    kb: KnowledgeBase,
+    workspace_id: str,
+    bo_cau_hoi: list[dict[str, Any]],
+    *,
+    ten: str = "mac_dinh",
+    dung_bm25: bool = True,
+    dung_reranker: bool = True,
+    nguong: float = RELEVANCE_THRESHOLD,
+    on_date: date | None = None,
+) -> KetQuaDo:
+    """
+    Đo từng nhóm câu hỏi riêng (`nhom_cua_cau_hoi`). Kết quả trả về là của `NHOM_CHINH`;
+    các nhóm khác nằm ở `.nhom_khac`. Không có hàm nào trả một con số gộp hai nhóm: gộp thì Recall
+    của câu có gợi ý đẩy con số lên và không còn ai tách ra được.
+    """
+    theo_nhom: dict[str, list[dict[str, Any]]] = {}
+    for item in bo_cau_hoi:
+        theo_nhom.setdefault(nhom_cua_cau_hoi(item), []).append(item)
+    theo_nhom.setdefault(NHOM_CHINH, [])
+
+    ket_qua = {
+        nhom_ten: _do_mot_nhom(
+            kb,
+            workspace_id,
+            cau_hoi,
+            ten=ten,
+            nhom_ten=nhom_ten,
+            dung_bm25=dung_bm25,
+            dung_reranker=dung_reranker,
+            nguong=nguong,
+            on_date=on_date,
+        )
+        for nhom_ten, cau_hoi in sorted(theo_nhom.items())
+    }
+    chinh = ket_qua.pop(NHOM_CHINH)
+    chinh.nhom_khac = ket_qua
+    return chinh
 
 
 # ---------------------------------------------------------------------------
@@ -498,7 +580,7 @@ def doc_corpus_tu_thu_muc(thu_muc: Path = DOCS_DIR) -> list[dict[str, Any]]:
 
 
 def _cau_hoi_noi_bo_go_tay() -> list[dict[str, Any]]:
- 
+    """Câu hỏi người gõ tay, không lộ đáp án: nhóm `tu_nhien`, nhóm duy nhất dùng để kết luận."""
     noi_bo: list[tuple[str, str, str]] = [
         (
             "Khách hàng mua online bên mình được đổi hàng trong thời gian bao lâu?",
@@ -606,6 +688,7 @@ def _cau_hoi_noi_bo_go_tay() -> list[dict[str, Any]]:
             "id": f"RAG_NB_{idx:03d}",
             "doc_id": INTERNAL_DOC_NAME,
             "loai_du_lieu": "noi_bo_go_tay",
+            "nhom": NHOM_TU_NHIEN,
             "da_ra_soat_nguoi": True,
             "co_tai_lieu": True,
             "cau_hoi": q,
@@ -617,6 +700,7 @@ def _cau_hoi_noi_bo_go_tay() -> list[dict[str, Any]]:
             "id": f"RAG_TC_{idx:03d}",
             "doc_id": f"ngoai_kho_{idx:02d}",
             "loai_du_lieu": "noi_bo_go_tay",
+            "nhom": NHOM_TU_NHIEN,
             "da_ra_soat_nguoi": True,
             "co_tai_lieu": False,
             "cau_hoi": q,
@@ -664,6 +748,7 @@ def _trich_cau_hoi_cong_khai(
                 "id": f"RAG_CK_{idx_global:03d}",
                 "doc_id": tl["doc_id"],
                 "loai_du_lieu": "cong_khai",
+                "nhom": NHOM_CO_GOI_Y,
                 "da_ra_soat_nguoi": False,
                 "co_tai_lieu": True,
                 "cau_hoi": f"Trong tài liệu {ten_gon}, nội dung quy định hoặc số liệu liên quan đến '{cum_goi}...' là gì?",
@@ -750,56 +835,140 @@ def nap_kho_chia_doan_nho(
         )
 
 
+CHUA_DO = "chưa đo"
+
+
+def _so(x: float | None, nd: int = 3) -> str:
+    return CHUA_DO if x is None else f"{x:.{nd}f}"
+
+
+def _so_kem_ci(x: float | None, ci: tuple[float, float] | None) -> str:
+    if x is None:
+        return CHUA_DO
+    if ci is None:
+        return f"{x:.3f} [không đủ cụm]"
+    return f"{x:.3f} [{ci[0]:.2f},{ci[1]:.2f}]"
+
+
 def in_bao_cao(ket_qua_ds: list[KetQuaDo], cau_hoi: list[dict[str, Any]], nguon_file: Path) -> None:
     n_ra_soat = sum(1 for c in cau_hoi if c.get("da_ra_soat_nguoi"))
     ty_le_ra_soat = (n_ra_soat / len(cau_hoi) * 100) if cau_hoi else 0.0
     n_cong_khai = sum(1 for c in cau_hoi if c.get("loai_du_lieu") == "cong_khai")
     n_noi_bo = len(cau_hoi) - n_cong_khai
+    chinh = ket_qua_ds[0]
 
     print(f"\n=== BÁO CÁO ĐO RAG (BR-06) | Bộ đề: {nguon_file} ===")
     print(
         f"Tổng câu hỏi: {len(cau_hoi)} (công khai: {n_cong_khai}, nội bộ gõ tay: {n_noi_bo}) | "
         f"Người rà soát: {n_ra_soat}/{len(cau_hoi)} ({ty_le_ra_soat:.1f}%)"
     )
+    print(
+        f"Các số dưới đây là của nhóm câu hỏi \"{chinh.nhom_ten}\" ({chinh.n_cau_co_tai_lieu} câu có tài liệu, "
+        f"{chinh.n_cau_tu_choi} câu ngoài kho). Câu có gợi ý chỉ in riêng ở mục so sánh, không dùng để kết luận."
+    )
 
     header = (
-        f"\n{'Cấu hình':<26}{'Đoạn':>6}{'Recall@15 (95% CI)':>24}{'May rủi@15':>12}"
-        f"{'Recall@20 (95% CI)':>24}{'May rủi@20':>12}{'MRR':>8}"
+        f"\n{'Cấu hình':<26}{'Đoạn':>6}{'Recall@15 (95% CI)':>26}{'May rủi@15':>12}"
+        f"{'Recall@20 (95% CI)':>26}{'May rủi@20':>12}{'MRR':>9}"
     )
     print(header)
     print("-" * len(header))
     for kq in ket_qua_ds:
-        r15_str = f"{kq.recall_15:.3f} [{kq.recall_15_ci[0]:.2f},{kq.recall_15_ci[1]:.2f}]"
-        r20_str = f"{kq.recall_20:.3f} [{kq.recall_20_ci[0]:.2f},{kq.recall_20_ci[1]:.2f}]"
         print(
-            f"{kq.ten:<26}{kq.tong_doan_trong_kho:>6}{r15_str:>24}{kq.may_rui_15:>12.3f}"
-            f"{r20_str:>24}{kq.may_rui_20:>12.3f}{kq.mrr:>8.3f}"
+            f"{kq.ten:<26}{kq.tong_doan_trong_kho:>6}{_so_kem_ci(kq.recall_15, kq.recall_15_ci):>26}"
+            f"{_so(kq.may_rui_15):>12}{_so_kem_ci(kq.recall_20, kq.recall_20_ci):>26}"
+            f"{_so(kq.may_rui_20):>12}{_so(kq.mrr):>9}"
         )
 
-    chinh = ket_qua_ds[0]
-    dat_nguong = "ĐẠT" if chinh.recall_20 >= NGUONG_RECALL20_MUC_TIEU else "CHƯA ĐẠT"
+    if chinh.recall_20 is None:
+        dat_nguong = "CHƯA ĐO"
+    else:
+        dat_nguong = "ĐẠT" if chinh.recall_20 >= NGUONG_RECALL20_MUC_TIEU else "CHƯA ĐẠT"
     print(
         f"\nMốc khởi điểm Recall@20 >= {NGUONG_RECALL20_MUC_TIEU:.2f}: "
-        f"{chinh.recall_20:.3f} ({dat_nguong}) | Số tài liệu độc lập: {chinh.n_tai_lieu_doc_lap}"
+        f"{_so(chinh.recall_20)} ({dat_nguong}) | Số tài liệu độc lập: {chinh.n_tai_lieu_doc_lap}"
     )
+    if chinh.n_tai_lieu_doc_lap < 2:
+        print(
+            "Lưu ý: dưới 2 tài liệu độc lập thì không ước lượng được khoảng tin cậy theo cụm, "
+            "nên cột CI ghi \"không đủ cụm\" thay vì một khoảng rỗng."
+        )
+
+    if chinh.nhom_khac:
+        print("\n--- So sánh theo nhóm câu hỏi (cấu hình đầu tiên) ---")
+        print(f"{'Nhóm':<14}{'Câu có TL':>11}{'Câu ngoài kho':>15}{'Recall@20':>12}{'MRR':>9}")
+        for kq in [chinh, *chinh.nhom_khac.values()]:
+            print(
+                f"{kq.nhom_ten:<14}{kq.n_cau_co_tai_lieu:>11}{kq.n_cau_tu_choi:>15}"
+                f"{_so(kq.recall_20):>12}{_so(kq.mrr):>9}"
+            )
 
     print("\n--- Chỉ số tầng sinh & từ chối (ngưỡng mặc định RELEVANCE_THRESHOLD) ---")
     print(
-        f"Precision từ chối: {chinh.refusal_precision:.3f} | "
-        f"Recall từ chối: {chinh.refusal_recall:.3f} | "
-        f"Tỷ lệ từ chối nhầm: {chinh.false_refusal_rate:.3f} | "
-        f"Trung thực số liệu (grounding.py): {chinh.grounding_ok_rate:.3f} "
-        f"({chinh.grounding_checked} ca kiểm)"
+        f"Precision từ chối: {_so(chinh.refusal_precision)} | "
+        f"Recall từ chối: {_so(chinh.refusal_recall)} | "
+        f"Tỷ lệ từ chối nhầm: {_so(chinh.false_refusal_rate)}"
+    )
+    print(
+        f"Trung thực số liệu (grounding.py): {_so(chinh.grounding_ok_rate)} "
+        f"({chinh.grounding_ok}/{chinh.grounding_checked} ca kiểm đạt, trên {chinh.grounding_doi_tuong} câu hệ thống trả lời)"
     )
 
     print("\n--- Đường cong ngưỡng ViRanker (sau sigmoid) ---")
     print(f"{'Ngưỡng':>8}{'Recall@3':>12}{'Recall từ chối':>18}{'Prec từ chối':>16}{'Từ chối nhầm':>16}")
     for d in chinh.duong_cong_nguong:
-        dau = " <-- mặc định" if abs(d["nguong"] - RELEVANCE_THRESHOLD) < 1e-6 else ""
+        dau = " <-- mặc định" if abs((d["nguong"] or 0.0) - RELEVANCE_THRESHOLD) < 1e-6 else ""
         print(
-            f"{d['nguong']:>8.1f}{d['recall_top3']:>12.3f}{d['refusal_recall']:>18.3f}"
-            f"{d['refusal_precision']:>16.3f}{d['false_refusal_rate']:>16.3f}{dau}"
+            f"{_so(d['nguong'], 1):>8}{_so(d['recall_top3']):>12}{_so(d['refusal_recall']):>18}"
+            f"{_so(d['refusal_precision']):>16}{_so(d['false_refusal_rate']):>16}{dau}"
         )
+
+
+def _lam_tron(x: float | None, nd: int = 4) -> float | None:
+    return None if x is None else round(x, nd)
+
+
+def _ci_json(ci: tuple[float, float] | None) -> list[float] | None:
+    return None if ci is None else [round(x, 4) for x in ci]
+
+
+def _tom_tat_json(k: KetQuaDo) -> dict[str, Any]:
+    """Số đo của một nhóm. Chưa đo được thì `null`, không phải 0 hay 1."""
+    return {
+        "nhom": k.nhom_ten,
+        "n_cau_co_tai_lieu": k.n_cau_co_tai_lieu,
+        "n_cau_tu_choi": k.n_cau_tu_choi,
+        "n_tai_lieu_doc_lap": k.n_tai_lieu_doc_lap,
+        "tong_doan_trong_kho": k.tong_doan_trong_kho,
+        "recall_15": _lam_tron(k.recall_15),
+        "recall_15_ci": _ci_json(k.recall_15_ci),
+        "may_rui_15": _lam_tron(k.may_rui_15),
+        "recall_20": _lam_tron(k.recall_20),
+        "recall_20_ci": _ci_json(k.recall_20_ci),
+        "may_rui_20": _lam_tron(k.may_rui_20),
+        "mrr": _lam_tron(k.mrr),
+        "mrr_ci": _ci_json(k.mrr_ci),
+        "refusal_precision": _lam_tron(k.refusal_precision),
+        "refusal_recall": _lam_tron(k.refusal_recall),
+        "false_refusal_rate": _lam_tron(k.false_refusal_rate),
+        "grounding_doi_tuong": k.grounding_doi_tuong,
+        "grounding_checked": k.grounding_checked,
+        "grounding_ok": k.grounding_ok,
+        "grounding_ok_rate": _lam_tron(k.grounding_ok_rate),
+    }
+
+
+def ket_qua_ra_json(ket_qua_ds: list[KetQuaDo]) -> list[dict[str, Any]]:
+    """Một phần tử mỗi cấu hình; nhóm chính ở mức ngoài, các nhóm khác lồng trong `nhom_khac`."""
+    return [
+        {
+            "ten": k.ten,
+            **_tom_tat_json(k),
+            "duong_cong_nguong": k.duong_cong_nguong,
+            "nhom_khac": {ten: _tom_tat_json(sub) for ten, sub in k.nhom_khac.items()},
+        }
+        for k in ket_qua_ds
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -854,29 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
     in_bao_cao(ket_qua_ds, cau_hoi, args.de)
 
     if args.json_out:
-        out_data = [
-            {
-                "ten": k.ten,
-                "n_cau_co_tai_lieu": k.n_cau_co_tai_lieu,
-                "n_cau_tu_choi": k.n_cau_tu_choi,
-                "n_tai_lieu_doc_lap": k.n_tai_lieu_doc_lap,
-                "tong_doan_trong_kho": k.tong_doan_trong_kho,
-                "recall_15": round(k.recall_15, 4),
-                "recall_15_ci": [round(x, 4) for x in k.recall_15_ci],
-                "may_rui_15": round(k.may_rui_15, 4),
-                "recall_20": round(k.recall_20, 4),
-                "recall_20_ci": [round(x, 4) for x in k.recall_20_ci],
-                "may_rui_20": round(k.may_rui_20, 4),
-                "mrr": round(k.mrr, 4),
-                "mrr_ci": [round(x, 4) for x in k.mrr_ci],
-                "refusal_precision": round(k.refusal_precision, 4),
-                "refusal_recall": round(k.refusal_recall, 4),
-                "false_refusal_rate": round(k.false_refusal_rate, 4),
-                "grounding_ok_rate": round(k.grounding_ok_rate, 4),
-                "duong_cong_nguong": k.duong_cong_nguong,
-            }
-            for k in ket_qua_ds
-        ]
+        out_data = ket_qua_ra_json(ket_qua_ds)
         Path(args.json_out).write_text(
             json.dumps(out_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
