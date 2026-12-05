@@ -31,6 +31,8 @@ class VisionAgent:
         # Biến thể chuỗi (BR-19 2b), chỉ dùng khi người gọi truyền `so_tien_chuoi=True` (bộ đo `do_vlm_hoa_don.py --so-tien-chuoi`).
         "invoice_chuoi": Prompts.VLM_INVOICE_CHUOI,
         "freight_chuoi": Prompts.VLM_FREIGHT_CHUOI,
+        # Bản chuỗi + giữ dòng không đọc được giá (Brain#39), chỉ khi người gọi truyền `giu_dong=True`.
+        "invoice_chuoi_giu_dong": Prompts.VLM_INVOICE_CHUOI_GIU_DONG,
     }
 
     def __init__(self, engine):
@@ -44,6 +46,8 @@ class VisionAgent:
         # "freight" phải xét TRƯỚC "invoice": chuỗi "freight_invoice" chứa cả hai,
         # xét sau là mọi hoá đơn vận tải rơi vào nhánh bán lẻ.
         chuoi = "_chuoi" if "chuoi" in task_hint else ""
+        if "giu_dong" in task_hint and "invoice" in task_hint and "freight" not in task_hint:
+            return self.PROMPTS["invoice_chuoi_giu_dong"]
         if "freight" in task_hint or "van_tai" in task_hint or "vận tải" in task_hint:
             return self.PROMPTS["freight" + chuoi]
         if "invoice" in task_hint or "hoa_don" in task_hint or "hóa đơn" in task_hint:
@@ -74,14 +78,17 @@ class VisionAgent:
             logger.error("Vision inference failed: %s", loai_loi())
             return f"Error analyzing image: {exc}"
 
-    async def extract_invoice(self, image_path: str, so_tien_chuoi: bool = False) -> dict:
+    async def extract_invoice(self, image_path: str, so_tien_chuoi: bool = False, giu_dong: bool = False) -> dict:
         """
         Vai trò 2 (OCR hóa đơn): trả dict {items, total} đã parse từ JSON của VLM.
         Trả {'error': ...} nếu không đọc/parse được — KHÔNG bịa số.
 
         `so_tien_chuoi=True` (BR-19 phần 2b): model chép số tiền như in, mã đọc thành số. MẶC ĐỊNH False cho tới khi đo trước/sau trên ảnh.
+        `giu_dong=True` (Brain#39): thêm vào bản chuỗi việc GIỮ dòng đọc được tên mà không đọc được giá (price null) thay vì bỏ dòng; kéo theo
+        `so_tien_chuoi`. Cũng mặc định False, chỉ để đo.
         """
-        return await self._extract_json(image_path, task_hint="invoice_chuoi" if so_tien_chuoi else "invoice")
+        hint = "invoice_chuoi_giu_dong" if giu_dong else ("invoice_chuoi" if so_tien_chuoi else "invoice")
+        return await self._extract_json(image_path, task_hint=hint)
 
     async def extract_freight_invoice(self, image_path: str, so_tien_chuoi: bool = False) -> dict:
         """
