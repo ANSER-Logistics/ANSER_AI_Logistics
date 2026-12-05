@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Optional
 
-from src.core.doc_xlsx import doc_dong_xlsx
+from src.core.doc_xlsx import TRAN_DONG_BANG_DANH_MUC, doc_dong_xlsx
 from src.core.findings import finding, sap_xep
 from src.core.inventory_import import parse_vn_number
 from src.core.utils import bo_dau
@@ -426,7 +426,8 @@ def parse_product_table(rows: list[list[Any]]) -> ProductParseResult:
 
 def _rows(source: Any, sheet: Optional[str]) -> list[list[Any]]:
     """Logic mở file ở `doc_xlsx` (một chỗ, R4)."""
-    return doc_dong_xlsx(source, sheet)
+    # Trần dòng (#210): trước đây không có, tệp 200.000 dòng được đọc và phân tích hết (khoảng 10 giây CPU mỗi lượt).
+    return doc_dong_xlsx(source, sheet, max_rows=TRAN_DONG_BANG_DANH_MUC)
 
 
 def load_products_xlsx(path: str, sheet: Optional[str] = None) -> ProductParseResult:

@@ -27,12 +27,12 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Optional
 
-from src.core.doc_xlsx import doc_dong_xlsx
+from src.core.doc_xlsx import TRAN_DONG_BANG_DANH_MUC, doc_dong_xlsx
 from src.core.inventory_import import parse_vn_number
 from src.core.tax_id import chuan_hoa
 from src.core.utils import bo_dau
 
-_MAX_ROWS = 50_000
+_MAX_ROWS = TRAN_DONG_BANG_DANH_MUC
 
 KHACH_HANG = "khách hàng"
 NHA_CUNG_CAP = "nhà cung cấp"
@@ -232,8 +232,9 @@ def _dem(it: Any) -> list[tuple[str, int]]:
 
 
 def _rows_from_workbook(source: Any, sheet: Optional[str]) -> list[list[Any]]:
-    """Logic mở file ở `doc_xlsx` (một chỗ, R4). Trần dòng do `parse_partner_table` xử."""
-    return doc_dong_xlsx(source, sheet)
+    """Logic mở file ở `doc_xlsx` (một chỗ, R4). Vượt trần dòng thì DỪNG ĐỌC và báo lỗi (#210), như tồn kho: trước đây đọc hết rồi
+    `parse_partner_table` mới cắt bớt, tốn CPU cho phần sắp bỏ và trả một danh sách thiếu mà trông như đủ."""
+    return doc_dong_xlsx(source, sheet, max_rows=_MAX_ROWS)
 
 
 def load_partners_xlsx(

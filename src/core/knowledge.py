@@ -59,6 +59,7 @@ from src.core.chunking import chunk_document, looks_tabular
 from src.core.config import (
     kb_embedder_id,
     kb_embedder_revision,
+    kb_max_chunks_per_doc,
     kb_reranker_id,
     kb_reranker_max_length,
     kb_reranker_revision,
@@ -322,6 +323,7 @@ class KnowledgeBase:
         self._bm25_cache: dict[str, Any] = {}
         # Đọc và kiểm NGAY (không nạp model): giá trị hỏng thì dựng đối tượng đã lỗi, không đợi tới lần tìm đầu tiên.
         self._reranker_max_length = kb_reranker_max_length()
+        self._max_chunks = kb_max_chunks_per_doc()
 
         # KHÔNG nạp tài liệu ở đây. Bản cũ gọi `ingest_folder()` trong __init__,
         # tức dựng đối tượng là quét đĩa + nhúng toàn bộ kho -> chặn startup.
@@ -401,6 +403,15 @@ class KnowledgeBase:
         if not source:
             raise ValueError("Thiếu tên nguồn (source) — không dẫn nguồn được.")
 
+        # Trần số đoạn (#210), kiểm TRƯỚC mọi thao tác ghi: nạp lại một bản quá dài không được xoá mất bản cũ rồi mới báo lỗi.
+        # Cắt đoạn là thuần, rẻ (30.000 đoạn trong 0,6 giây); nhúng mới là phần đắt.
+        chunks = chunk_document(text)
+        if len(chunks) > self._max_chunks:
+            raise ValueError(
+                f"Tài liệu cắt ra {len(chunks):,} đoạn, vượt trần {self._max_chunks:,} đoạn mỗi tài liệu. Nạp tài liệu này sẽ khoá "
+                "kho tri thức của mọi khách trong lúc nhúng. Tách thành nhiều tệp nhỏ hơn (theo chương, phụ lục) rồi nạp từng tệp."
+            )
+
         res = IngestResult(source=source)
         digest = content_hash(text)
 
@@ -443,7 +454,6 @@ class KnowledgeBase:
                         source, workspace_id, nguon_trung[0])
             return res
 
-        chunks = chunk_document(text)
         if not chunks:
             res.warnings.append("Tài liệu rỗng hoặc không đọc được nội dung.")
             return res
