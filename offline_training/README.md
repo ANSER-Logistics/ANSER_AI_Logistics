@@ -116,6 +116,7 @@ luật sư**, nên mọi chỗ dưới đây chỉ được gắn nhãn hoặc g
 | `offline_training/hoa_don_luat.py` | Chú thích lịch sử "chế độ cũ lẫn mới (TT 78/2021 và TT 91/2026)" | Giữ |
 | `offline_training/legal_miner.py` (4 chỗ) | Danh sách nguồn cào cho RAG, ưu tiên "high" cho NĐ 123/2020 và NĐ 13/2023 | **Gắn nhãn `[CHƯA KIỂM]`**, giữ mục, thêm khối giải thích |
 | `.agents/agents.md` | Thiết lập v1 đã ghi **lỗi thời** | Giữ (không làm theo, xem AGENTS §4.2) |
+| `src/core/hoa_don_dien_tu.py` (chú thích đầu tệp), và mô tả của PR Brain#311 | Gọi "Quyết định 1233/QĐ-CT (27/8/2026)" là chuẩn dữ liệu hiện hành; tìm công khai ngày 05/12/2026 **không thấy** văn bản mang số hiệu đó (xem bảng đối chiếu ở Brain#300) | **Gắn nhãn `[CHƯA KIỂM]`** trong chú thích, không sửa điều khoản; mô tả PR đã gộp thì không sửa |
 | `seed_prompts.jsonl` (6 dòng) | Câu hỏi hạt giống kiểu v2 hỏi "theo NĐ 123/2020", "theo TT 78/2021", "NĐ 13/2023" | Giữ, **cần chủ dự án quyết** (xem dưới) |
 | `v2_sources/train_final.jsonl` (42 mẫu: 119 lần "123/2020", 57 "78/2021", 12 "13/2023"), `distillation_v2_test.jsonl` (1 mẫu) | Mẫu huấn luyện v2 dạy mô hình trích các văn bản trên là hiện hành; `build_dataset_v3.py` vẫn đọc thư mục này | Giữ nguyên, **cần chủ dự án quyết** (xem dưới) |
 
