@@ -518,6 +518,7 @@ def audit_inventory(
     for line in lines:
         findings += _check_balance(line)
         findings += _check_negative(line)
+        findings += _check_qty_rounded_zero(line)
         findings += _check_value_sign(line)
         findings += _check_cost_drift(line)
         findings += _check_dead_and_slow(line, period_days)
