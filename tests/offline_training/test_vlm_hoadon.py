@@ -367,3 +367,45 @@ def test_phep_thu_am_ban_le_price_null_va_dien_0():
     kq_0 = v.cham(ca_am, out_dien_0)
     assert kq_0["tat_ca_dung"] is False
     assert kq_0["dien_0"] == 1
+
+
+# SHA-256 của `sinh_ca(28)` ở nhánh tích hợp trước PR #113, tính trên JSON chuẩn hoá (sort_keys). Bộ 28 ca mặc
+# định là thước đo của #124 và #189 (AWQ 26/28, bf16 25/28, GPTQ tự lượng tử hoá 22/28): đổi đáp án hay ảnh thì
+# các con số đó không còn so được với bộ mới. Đổi CỐ Ý thì sửa băm này VÀ ghi vào mô tả PR rằng phải đo lại.
+_BAM_BO_28_CA_MAC_DINH = "2de3c814994219522e7ff1a3a1f643ac55f2ea497846a655ef0e20ae286a32f6"
+
+
+def test_dap_an_bo_28_ca_mac_dinh_khong_doi():
+    import hashlib
+    import json
+
+    nguon = json.dumps(v.sinh_ca(28), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    assert hashlib.sha256(nguon).hexdigest() == _BAM_BO_28_CA_MAC_DINH
+
+
+def test_bo_cuc_v1_khong_bi_thu_nho_con_bo_cuc_moi_van_bi_khong_che():
+    """Ảnh v1 giữ nguyên kích thước (1200 px); chỉ họ bố cục mới bị khống chế cạnh dài (tránh tràn bộ nhớ)."""
+    from offline_training import make_vlm_invoice_eval as mk
+
+    assert mk.kich_thuoc_cuoi((1200, 602), bo_cuc_v1=True) == (1200, 602)
+    assert mk.kich_thuoc_cuoi((1200, 734), bo_cuc_v1=True) == (1200, 734)
+    assert mk.kich_thuoc_cuoi((1280, 640), bo_cuc_v1=False) == (1024, 512)
+    assert mk.kich_thuoc_cuoi((900, 700), bo_cuc_v1=False) == (900, 700)
+
+
+def test_ve_that_bo_28_ca_mac_dinh_giu_chieu_rong_1200():
+    """Vẽ thật bằng Pillow: phép thử đầu-cuối cho lỗi ảnh v1 bị co từ 1200 xuống 1024 px."""
+    import pytest
+
+    pytest.importorskip("PIL")
+    from offline_training import make_vlm_invoice_eval as mk
+
+    try:
+        mk._tim_font(mk._FONT_TEN)
+    except SystemExit:
+        pytest.skip("máy này không có font tiếng Việt (đặt ANSER_FONT); đã có phép thử thuần ở trên")
+    for ca in v.sinh_ca(4):
+        img = mk.ve(ca, random.Random(7))
+        assert img.width >= 1200, (ca["id"], img.size)
+    ca_moi = v.sinh_ca(3, seed=5, che_do="v2")[0]
+    assert max(mk.ve(ca_moi, random.Random(7)).size) <= mk.TRAN_CANH_DAI_BO_CUC_MOI

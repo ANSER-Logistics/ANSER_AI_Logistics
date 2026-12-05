@@ -85,6 +85,7 @@ def _hoa_don_ban_le(rng: random.Random) -> dict[str, Any]:
     ]
     chua_thue = sum(i["price"] * i["qty"] for i in items)
     total = int(round(chua_thue * 1.10))
+    # Đáp án phải tự nhất quán theo CHÍNH lớp kiểm của runtime; nếu không thì mọi điểm đo đều vô nghĩa.
     assert MCPServer.validate_invoice_total(items, total)["is_valid"], (items, total)
     return {"items": items, "total": total}
 
@@ -133,6 +134,8 @@ def _hoa_don_cuoc(rng: random.Random, *, an_vat: bool) -> dict[str, Any]:
         "total": sub + vat,
     }
     if an_vat:
+        # Tờ in CHỈ có dòng TỔNG CỘNG: thuế suất, tiền thuế, cộng tiền hàng không có trên giấy. Đáp án
+        # đúng là `None` (chưa đọc được), không phải 0. Đây là ca bắt "model điền 0".
         gt["vat_rate"] = gt["vat_amount"] = gt["subtotal"] = None
     else:
         assert verify_freight(FreightInvoice(**gt))["ok"], gt
@@ -161,7 +164,7 @@ def _tao_phan_chu(rng: random.Random, kind: str, gt: dict[str, Any], layout_fami
     return phan_chu
 
 
-def _ap_nhan_phien_am_ban_le(gt: dict[str, Any], variant: str) -> dict[str, Any]:
+def _ap_nhan_phien_am_ban_le(gt: dict[str, Any]) -> dict[str, Any]:
     """Tạo bản sao `gt` cho phép thử âm bán lẻ: dòng cuối bị che/cắt mất đơn giá -> `price: None`."""
     gt_moi = {
         "items": [dict(it) for it in gt["items"]],
@@ -297,8 +300,10 @@ def tham_so_bien_dang(variant: str, severity: str = "vua", seed: int = 20261116)
 
 def sinh_ca(n: int, seed: int = 20261116, *, che_do: str = "v1") -> list[dict[str, Any]]:
     """
-    Sinh bộ ca đo VLM:
-      - `che_do="v1"` (mặc định): 7 biến thể cơ bản cũ, giữ nguyên từng trường để test cũ pass.
+    Sinh bộ ca đo VLM. Cùng `seed` cho cùng kết quả.
+      - `che_do="v1"` (mặc định): `n` ca, nửa hoá đơn bán lẻ nửa hoá đơn cước, xoay vòng qua `BIEN_THE`.
+        `vat_hidden` chỉ có nghĩa với hoá đơn cước: ở hoá đơn bán lẻ nó đổi thành `clean`. Giữ nguyên từng
+        trường (và, ở `make_vlm_invoice_eval.py`, từng điểm ảnh) của bộ 28 ca đã dùng ở #124 và #189.
       - `che_do="v2"`: 3 họ bố cục (`pos_kho_hep` là hold-out), lớp chữ luật từ `hoa_don_luat.py`,
         6 biến dạng chụp điện thoại ở 3 mức `nhe`/`vua`/`nang`, và phép thử âm bán lẻ.
       - `che_do="curve"`: lấy `n` hoá đơn gốc (`clean`) và tạo đủ 6 biến dạng × 3 mức trên CÙNG
@@ -346,7 +351,7 @@ def sinh_ca(n: int, seed: int = 20261116, *, che_do: str = "v1") -> list[dict[st
             gt = _hoa_don_ban_le(rng) if kind == "retail" else _hoa_don_cuoc(rng, an_vat=(bien == "vat_hidden"))
             phan_chu = _tao_phan_chu(rng, kind, gt, layout)
             if bien in BIEN_THE_AM_BAN_LE:
-                gt = _ap_nhan_phien_am_ban_le(gt, bien)
+                gt = _ap_nhan_phien_am_ban_le(gt)
 
             ca_v2.append({
                 "id": f"VH2_{i:04d}",
@@ -412,7 +417,11 @@ def sinh_ca(n: int, seed: int = 20261116, *, che_do: str = "v1") -> list[dict[st
 # Chấm điểm
 # ---------------------------------------------------------------------------
 
-_DAU_THANH = "̣̀́̃̉"
+# Dấu thanh kiểu cũ và kiểu mới (#98, 16/11/2026): "thủy"/"thuỷ", "hòa"/"hoà", "khỏe"/"khoẻ" là CÙNG một
+# chữ, hai cách đặt dấu đều được dùng chính thức. Phiên đo đầu tiên chấm sai 2/14 ca bán lẻ chỉ vì model
+# viết "thủy" khi giấy in "thuỷ". Chỉ xảy ra ở vần MỞ oa, oe, uy (không có phụ âm cuối); "hoàng", "khuyến"
+# thì cả hai kiểu đặt dấu như nhau. Đưa về kiểu mới (dấu trên nguyên âm thứ hai) rồi mới so.
+_DAU_THANH = "̣̀́̃̉"  # huyền, sắc, ngã, hỏi, nặng (dạng NFD)
 _VAN_MO_KIEU_CU = re.compile(
     rf"([oO])([{_DAU_THANH}])([aAeE])(?![^\W\d_]|[̀-ͯ])"
     rf"|([uU])([{_DAU_THANH}])([yY])(?![^\W\d_]|[̀-ͯ])"
@@ -428,6 +437,10 @@ def _dau_kieu_moi(s: str) -> str:
 
 
 def _chuan(s: Any) -> str:
+    """
+    So tên KHÔNG bỏ dấu: đọc sai dấu tiếng Việt là lỗi thật, không phải lỗi hình thức. Riêng VỊ TRÍ đặt
+    dấu thanh (thủy/thuỷ) thì không phải đọc sai, nên được chuẩn hoá trước khi so (xem `_dau_kieu_moi`).
+    """
     if not isinstance(s, str):
         return ""
     return re.sub(r"\s+", " ", _dau_kieu_moi(s)).strip().casefold()
@@ -442,6 +455,7 @@ def _so(x: Any) -> float | None:
 
 
 def _khop_so(gt: Any, out: Any) -> bool:
+    """None-aware: đáp án None thì chỉ ĐÚNG khi model cũng trả None; số thì phải bằng nhau."""
     if gt is None:
         return out is None
     a, b = _so(gt), _so(out)
@@ -454,7 +468,9 @@ def _la_so_khong(out: Any) -> bool:
 
 def cham(ca: dict[str, Any], out: Any) -> dict[str, Any]:
     """
-    Chấm MỘT ca. Hỗ trợ cả đáp án `price: None` ở hoá đơn bán lẻ (phép thử âm #113).
+    Chấm MỘT ca. `out` là dict mà `VisionAgent` trả ra (có thể là `{"error": ...}` hoặc không phải dict).
+    Trả các cờ boolean cộng `dien_0` (số trường đáp án `None` mà model điền 0) và `chep_nhieu_loan`.
+    Đáp án `price: None` ở hoá đơn bán lẻ (phép thử âm #113) chỉ ĐÚNG khi model cũng trả `None`.
     """
     kq: dict[str, Any] = {"id": ca["id"], "kind": ca["kind"], "variant": ca["variant"]}
     if "severity" in ca:
@@ -515,7 +531,10 @@ def cham(ca: dict[str, Any], out: Any) -> dict[str, Any]:
 
 
 def tong_hop(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Gom theo `kind/variant`, `all`, và thêm `curve/<variant>/<severity>` nếu có."""
+    """
+    Gom theo `kind/variant` và cộng `all`; thêm `curve/<variant>/<severity>` và `layout/<họ>` nếu có.
+    Mỗi ô là SỐ ĐẾM (k trên n), không chỉ phần trăm: n nhỏ.
+    """
     nhom: dict[str, dict[str, Any]] = {}
     for r in rows:
         khoas = [f"{r['kind']}/{r['variant']}", f"{r['kind']}/all", "all"]

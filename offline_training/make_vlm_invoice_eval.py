@@ -547,6 +547,25 @@ def _ap_bien_dang_anh_chup(
     return img
 
 
+TRAN_CANH_DAI_BO_CUC_MOI = 1024
+
+
+def kich_thuoc_cuoi(kich_thuoc: tuple[int, int], *, bo_cuc_v1: bool) -> tuple[int, int]:
+    """
+    Kích thước ảnh sau khi vẽ xong.
+
+    Bố cục v1 (bộ 28 ca mặc định) là thước đo đã dùng ở #124 và #189 (AWQ 26/28, bf16 25/28, GPTQ tự
+    lượng tử hoá 22/28): ảnh của nó KHÔNG được đổi từng điểm ảnh, nếu không các con số đó không còn so
+    được với bộ mới. Chỉ các họ bố cục mới (rộng hơn 1280 px, từng làm tràn bộ nhớ khi suy luận) bị khống
+    chế cạnh dài.
+    """
+    rong, cao = kich_thuoc
+    if bo_cuc_v1 or max(rong, cao) <= TRAN_CANH_DAI_BO_CUC_MOI:
+        return kich_thuoc
+    ty_le = TRAN_CANH_DAI_BO_CUC_MOI / max(rong, cao)
+    return int(rong * ty_le), int(cao * ty_le)
+
+
 def ve(ca: dict[str, Any], rng: random.Random):
     from PIL import ImageFont
 
@@ -555,7 +574,8 @@ def ve(ca: dict[str, Any], rng: random.Random):
     f_nho = ImageFont.truetype(_tim_font(_FONT_TEN), 22)
 
     layout = ca.get("layout_family")
-    if not layout or "phan_chu" not in ca:
+    bo_cuc_v1 = not layout or "phan_chu" not in ca
+    if bo_cuc_v1:
         img, row_boxes, price_boxes, num_zone = _ve_layout_v1(ca, f_thuong, f_dam, f_nho)
     elif layout == "gtgt_a4":
         img, row_boxes, price_boxes, num_zone = _ve_layout_a4_hoac_ban_hang(
@@ -569,10 +589,11 @@ def ve(ca: dict[str, Any], rng: random.Random):
         img, row_boxes, price_boxes, num_zone = _ve_layout_pos_kho_hep(ca, f_thuong, f_dam, f_nho)
 
     out_img = _ap_bien_dang_anh_chup(img, ca, row_boxes, price_boxes, num_zone, rng)
-    if max(out_img.size) > 1024:
+    moi = kich_thuoc_cuoi(out_img.size, bo_cuc_v1=bo_cuc_v1)
+    if moi != out_img.size:
         from PIL import Image
-        ty_le = 1024 / max(out_img.size)
-        out_img = out_img.resize((int(out_img.width * ty_le), int(out_img.height * ty_le)), Image.Resampling.LANCZOS)
+
+        out_img = out_img.resize(moi, Image.Resampling.LANCZOS)
     return out_img
 
 
