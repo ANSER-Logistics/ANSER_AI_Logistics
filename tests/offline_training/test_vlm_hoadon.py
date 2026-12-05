@@ -302,3 +302,110 @@ def test_runner_bao_thieu_file_bang_thong_bao_ro(tmp_path):
     with pytest.raises(SystemExit) as e:
         do._doc_ca(tmp_path)
     assert "make_vlm_invoice_eval.py" in str(e.value)
+
+def test_he_so_phoi_canh_va_tham_so_bien_dang_thuan_python():
+    # Phép đồng nhất khi 4 góc không đổi
+    src = [(0.0, 0.0), (100.0, 0.0), (100.0, 200.0), (0.0, 200.0)]
+    c = v.he_so_phoi_canh(src, src)
+    assert abs(c[0] - 1.0) < 1e-9 and abs(c[4] - 1.0) < 1e-9
+    assert all(abs(c[i]) < 1e-9 for i in (1, 2, 3, 5, 6, 7))
+
+    # Cùng seed cho cùng tham số; mức nhẹ ít hỏng hơn mức vừa và nặng
+    assert v.tham_so_bien_dang("perspective", "vua", 42) == v.tham_so_bien_dang("perspective", "vua", 42)
+    p_nhe = v.tham_so_bien_dang("perspective", "nhe", 42)
+    p_nang = v.tham_so_bien_dang("perspective", "nang", 42)
+    assert p_nhe["top_inset_ratio"] < p_nang["top_inset_ratio"]
+    assert abs(p_nhe["angle_deg"]) < abs(p_nang["angle_deg"])
+
+    j_nhe = v.tham_so_bien_dang("jpeg_lowres", "nhe", 42)
+    j_nang = v.tham_so_bien_dang("jpeg_lowres", "nang", 42)
+    assert j_nhe["scale"] > j_nang["scale"]
+    assert j_nhe["jpeg_quality"] > j_nang["jpeg_quality"]
+
+    s_nhe = v.tham_so_bien_dang("stamp_over_num", "nhe", 42)
+    s_nang = v.tham_so_bien_dang("stamp_over_num", "nang", 42)
+    assert s_nhe["stamp_alpha"] < s_nang["stamp_alpha"]
+
+
+def test_sinh_ca_v2_va_curve_giu_cung_hoa_don_goc():
+    from offline_training.hoa_don_luat import kiem_gia_lap
+
+    ca_v2 = v.sinh_ca(24, seed=123, che_do="v2")
+    assert len(ca_v2) == 24
+    assert {c["layout_family"] for c in ca_v2} == set(v.HO_BO_CUC)
+    assert all(
+        (c["split"] == "holdout") == (c["layout_family"] == v.HO_BO_CUC_HOLD_OUT)
+        for c in ca_v2
+    )
+    for c in ca_v2:
+        assert kiem_gia_lap(c["phan_chu"]) == []
+
+    # Chế độ curve: cùng base_id thì nội dung hoá đơn giống hệt nhau qua các mức hỏng
+    ca_curve = v.sinh_ca(2, seed=99, che_do="curve")
+    assert len(ca_curve) == 2 * (1 + len(v.BIEN_THE_CHUP) * len(v.MUC_HONG))
+    nhom_0 = [c for c in ca_curve if c["base_id"] == "BASE_0000"]
+    assert len(nhom_0) == 19
+    assert all(c["gt"] == nhom_0[0]["gt"] for c in nhom_0)
+
+
+def test_phep_thu_am_ban_le_price_null_va_dien_0():
+    import copy
+
+    ca_v2 = v.sinh_ca(24, seed=123, che_do="v2")
+    ca_am = next(c for c in ca_v2 if c["variant"] == "retail_price_obscured")
+    assert ca_am["gt"]["items"][-1]["price"] is None
+
+    # Đáp án trả null cho dòng bị che -> đúng
+    out_dung = copy.deepcopy(ca_am["gt"])
+    kq_dung = v.cham(ca_am, out_dung)
+    assert kq_dung["tat_ca_dung"] is True
+    assert kq_dung["dien_0"] == 0
+
+    # Model điền 0 cho dòng bị che -> sai và đếm vào dien_0
+    out_dien_0 = copy.deepcopy(ca_am["gt"])
+    out_dien_0["items"][-1]["price"] = 0
+    kq_0 = v.cham(ca_am, out_dien_0)
+    assert kq_0["tat_ca_dung"] is False
+    assert kq_0["dien_0"] == 1
+
+
+# SHA-256 của `sinh_ca(28)` ở nhánh tích hợp trước PR #113, tính trên JSON chuẩn hoá (sort_keys). Bộ 28 ca mặc
+# định là thước đo của #124 và #189 (AWQ 26/28, bf16 25/28, GPTQ tự lượng tử hoá 22/28): đổi đáp án hay ảnh thì
+# các con số đó không còn so được với bộ mới. Đổi CỐ Ý thì sửa băm này VÀ ghi vào mô tả PR rằng phải đo lại.
+_BAM_BO_28_CA_MAC_DINH = "2de3c814994219522e7ff1a3a1f643ac55f2ea497846a655ef0e20ae286a32f6"
+
+
+def test_dap_an_bo_28_ca_mac_dinh_khong_doi():
+    import hashlib
+    import json
+
+    nguon = json.dumps(v.sinh_ca(28), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    assert hashlib.sha256(nguon).hexdigest() == _BAM_BO_28_CA_MAC_DINH
+
+
+def test_bo_cuc_v1_khong_bi_thu_nho_con_bo_cuc_moi_van_bi_khong_che():
+    """Ảnh v1 giữ nguyên kích thước (1200 px); chỉ họ bố cục mới bị khống chế cạnh dài (tránh tràn bộ nhớ)."""
+    from offline_training import make_vlm_invoice_eval as mk
+
+    assert mk.kich_thuoc_cuoi((1200, 602), bo_cuc_v1=True) == (1200, 602)
+    assert mk.kich_thuoc_cuoi((1200, 734), bo_cuc_v1=True) == (1200, 734)
+    assert mk.kich_thuoc_cuoi((1280, 640), bo_cuc_v1=False) == (1024, 512)
+    assert mk.kich_thuoc_cuoi((900, 700), bo_cuc_v1=False) == (900, 700)
+
+
+def test_ve_that_bo_28_ca_mac_dinh_giu_chieu_rong_1200():
+    """Vẽ thật bằng Pillow: phép thử đầu-cuối cho lỗi ảnh v1 bị co từ 1200 xuống 1024 px."""
+    import pytest
+
+    pytest.importorskip("PIL")
+    from offline_training import make_vlm_invoice_eval as mk
+
+    try:
+        mk._tim_font(mk._FONT_TEN)
+    except SystemExit:
+        pytest.skip("máy này không có font tiếng Việt (đặt ANSER_FONT); đã có phép thử thuần ở trên")
+    for ca in v.sinh_ca(4):
+        img = mk.ve(ca, random.Random(7))
+        assert img.width >= 1200, (ca["id"], img.size)
+    ca_moi = v.sinh_ca(3, seed=5, che_do="v2")[0]
+    assert max(mk.ve(ca_moi, random.Random(7)).size) <= mk.TRAN_CANH_DAI_BO_CUC_MOI
