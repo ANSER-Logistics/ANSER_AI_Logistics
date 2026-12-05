@@ -30,6 +30,7 @@ def test_tra_tep_word_doc_lai_duoc():
 
 @pytest.mark.parametrize("doi", [{"mau": "hop_dong"}, {"dong": []}, {"tong": 5}, {"da_thu": 300000}, {"truong_la": 1},
                                  {"dong": [{**DONG, "so_luong": "nan"}]}, {"ben_lap": {"truong_la": "x"}}, {"ngay": "0001-01-01"},
+                                 {"ghi_chu": ["x"] * 6}, {"ghi_chu": ["x" * 301]}, {"ghi_chu": "khong phai danh sach"},
                                  {"dong": [{**DONG, "thanh_tien": 1.5}]}, {"so": "x" * 501}])
 def test_dau_vao_xau_422(doi):
     r = client.post(URL, json={"mau": "bao_gia", "dong": [DONG], **doi})
@@ -38,3 +39,10 @@ def test_dau_vao_xau_422(doi):
 
 def test_chua_dua_cho_mo_hinh_goi():
     assert "document-render" not in str(client.get("/tools").json()["tools"])
+
+
+def test_ghi_chu_di_qua_route_va_hien_trong_canh_bao():
+    r = client.post(URL, json={"mau": "doi_chieu_cong_no", "hoa_don": [{"so": "H1", "tong": 10, "da_thu": 0}], "ghi_chu": ["Chưa gồm nợ đầu kỳ."]})
+    assert r.status_code == 200, r.text
+    assert r.json()["canh_bao"] == ["Chưa gồm nợ đầu kỳ."]
+

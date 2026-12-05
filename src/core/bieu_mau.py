@@ -25,6 +25,7 @@ MAU = {
     "doi_chieu_cong_no": "Biên bản đối chiếu công nợ",
 }
 TOI_DA_DONG = 500
+TOI_DA_GHI_CHU = 5      # mỗi ghi chú in nguyên văn dưới bảng, trên chỗ ký
 _KY_TU_XML_CAM = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
 _CHU = ("không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín")
 
@@ -207,7 +208,8 @@ def dung_bieu_mau(mau: str, du_lieu: dict[str, Any]) -> dict[str, Any]:
             con_lai += con
             hang.append([str(i), h.get("so") or "", _ngay(h.get("ngay")), _tien(h["tong"]), _tien(h["da_thu"]), _tien(con)])
         t.doan(f"Số liệu đến hết ngày {_ngay(ngay)} (đồng):")
-        t.bang(["STT", "Hoá đơn", "Ngày", "Giá trị", "Đã thanh toán", "Còn lại"], hang, [("Tổng còn phải thanh toán", _tien(con_lai))])
+        # Chỉ là tổng của các hoá đơn LIỆT KÊ: nợ đầu kỳ và hoá đơn không có trong bảng thì người gọi nói ở `ghi_chu`, không nằm trong con số này.
+        t.bang(["STT", "Hoá đơn", "Ngày", "Giá trị", "Đã thanh toán", "Còn lại"], hang, [("Tổng còn lại của các hoá đơn trên", _tien(con_lai))])
         t.doan("Bằng chữ: ", tien_bang_chu(con_lai), nghieng=True)
         t.doan("Đề nghị quý đơn vị đối chiếu và xác nhận. Chênh lệch (nếu có) ghi rõ dưới đây: ..............................")
     else:
@@ -238,6 +240,13 @@ def dung_bieu_mau(mau: str, du_lieu: dict[str, Any]) -> dict[str, Any]:
             t.doan("Hạn thanh toán: ", (_ngay(du_lieu.get("han_thanh_toan")), "hạn thanh toán"))
             t.doan("Tài khoản nhận: ", (ben_lap.get("tai_khoan"), "số tài khoản"), " tại ", (ben_lap.get("ngan_hang"), "ngân hàng"))
 
+    ghi_chu = [_KY_TU_XML_CAM.sub("", str(x)).strip() for x in (du_lieu.get("ghi_chu") or [])]
+    ghi_chu = [x for x in ghi_chu if x]
+    if len(ghi_chu) > TOI_DA_GHI_CHU:
+        raise ValueError(f"tối đa {TOI_DA_GHI_CHU} ghi chú")
+    for x in ghi_chu:
+        t.doan("Lưu ý: ", x, dam=True)
+    canh_bao += ghi_chu
     t.chu_ky(*{"bao_gia": ("KHÁCH HÀNG", "NGƯỜI BÁO GIÁ"), "de_nghi_thanh_toan": ("KẾ TOÁN", "THỦ TRƯỞNG ĐƠN VỊ"),
                "bien_ban_giao_nhan": ("BÊN GIAO", "BÊN NHẬN"), "doi_chieu_cong_no": ("ĐẠI DIỆN BÊN BÁN", "ĐẠI DIỆN BÊN MUA")}[mau])
     ra = BytesIO()
