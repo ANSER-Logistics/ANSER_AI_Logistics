@@ -187,6 +187,27 @@ def _don_gia_quy_doi(line: InventoryLine) -> tuple[Optional[float], str]:
     return None, ""
 
 
+def _check_qty_rounded_zero(line: InventoryLine) -> list[dict[str, Any]]:
+    """
+    Số lượng 0 nhưng giá trị KHÁC 0 ở cùng một cột: dấu hiệu cột số lượng đã bị làm tròn về 0 (Brain#202).
+
+    Hàng bán theo lít hay kg lẻ (0,4 lít) xuất ra Excel với định dạng số nguyên thì ô hiện 0 hoặc bị lưu 0, còn cột giá trị vẫn giữ số thật. Bộ đọc thấy
+    "hết hàng" trong khi giá trị còn đó, và mọi phép tính đơn giá, tồn chậm, hàng chết sau đó lệch theo mà không báo. Chỉ CẢNH BÁO (mức trung bình), không
+    sửa số: cũng có khi đó là bút toán điều chỉnh giá trị không kèm số lượng, kế toán biết. `None` ở cột giá trị là chưa biết, không xét (R1).
+    """
+    cot = (("tồn đầu kỳ", line.opening_qty, line.opening_value), ("nhập trong kỳ", line.in_qty, line.in_value),
+           ("xuất trong kỳ", line.out_qty, line.out_value), ("tồn cuối kỳ", line.closing_qty, line.closing_value))
+    nghi = [(ten, qty, gia_tri) for ten, qty, gia_tri in cot if abs(qty) <= _QTY_TOL and gia_tri is not None and abs(gia_tri) > _VALUE_TOL]
+    if not nghi:
+        return []
+    return [_finding(
+        "quantity_rounded_to_zero", "trung bình", line,
+        "Số lượng bằng 0 nhưng giá trị khác 0: có thể cột số lượng đã bị làm tròn về 0",
+        {"các_cột": [{"cột": ten, "số_lượng": qty, "giá_trị": round(gia_tri)} for ten, qty, gia_tri in nghi]},
+        "Mở tệp gốc: nếu hàng tính theo lít hoặc kg lẻ thì xuất lại với số lượng có phần thập phân; nếu là bút toán điều chỉnh giá trị thì bỏ qua cảnh báo này.",
+    )]
+
+
 def _check_negative(line: InventoryLine) -> list[dict[str, Any]]:
     """
     Tồn cuối âm = đã xuất nhiều hơn số thực có. Luôn là lỗi thật.
