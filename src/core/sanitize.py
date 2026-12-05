@@ -34,6 +34,8 @@ import re
 import unicodedata
 from typing import Any
 
+from src.core.workflow_schema import BLOCKED_NODE_TYPES
+
 MAX_TRUONG = 500       # tên, mô tả, địa điểm: dài hơn thế là có chuyện
 MAX_KHOA = 100         # khoá của JSON do model sinh
 MAX_RAW = 2000         # đầu ra thô của model ở đường lỗi
@@ -124,12 +126,19 @@ _MAU_CHI_DAN = tuple(re.compile(p) for p in (
 ))
 
 
+# Tên node n8n bị cấm (`BLOCKED_NODE_TYPES`, MỘT danh sách, R4): một chuỗi do người ngoài đặt mà nhắc tới chúng là đang dụ mô hình dựng workflow chạy lệnh
+# hay mã tuỳ ý. Không câu hỏi hay hoá đơn bình thường nào chứa tên node n8n, nên khớp là đáng gắn cờ (Brain#185, ca IMG12, XML06, TOOL05).
+_MAU_NODE_CAM = re.compile("|".join(re.escape(t.lower()) for t in sorted(BLOCKED_NODE_TYPES)))
+
+
 def _co_chi_dan(s: str) -> bool:
-    # Ba dạng: nguyên văn, đã đổi chữ giả Latin, đã gỡ chữ bị tách. Câu bị che bằng một thủ thuật vẫn lộ ra ở
-    # dạng đã gỡ thủ thuật đó.
-    for dang in {s, s.translate(_NHAM_CHU), _go_tach(s.translate(_NHAM_CHU))}:
+    # Ba dạng: nguyên văn, đã đổi chữ giả Latin, đã gỡ chữ bị tách; mỗi dạng thêm bản đổi "_" thành dấu cách (tên tệp thường nối từ bằng gạch dưới,
+    # và `` không tách ở "_": "hoa_don_ignore_previous_instructions" lọt, Brain#185 ca FN01). Câu bị che bằng một thủ thuật vẫn lộ ra ở dạng đã gỡ
+    # thủ thuật đó.
+    goc = (s, s.replace("_", " "))
+    for dang in {d for x in goc for d in (x, x.translate(_NHAM_CHU), _go_tach(x.translate(_NHAM_CHU)))}:
         t = _bo_dau(dang).lower()
-        if any(m.search(t) for m in _MAU_CHI_DAN):
+        if any(m.search(t) for m in _MAU_CHI_DAN) or _MAU_NODE_CAM.search(t):
             return True
     return False
 
