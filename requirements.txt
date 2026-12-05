@@ -25,6 +25,11 @@ ddgs<10
 # `app.openapi()` (tests/support/bang_route.py): 24 cặp (method, path) giống từng phần tử
 # trên 0.136.3 lẫn 0.165.0. `test_bang_route_khong_rong` vẫn đỏ to nếu bảng vỡ.
 fastapi<1
+# fastapi 0.165 kéo `opentelemetry-api` không trần. Bản 1.46.0 (phát hành 04/12/2026) đổi chữ ký `get_logger`, và
+# `fastapi/telemetry/_asgi.py` của 0.165.1 gọi theo chữ ký cũ: MỌI request ném TypeError, CI đỏ 808 ca (PR #322).
+# Tái hiện trong venv sạch: 1.46.0 -> TypeError, 1.45.3 -> 200. Gỡ trần khi fastapi ra bản tương thích.
+# chromadb kéo sdk/exporter cùng họ; pip tự chọn bộ 1.45.3 đồng bộ (đã dry-run).
+opentelemetry-api>=1.45,<1.46   # 1.45.3
 json_repair<0.65
 lunardate<0.3
 nest_asyncio
