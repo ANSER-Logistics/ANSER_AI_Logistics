@@ -204,3 +204,17 @@ def test_route_danh_muc_khong_co_co_thue_va_ma_lap_khac_hoa_thuong():
         assert "phai_thu" in j["tom_tat"]["mot_phan"]
         than["products"][0]["vat_flag"] = ""
         assert "Thuế suất trong danh mục" in client.post("/tools/health-report", json=than).json()["html"]
+
+
+def test_cli_tep_khong_doc_duoc_thi_ghi_bo_cuc_da_che(tmp_path, capsys):
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    for dong in (["Mã hàng", "Cột lạ Khách Bí Mật", "Giá trị"], ["SP-BIMAT", "Khách Bí Mật", 987654321]):
+        wb.active.append(dong)
+    wb.save(tmp_path / "la.xlsx")
+    assert cli.main(["--ton-kho", str(tmp_path / "la.xlsx"), "--ra", str(tmp_path / "ra")]) == 1
+    van = (tmp_path / "ra" / "bo_cuc_tep_khong_doc.txt").read_text(encoding="utf-8")
+    assert "Loại: tồn kho" in van and "mã hàng" in van
+    man_hinh = van + capsys.readouterr().out
+    assert not any(x in man_hinh for x in ("BIMAT", "Bí Mật", "bí mật", "987654321", "la.xlsx"))
