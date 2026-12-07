@@ -276,7 +276,13 @@ def _ve_layout_a4_hoac_ban_hang(
     # Bảng hàng hoá / cước
     row_boxes: list[tuple[int, int, int, int]] = []
     price_boxes: list[tuple[int, int, int, int]] = []
-    vat_str = f"{gt['vat_rate']:g}%" if (co_cot_thue and gt.get("vat_rate") is not None) else ("10%" if co_cot_thue else "")
+    # Cước mà đáp án không có thuế suất (`vat_hidden`) thì để TRỐNG: in "10%" là phạt model đọc đúng ảnh. "10%" là thuế của hoá đơn bán lẻ bộ này sinh ra.
+    vat_str = ""
+    if co_cot_thue:
+        if gt.get("vat_rate") is not None:
+            vat_str = f"{gt['vat_rate']:g}%"
+        elif ca["kind"] == "retail":
+            vat_str = "10%"
 
     for r, hang in enumerate(bang_5):
         font = f_dam if r == 0 else f_thuong

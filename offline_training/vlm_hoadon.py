@@ -22,7 +22,6 @@ tổng hợp của repo).
 
 from __future__ import annotations
 
-import math
 import random
 import re
 import unicodedata
@@ -233,21 +232,23 @@ def tham_so_bien_dang(variant: str, severity: str = "vua", seed: int = 20261116)
     """
     Tính toàn bộ tham số biến dạng ảnh chụp theo `(variant, severity, seed)` bằng hàm thuần.
     Đảm bảo cùng `seed` cho cùng tham số, và mức độ hỏng tăng đơn điệu `nhe < vua < nang`.
+    Thứ chọn HƯỚNG (chiều nghiêng, góc bóng, mép bị cắt, thu đáy) không phụ thuộc mức: đường cong là "cùng ảnh, nặng hơn", không phải "khác chỗ hỏng" (#113).
     """
     if severity not in MUC_HONG:
         raise ValueError(f"Mức hỏng không hợp lệ: {severity!r}. Chọn trong {MUC_HONG}")
-    rng = random.Random(f"{variant}:{severity}:{seed}")
+    rng = random.Random(f"{variant}:{severity}:{seed}")     # cường độ
+    huong = random.Random(f"{variant}:{seed}")              # hướng: giống nhau ở cả ba mức
     idx = MUC_HONG.index(severity)  # 0: nhẹ, 1: vừa, 2: nặng
 
     if variant == "perspective":
         thu_top = [(0.04, 0.065), (0.09, 0.135), (0.16, 0.21)][idx]
         goc_abs = [(2.0, 4.0), (5.0, 8.0), (9.0, 13.0)][idx]
-        dau = rng.choice([-1.0, 1.0])
+        dau = huong.choice([-1.0, 1.0])
         return {
             "variant": variant,
             "severity": severity,
             "top_inset_ratio": round(rng.uniform(*thu_top), 4),
-            "bottom_inset_ratio": round(rng.uniform(0.01, 0.03), 4),
+            "bottom_inset_ratio": round(huong.uniform(0.01, 0.03), 4),
             "angle_deg": round(dau * rng.uniform(*goc_abs), 2),
         }
     if variant == "shadow":
@@ -256,7 +257,7 @@ def tham_so_bien_dang(variant: str, severity: str = "vua", seed: int = 20261116)
             "variant": variant,
             "severity": severity,
             "shadow_strength": round(rng.uniform(*cuong_do), 4),
-            "corner": rng.choice(["top_left", "top_right", "bottom_left", "bottom_right"]),
+            "corner": huong.choice(["top_left", "top_right", "bottom_left", "bottom_right"]),
         }
     if variant == "jpeg_lowres":
         scale_rng = [(0.70, 0.78), (0.48, 0.56), (0.34, 0.40)][idx]
@@ -294,14 +295,7 @@ def tham_so_bien_dang(variant: str, severity: str = "vua", seed: int = 20261116)
             "variant": variant,
             "severity": severity,
             "crop_ratio": round(rng.uniform(*crop_rng), 4),
-            "crop_side": rng.choice(["left", "right", "top"]),
-        }
-    if variant in BIEN_THE_AM_BAN_LE:
-        blur_rng = [(0.8, 1.2), (1.5, 2.0), (2.2, 2.8)][idx]
-        return {
-            "variant": variant,
-            "severity": severity,
-            "blur_radius": round(rng.uniform(*blur_rng), 2),
+            "crop_side": huong.choice(["left", "right", "top"]),
         }
     return {"variant": variant, "severity": severity}
 
@@ -355,7 +349,7 @@ def sinh_ca(n: int, seed: int = 20261116, *, che_do: str = "v1") -> list[dict[st
             if kind == "retail" and bien == "vat_hidden":
                 bien = "clean"
 
-            severity = MUC_HONG[i % len(MUC_HONG)] if bien in (*BIEN_THE_CHUP, *BIEN_THE_AM_BAN_LE) else "clean"
+            severity = MUC_HONG[i % len(MUC_HONG)] if bien in BIEN_THE_CHUP else "clean"
             gt = _hoa_don_ban_le(rng) if kind == "retail" else _hoa_don_cuoc(rng, an_vat=(bien == "vat_hidden"))
             phan_chu = _tao_phan_chu(rng, kind, gt, layout)
             if bien in BIEN_THE_AM_BAN_LE:
@@ -562,7 +556,7 @@ def tong_hop(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     nhom: dict[str, dict[str, Any]] = {}
     for r in rows:
         khoas = [f"{r['kind']}/{r['variant']}", f"{r['kind']}/all", "all"]
-        if r.get("severity"):
+        if r.get("severity") in MUC_HONG:
             khoas.append(f"curve/{r['variant']}/{r['severity']}")
         if r.get("layout_family"):
             khoas.append(f"layout/{r['layout_family']}")
@@ -587,29 +581,28 @@ def tong_hop(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def phan_tich_duong_cong(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """
     Tính điểm `tat_ca_dung` theo từng `(variant, severity)` và tìm loại hỏng làm tụt điểm nhanh nhất
-    so với mốc `clean`. Hàm thuần chạy được ở CI.
+    so với mốc `clean`. Ô không có ca nào là `None` (CHƯA ĐO), không phải 0 điểm (R1); loại không có ô nào đo được,
+    hoặc không có mốc `clean`, thì không được xếp hạng. Không loại nào tụt thì không nêu tên loại nào. Hàm thuần chạy được ở CI.
     """
-    clean_rows = [r for r in rows if r.get("variant") == "clean"]
-    diem_clean = (
-        sum(bool(r.get("tat_ca_dung")) for r in clean_rows) / len(clean_rows)
-        if clean_rows else 0.0
-    )
-    theo_loai: dict[str, dict[str, float]] = {}
+    def diem(sub: list[dict[str, Any]]) -> float | None:
+        return round(sum(bool(r.get("tat_ca_dung")) for r in sub) / len(sub), 4) if sub else None
+
+    diem_clean = diem([r for r in rows if r.get("variant") == "clean"])
+    theo_loai: dict[str, dict[str, float | None]] = {}
     do_tut: dict[str, float] = {}
     for bien in BIEN_THE_CHUP:
-        diem_muc: dict[str, float] = {"clean": round(diem_clean, 4)}
+        diem_muc = {"clean": diem_clean}
         for sev in MUC_HONG:
-            sub = [r for r in rows if r.get("variant") == bien and r.get("severity") == sev]
-            diem_muc[sev] = round(sum(bool(r.get("tat_ca_dung")) for r in sub) / len(sub), 4) if sub else 0.0
+            diem_muc[sev] = diem([r for r in rows if r.get("variant") == bien and r.get("severity") == sev])
         theo_loai[bien] = diem_muc
-        # Mức tụt trung bình qua 3 mức so với clean
-        tut_tb = sum(diem_clean - diem_muc[s] for s in MUC_HONG) / len(MUC_HONG)
-        do_tut[bien] = round(tut_tb, 4)
+        # Mức tụt trung bình so với clean, chỉ qua các mức đã đo
+        da_do = [d for d in (diem_muc[s] for s in MUC_HONG) if d is not None]
+        if diem_clean is not None and da_do:
+            do_tut[bien] = round(sum(diem_clean - d for d in da_do) / len(da_do), 4)
 
-    nhanh_nhat = max(do_tut, key=lambda k: do_tut[k]) if do_tut else ""
-    _ = math.isfinite(diem_clean)
+    nhanh_nhat = max(do_tut, key=lambda k: do_tut[k]) if do_tut and max(do_tut.values()) > 0 else ""
     return {
-        "diem_clean": round(diem_clean, 4),
+        "diem_clean": diem_clean,
         "theo_loai": theo_loai,
         "do_tut_trung_binh": do_tut,
         "loai_tut_nhanh_nhat": nhanh_nhat,

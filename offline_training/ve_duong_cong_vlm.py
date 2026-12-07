@@ -26,16 +26,20 @@ _TEN_HIEN_THI = {
 }
 
 
+def _o(x: float | None, dau: str = "") -> str:
+    return "-" if x is None else format(x, f"{dau}.3f")          # "-" = chưa đo
+
+
 def in_bang_duong_cong(phan_tich: dict) -> None:
-    print(f"\nĐiểm mốc ảnh sạch (clean): {phan_tich['diem_clean']:.3f}")
+    print(f"\nĐiểm mốc ảnh sạch (clean): {_o(phan_tich['diem_clean'])}")
     print(f"\n{'Loại hỏng hóc':<30}{'clean':>8}{'nhẹ':>8}{'vừa':>8}{'nặng':>8}{'tụt TB':>10}")
     print("-" * 72)
     for bien in BIEN_THE_CHUP:
         d = phan_tich["theo_loai"][bien]
-        tut = phan_tich["do_tut_trung_binh"][bien]
+        tut = phan_tich["do_tut_trung_binh"].get(bien)
         print(
             f"{_TEN_HIEN_THI.get(bien, bien):<30}"
-            f"{d['clean']:>8.3f}{d['nhe']:>8.3f}{d['vua']:>8.3f}{d['nang']:>8.3f}{tut:>+10.3f}"
+            f"{_o(d['clean']):>8}{_o(d['nhe']):>8}{_o(d['vua']):>8}{_o(d['nang']):>8}{_o(tut, '+'):>10}"
         )
     nhanh_nhat = phan_tich["loai_tut_nhanh_nhat"]
     if nhanh_nhat:
@@ -51,7 +55,7 @@ def ve_bieu_do(phan_tich: dict, out_png: Path) -> None:
     fig, ax = plt.subplots(figsize=(9, 5.2), dpi=150)
     for bien in BIEN_THE_CHUP:
         d = phan_tich["theo_loai"][bien]
-        y = [d[k] for k in truc_x]
+        y = [float("nan") if d[k] is None else d[k] for k in truc_x]     # chưa đo = đứt nét, không phải điểm 0
         ax.plot(nhan_x, y, marker="o", linewidth=2, label=_TEN_HIEN_THI.get(bien, bien))
 
     ax.set_ylim(-0.05, 1.05)

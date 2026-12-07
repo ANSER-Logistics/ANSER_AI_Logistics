@@ -479,3 +479,65 @@ def test_vung_che_phu_ca_don_gia_lan_thanh_tien_chua_so_luong():
     assert 850 < x1 <= o_gia[0], "không đè lên số lượng, phủ từ đầu đơn giá"
     assert x2 >= o_dong[2], "phủ tới hết cột thành tiền"
     assert y1 <= o_gia[1] and y2 >= o_gia[3]
+
+
+@pytest.mark.parametrize("seed", [1, 42, 20261116])
+def test_huong_bien_dang_giong_nhau_o_ca_ba_muc(seed):
+    p = [v.tham_so_bien_dang("perspective", m, seed) for m in v.MUC_HONG]
+    assert len({x["angle_deg"] > 0 for x in p}) == 1 and len({x["bottom_inset_ratio"] for x in p}) == 1
+    assert abs(p[0]["angle_deg"]) < abs(p[1]["angle_deg"]) < abs(p[2]["angle_deg"])
+    assert len({v.tham_so_bien_dang("shadow", m, seed)["corner"] for m in v.MUC_HONG}) == 1
+    assert len({v.tham_so_bien_dang("crop_edge", m, seed)["crop_side"] for m in v.MUC_HONG}) == 1
+
+
+def test_ca_am_ban_le_khong_gan_muc_va_khong_sinh_o_duong_cong():
+    am = [c for c in v.sinh_ca(60, seed=123, che_do="v2") if c["variant"] in v.BIEN_THE_AM_BAN_LE]
+    assert am and {c["severity"] for c in am} == {"clean"}
+    assert not [k for k in v.tong_hop([v.cham(am[0], {"items": [], "total": 0})]) if k.startswith("curve/")]
+
+
+def test_duong_cong_khong_cham_0_cho_o_chua_do(capsys):
+    from offline_training import ve_duong_cong_vlm as ve_dc
+
+    chi_sach = [{"variant": "clean", "severity": "clean", "tat_ca_dung": True}] * 4
+    pt = v.phan_tich_duong_cong(chi_sach)
+    assert pt["do_tut_trung_binh"] == {} and pt["loai_tut_nhanh_nhat"] == ""
+    assert pt["theo_loai"]["perspective"] == {"clean": 1.0, "nhe": None, "vua": None, "nang": None}
+    ve_dc.in_bang_duong_cong(pt)
+    assert "nhanh nhất" not in capsys.readouterr().out
+
+    mot_muc = chi_sach + [{"variant": "shadow", "severity": "nang", "tat_ca_dung": False}]
+    pt = v.phan_tich_duong_cong(mot_muc)
+    assert pt["do_tut_trung_binh"] == {"shadow": 1.0} and pt["loai_tut_nhanh_nhat"] == "shadow"
+    assert v.phan_tich_duong_cong([])["diem_clean"] is None
+
+
+def test_model_dung_het_thi_khong_neu_loai_tut_nhanh_nhat():
+    rows = [{"variant": "clean", "severity": "clean", "tat_ca_dung": True}]
+    rows += [{"variant": b, "severity": m, "tat_ca_dung": True} for b in v.BIEN_THE_CHUP for m in v.MUC_HONG]
+    assert v.phan_tich_duong_cong(rows)["loai_tut_nhanh_nhat"] == ""
+
+
+def test_vat_hidden_khong_ve_chuoi_nao_co_phan_tram(monkeypatch):
+    """Đáp án nói không có thuế suất thì ảnh không được in thuế suất. `sinh_ca(64, v2)[63]` là ca từng in "10%"."""
+    pytest.importorskip("PIL")
+    import random
+
+    from PIL import ImageDraw
+
+    from offline_training import make_vlm_invoice_eval as mk
+
+    chu: list[str] = []
+    that = ImageDraw.ImageDraw.text
+
+    def ghi(self, xy, text, *a, **kw):
+        chu.append(str(text))
+        return that(self, xy, text, *a, **kw)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", ghi)
+    ds = [c for che_do, n in (("v1", 28), ("v2", 200)) for c in v.sinh_ca(n, che_do=che_do) if c["variant"] == "vat_hidden"]
+    assert any(c.get("layout_family") == "gtgt_a4" for c in ds), "phải có ca ở bố cục có cột thuế"
+    for ca in ds:
+        chu.clear()
+        mk.ve(ca, random.Random(1))
+        assert not [t for t in chu if "%" in t], (ca["id"], ca.get("layout_family"))
