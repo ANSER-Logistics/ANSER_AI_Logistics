@@ -346,3 +346,102 @@ class TestLenhDangKy:
     def test_khong_co_python_thi_chan_khong_im_lang(self, tmp_path):
         r = _chay_dang_ky(GOC, _GHI_BINH_THUONG, path=str(tmp_path))
         assert r.returncode == 2 and "không có Python" in r.stderr, r.stderr
+
+
+# ----------------------------------------------------------------------------- worktree khác của cùng kho (Brain#303)
+# Hook so đường dẫn với thư mục chứa chính nó. Ghi `src/data/` hay `.env` ở MỘT WORKTREE KHÁC của cùng kho từng lọt (đường dẫn "nằm ngoài" repo của hook), và bước
+# `ruff` khi commit bị bỏ qua ở đó. Đội và agent đều dùng worktree.
+
+_CO_RUFF = shutil.which("ruff") is not None or subprocess.run([sys.executable, "-m", "ruff", "--version"], capture_output=True).returncode == 0
+
+
+def _tao_worktree(duong: Path) -> None:
+    subprocess.run(["git", "-C", str(GOC), "worktree", "add", "-q", "--detach", str(duong), "HEAD"], check=True, capture_output=True)
+
+
+def _xoa_worktree(duong: Path) -> None:
+    subprocess.run(["git", "-C", str(GOC), "worktree", "remove", "--force", str(duong)], capture_output=True)
+    subprocess.run(["git", "-C", str(GOC), "worktree", "prune"], capture_output=True)
+
+
+@pytest.fixture
+def worktree_khac(tmp_path):
+    wt = tmp_path / "wt_khac"
+    _tao_worktree(wt)
+    yield wt
+    _xoa_worktree(wt)
+
+
+@pytest.mark.parametrize("duong", ["src/data/x.jsonl", "src/data/docs/a.md", "src/core/../data/x.txt", ".env", "deploy/.env", ".env.local"])
+@pytest.mark.parametrize("cong_cu", ["Write", "Edit"])
+def test_chan_ghi_du_lieu_khach_va_env_o_worktree_khac_cua_cung_kho(worktree_khac, duong, cong_cu):
+    r = _hook(cong_cu, {"file_path": str(worktree_khac / duong)})
+    assert r.returncode == 2, (duong, r.stderr)
+    assert "CHẶN" in r.stderr
+
+
+def test_chan_ca_khi_duong_dan_tuong_doi_tu_trong_worktree_khac(worktree_khac):
+    """Claude Code chạy trong worktree khác: `cwd` là worktree đó, `file_path` tương đối."""
+    r = _hook("Write", {"file_path": "src/data/x.jsonl"}, cwd=worktree_khac)
+    assert r.returncode == 2, r.stderr
+
+
+@pytest.mark.parametrize("duong", ["src/core/pricing.py", "deploy/.env.example", ".env.example", "tests/test_x.py", "src/database.py"])
+def test_khong_chan_oan_tep_binh_thuong_o_worktree_khac(worktree_khac, duong):
+    r = _hook("Write", {"file_path": str(worktree_khac / duong)})
+    assert r.returncode == 0, (duong, r.stderr)
+
+
+def test_khong_chan_repo_git_khac_hay_ngoai_moi_repo(repo, tmp_path):
+    """Chỉ worktree của CÙNG kho thuộc phạm vi cổng: một repo khác, hay thư mục ngoài mọi repo, có `src/data` riêng của họ."""
+    assert _hook("Write", {"file_path": str(repo / "src" / "data" / "x.jsonl")}).returncode == 0
+    assert _hook("Write", {"file_path": str(repo / ".env")}).returncode == 0
+    assert _hook("Write", {"file_path": str(tmp_path / "ngoai" / "src" / "data" / "z.txt")}).returncode == 0
+
+
+def test_worktree_long_ben_trong_repo_cua_hook_cung_duoc_xet_theo_goc_rieng():
+    """`src/data` của một worktree đặt BÊN TRONG repo của hook có đường dẫn `<worktree>/src/data/..` so với gốc hook, không khớp `src/data/`."""
+    long = GOC / "_wt_thu_303"
+    _tao_worktree(long)
+    try:
+        r = _hook("Write", {"file_path": str(long / "src" / "data" / "x.jsonl")})
+        assert r.returncode == 2, r.stderr
+        assert _hook("Write", {"file_path": str(long / "src" / "core" / "pricing.py")}).returncode == 0
+    finally:
+        _xoa_worktree(long)
+        shutil.rmtree(long, ignore_errors=True)
+
+
+@pytest.mark.skipif(not _CO_RUFF, reason="cần ruff")
+def test_commit_o_worktree_khac_van_chay_ruff(worktree_khac):
+    """Trước đây `ruff` chỉ chạy khi gốc git == gốc của hook; ở worktree khác thì bị bỏ qua và commit lỗi cú pháp lọt."""
+    (worktree_khac / "xau_303.py").write_text("import os\n", encoding="utf-8")                       # F401: import không dùng
+    r = _hook("Bash", {"command": f'git -C "{worktree_khac}" commit -m x'}, cwd=GOC)
+    assert r.returncode == 2, r.stderr
+    assert "ruff" in r.stderr and "xau_303.py" in r.stderr
+
+
+@pytest.mark.skipif(not _CO_RUFF, reason="cần ruff")
+def test_commit_sach_o_worktree_khac_van_cho_qua(worktree_khac):
+    (worktree_khac / "sach_303.py").write_text("X = 1\n", encoding="utf-8")
+    r = _hook("Bash", {"command": f'git -C "{worktree_khac}" commit -m x'}, cwd=GOC)
+    assert r.returncode == 0, r.stderr
+
+
+def test_commit_bi_mat_o_worktree_khac_van_bi_chan_va_khong_in_gia_tri(worktree_khac):
+    (worktree_khac / "cau_hinh_303.txt").write_text(f"url = {GIA}\n", encoding="utf-8")
+    r = _hook("Bash", {"command": f'git -C "{worktree_khac}" commit -m x'}, cwd=GOC)
+    assert r.returncode == 2 and "cau_hinh_303.txt" in r.stderr
+    assert "Xk9mQ2pLw" not in r.stderr + r.stdout
+
+
+def test_git_hong_khi_xet_worktree_khac_thi_chan_khong_im_lang(worktree_khac, monkeypatch):
+    """Không xác định được kho của tệp đích (git trả lỗi lạ, không phải "không là repo") thì KHÔNG được coi là an toàn."""
+    hook = _nap_hook()
+
+    def hong(_thu_muc):
+        raise RuntimeError("git rev-parse trả mã 128")
+
+    monkeypatch.setattr(hook, "_git_chung", hong)
+    with pytest.raises(RuntimeError):
+        hook.kiem_ghi_tep(str(worktree_khac / "src" / "data" / "x.jsonl"), GOC)
