@@ -29,7 +29,7 @@ If `graphify-out/graph.json` exists, run `graphify query "<question>"`, `graphif
 - You may fix metadata on the user's own PRs and issues (author or assignee), under the seven controls of AGENTS.md §5.5: list first, a person present, at most 20 items per run, record old values before changing, re-read after, only the listed fields, revocable.
 - Look things up instead of guessing, and use any installed skill that fits the task (project skills first). No customer data in queries or external tools; ask before anything that costs money or acts outside the repo (AGENTS.md §5.6).
 - Most docs and identifiers are Vietnamese. Reply in the language the user writes in.
-- Body is another repo. Only propose changes there (PR or issue), never merge them (AGENTS.md §1).
+- Body is another repo. Send **issues only**, never new PRs or branches there (owner, 08/12/2026), and never merge there (AGENTS.md §1). Brain work still goes through PRs.
 - Ask the owner before moving any secret into env or changing how secrets are managed (AGENTS.md R2b).
 
 When finding work for the user, follow AGENTS.md §5.0a for assigned issues, review requests and mentions.

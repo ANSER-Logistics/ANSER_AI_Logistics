@@ -16,15 +16,15 @@
 
 Khi một việc cần Body đổi (ví dụ thêm bảng logistics ở [ARCHITECTURE.md §10](https://github.com/ANSER-Logistics/anser-brain-docs/blob/main/ARCHITECTURE.md)), agent viết bản đặc tả thay đổi và **dừng lại chờ người quyết định** — không tự ý mock hay giả định Body đã có.
 
-**Pull Request TÍNH LÀ đề xuất** (chủ dự án chốt 04/11/2026). Mở PR vào repo Body là hợp lệ, và với thay đổi nhỏ thì tốt hơn issue: issue là *nhờ họ làm việc*, PR là *nhờ họ đọc việc đã làm*. Quyền quyết vẫn ở họ — merge hoặc đóng.
+**Với Body chỉ gửi issue** (chủ dự án chốt 08/12/2026, đã thoả thuận với đội Body). Agent mô tả việc cần làm trong issue; đội Body tự viết mã. Không mở PR sang repo Body nữa. Quy tắc này thay quy tắc 04/11 và 30/11 ("PR cũng là đề xuất"). Các PR agent đã mở trước 08/12 (Body#47–#57) để đội Body xử lý tiếp. Bên Brain không đổi: làm và trả việc bằng PR (§5.0).
 
 Ranh giới cụ thể, vì agent có quyền `admin` trên repo Body qua org:
 
 | ✅ Được | ❌ Không |
 |---|---|
-| Mở nhánh mới trên repo Body | Đẩy thẳng vào `master` |
-| Mở PR, mở issue, bình luận | **Tự merge PR của chính mình** |
-| Gắn sub-issue xuyên repo | Đổi cấu hình repo, xoá nhánh người khác |
+| Mở issue, bình luận | Mở nhánh hay PR mới trên repo Body |
+| Gắn sub-issue xuyên repo | Đẩy thẳng vào `master`, merge bất cứ PR nào |
+| Trả lời câu hỏi trên PR agent đã mở trước 08/12 | Đổi cấu hình repo, xoá nhánh người khác |
 
 **Có quyền không có nghĩa là được phép.** Quyền admin đến từ việc tài khoản là owner của org, không phải từ việc ranh giới này được nới ra.
 
@@ -113,7 +113,7 @@ Trần hạ tầng phục vụ pilot miễn phí (chủ dự án chốt 04/12/20
 
 *(Mức này thay mức 500.000 đến 700.000đ/tháng cho GPU, mục tiêu bậc T0 ≈ 750.000đ, chủ dự án chốt 21/11/2026; trước đó 5.000.000đ. Hai con số 1,2–1,3 triệu và 2 triệu là trần do chủ dự án đặt; số giờ GPU và tổng chi phí cụ thể là ước tính, chưa đối chiếu với hoá đơn thật. Mỗi lần chọn máy, ghi nhà cung cấp, loại GPU, gói và giá mỗi giờ vào #315.)*
 
-**Thử nghiệm trên Google Colab Pro không tính vào trần** (đo, huấn luyện, thử model: dùng thoải mái). Chỉ khoản thuê GPU phục vụ pilot thật mới bị trần. Số giờ GPU mỗi tháng phụ thuộc loại GPU và gói thuê (Secure hay Community): chạy theo giờ làm việc, không chạy 24/7.
+**Đo, huấn luyện và thử mô hình chạy trên pod RunPod** (chủ dự án chốt 08/12/2026; sẽ huỷ Google Colab Pro). Giờ GPU cho các việc này nay tốn tiền từ cùng số dư với pilot; **chủ dự án chưa chốt chúng có tính vào trần ở trên hay không**. Cho tới khi chốt: ước số giờ trước khi chạy, tắt (Terminate) pod ngay khi xong, và ghi giờ đã dùng vào issue của việc đó. Số giờ GPU mỗi tháng phụ thuộc loại GPU và gói thuê: chạy theo giờ làm việc, không chạy 24/7.
 
 Mọi PR làm tăng chi phí vận hành (model to hơn, context dài hơn, thêm GPU, thêm service thường trực) phải kèm:
 1. Chi phí tăng thêm, tính bằng VNĐ/tháng
@@ -193,11 +193,11 @@ Tiêu chí nghiệm thu: **chuyển từ GPU thuê sang máy tự sở hữu ch�
 
 Chế độ `LOCAL` không phải "chế độ giả vờ" — nó là thứ cho phép test toàn bộ tầng tất định (nơi P1 nói rằng phần lớn giá trị nằm ở đó) mà không cần GPU. Giữ nó hoạt động.
 
-> ❌ **Colab không còn là môi trường production.** Điều khoản Colab Paid cấm phục vụ web service. Chỉ dùng Colab cho fine-tune / quantize / thử nghiệm rời rạc — xem [ARCHITECTURE.md §4.4](https://github.com/ANSER-Logistics/anser-brain-docs/blob/main/ARCHITECTURE.md).
+> ❌ **Colab không dùng nữa** (08/12/2026): trước đó đã cấm cho production (điều khoản Colab Paid cấm phục vụ web service), nay đo và huấn luyện cũng chuyển sang pod RunPod. Script và notebook viết cho Colab trong `offline_training/` còn giữ đường dẫn `/content/drive`; chạy trên pod thì phải chuyển trước.
 
-### 3.1b. Kiểm thử GPU chạy trên Google Colab
+### 3.1b. Kiểm thử và huấn luyện GPU chạy trên RunPod
 
-Chốt 27/07/2026: test có GPU thật chạy trên **Colab** (không phải máy dev). Người làm Brain được tạo script hoặc notebook đo khi việc cần, ví dụ `offline_training/do_ngan_sach_ctx.py` cho BR-04. (Bản trước ghi "chỉ soạn khi chủ dự án yêu cầu, không tự tạo sớm" — câu đó sai, đã sửa 26/10/2026.) (Colab chỉ cho thử nghiệm rời rạc — production vẫn bị cấm theo §3.1.)
+Chốt 08/12/2026 (thay chốt 27/07/2026 là Colab): test và huấn luyện có GPU thật chạy trên **pod RunPod Secure**, không phải máy dev. Trọng số và tập dữ liệu để ở ổ mạng của pod. Người làm Brain được tạo script đo khi việc cần, ví dụ `offline_training/do_ngan_sach_ctx.py` cho BR-04. Chỉ dùng dữ liệu hư cấu, trừ khi thoả thuận xử lý dữ liệu đã ký (R2). Không đặt khoá API vào ảnh container (R2b).
 
 ### 3.1c. Dữ liệu giá phải sát thời gian thực
 
