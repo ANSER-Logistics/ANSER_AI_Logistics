@@ -10,12 +10,20 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pytest
 
 from offline_training import theo_doi_van_ban as td
 from src.core import nguon_van_ban as nvb
-from tests.support.nguon_van_ban import MAC_DINH, chi_tiet, rss, trang_cong
+from tests.support.nguon_van_ban import (
+    MAC_DINH,
+    chi_tiet,
+    rss,
+    trang_co_nut,
+    trang_cong,
+    van_ban_trang,
+)
 
 BAY_GIO = dt.datetime(2026, 11, 30, 9, 0, tzinfo=td.GIO_VN)
 
@@ -157,3 +165,72 @@ def test_lenh_chay_duoc_chi_voi_thu_vien_chuan():
     kq = subprocess.run([sys.executable, "-I", "-S", "-c", ma], capture_output=True, text=True, timeout=60)
     assert kq.returncode == 0, kq.stderr[-2000:]
 
+
+def nhieu_trang(trang: dict[int, object], da_xin: list[int]):
+    """Cổng giả có phân trang: `trang[n]` là danh sách văn bản của trang n, hoặc một lỗi để ném."""
+    mot = gia()
+
+    def tai(url: str, du: bytes | None = None) -> bytes:
+        if url != nvb.GOC[nvb.CONG_VAN_BAN]:
+            return mot(url)
+        so = 1 if du is None else int(parse_qs(du.decode())["__EVENTARGUMENT"][0].removeprefix("Page$"))
+        da_xin.append(so)
+        cac = trang.get(so, [van_ban_trang(so)])
+        if isinstance(cac, Exception):
+            raise cac
+        return (trang_co_nut(cac) if so == 1 else trang_cong(cac)).encode("utf-8")
+
+    return tai
+
+
+def chay_nhieu_trang(tep, trang, da_xin=None):
+    return td.chay(tep, tai=nhieu_trang(trang, [] if da_xin is None else da_xin), bay_gio=BAY_GIO, nghi=0)
+
+
+def test_than_post_gui_lai_truong_an_va_so_trang():
+    than = parse_qs(nvb.du_lieu_trang(trang_co_nut(MAC_DINH), 3).decode())
+    assert than == {"__VIEWSTATE": ["a+b&c"], "__EVENTTARGET": ["ctrl$grvDocument"], "__EVENTARGUMENT": ["Page$3"]}
+    assert nvb.du_lieu_trang(trang_cong(), 2) is None
+
+
+def test_van_ban_dang_muon_o_trang_3_van_duoc_bao_du_trang_1_khong_co_gi_moi(tmp_path, capsys):
+    tep, da_xin = tmp_path / "tt.json", []
+    assert chay_nhieu_trang(tep, {1: MAC_DINH}, da_xin) == 0
+    assert da_xin == [1, 2, 3, 4, 5], "lập mốc ghi đủ tới trần"
+    capsys.readouterr()
+    da_xin.clear()
+    muon = ("99/2099/NĐ-CP", "27/11/2026", "Đăng muộn", 999)
+    assert chay_nhieu_trang(tep, {1: MAC_DINH, 3: [van_ban_trang(3), muon]}, da_xin) == 0
+    ra = capsys.readouterr().out
+    assert "99/2099/NĐ-CP" in ra and "Văn bản mới: 1 " in ra, "không kéo theo văn bản cũ ở trang sau"
+    assert da_xin == [1, 2, 3, 4], "trang 3 còn văn bản chưa biết thì đọc tiếp tới trang toàn văn bản đã biết"
+
+
+def test_khong_co_gi_moi_thi_chi_doc_phan_toi_thieu(tmp_path):
+    tep, da_xin = tmp_path / "tt.json", []
+    chay_nhieu_trang(tep, {1: MAC_DINH})
+    assert chay_nhieu_trang(tep, {1: MAC_DINH}, da_xin) == 0
+    assert da_xin == [1, 2, 3]
+
+
+def test_cham_tran_trang_thi_noi_ra_va_ma_thoat_2(tmp_path, capsys):
+    tep = tmp_path / "tt.json"
+    chay_nhieu_trang(tep, {1: MAC_DINH})
+    moi = {n: [(f"{n}/2100/ND-CP", "27/11/2026", "Mới", 500 + n)] for n in range(2, 6)}
+    assert chay_nhieu_trang(tep, {1: MAC_DINH, **moi}) == 2
+    ra = capsys.readouterr().out
+    assert "đủ 5 trang (trần)" in ra and "5/2100/ND-CP" in ra
+
+
+@pytest.mark.parametrize("hong, mong", [(OSError("đứt"), "Không tải hay đọc được trang 2"), (MAC_DINH, "phân trang có thể đã hỏng")],
+                         ids=["loi-mang", "tra-lai-trang-1"])
+def test_trang_sau_hong_thi_van_bao_trang_1_va_canh_bao(tmp_path, capsys, hong, mong):
+    assert chay_nhieu_trang(tmp_path / "tt.json", {1: MAC_DINH, 2: hong}) == 2
+    ra = capsys.readouterr().out
+    assert mong in ra and "12/2099/TT-BTC" in ra
+
+
+def test_trang_day_ma_khong_co_nut_phan_trang_thi_canh_bao(tmp_path, capsys):
+    day = [(f"{n}/2099/TT-BTC", "29/11/2026", "Đầy trang", n) for n in range(1, 51)]
+    assert chay(tmp_path / "tt.json", cong=trang_cong(day)) == 2
+    assert "Không thấy nút phân trang" in capsys.readouterr().out

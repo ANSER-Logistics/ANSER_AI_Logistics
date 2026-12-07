@@ -45,3 +45,13 @@ def rss(cac=RSS_MAC_DINH) -> bytes:
 def chi_tiet(hieu_luc: str = "15-01-2027") -> str:
     return f"""<html><body><table><tr><td>Số ký hiệu</td><td>12/2099/TT-BTC</td></tr>
 <tr><td>Ngày có hiệu lực</td><td> {hieu_luc} </td></tr></table></body></html>"""
+
+
+def trang_co_nut(cac) -> str:
+    """Trang đầu có phân trang thật: nút `grvDocument` (dấu nháy mã hoá như trên cổng) và trường ẩn ASP.NET."""
+    return trang_cong(cac, them='''<tr class="grid-pager"><td><a href="javascript:__doPostBack(&#39;ctrl$grvDocument&#39;,&#39;Page$2&#39;)">2</a></td></tr>
+<tr class="grid-pager"><td><input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="a+b&amp;c" /></td></tr>''')
+
+
+def van_ban_trang(so: int) -> tuple[str, str, str, int]:
+    return (f"{so}/2099/TT-BCT", "27/11/2026", f"Văn bản thử trang {so}", 100 + so)
