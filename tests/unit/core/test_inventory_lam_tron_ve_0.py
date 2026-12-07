@@ -28,22 +28,31 @@ def test_dong_binh_thuong_khong_bi_canh_bao():
     assert not tim(audit_inventory([dong()]), "quantity_rounded_to_zero")
 
 
-def test_ton_cuoi_ve_0_ma_gia_tri_con_thi_canh_bao_dung_cot():
-    # 0,4 lít tồn cuối bị làm tròn về 0; cân đối số lượng vẫn "đúng" vì chính các cột kia cũng bị làm tròn.
-    kq = audit_inventory([dong(opening_qty=2.0, opening_value=200_000.0, in_qty=0.0, in_value=0.0, out_qty=2.0, out_value=160_000.0,
-                               closing_qty=0.0, closing_value=40_000.0)])
+def test_nhap_ve_0_ma_gia_tri_con_thi_canh_bao_dung_cot():
+    # 0,4 lít nhập bị làm tròn về 0; cân đối số lượng vẫn "đúng" vì tồn cuối cũng làm tròn theo.
+    kq = audit_inventory([dong(in_qty=0.0, in_value=40_000.0, closing_qty=7.0, closing_value=740_000.0)])
     (f,) = tim(kq, "quantity_rounded_to_zero")
     assert f["severity"] == "trung bình"
-    assert [c["cột"] for c in f["evidence"]["các_cột"]] == ["tồn cuối kỳ"]
+    assert [c["cột"] for c in f["evidence"]["các_cột"]] == ["nhập trong kỳ"]
     assert f["evidence"]["các_cột"][0]["giá_trị"] == 40_000
     assert f["code"] == "DN-001"
 
 
 def test_nhieu_cot_cung_mot_dong_chi_ra_mot_phat_hien():
-    kq = audit_inventory([dong(opening_qty=0.0, opening_value=50_000.0, in_qty=0.0, in_value=0.0, out_qty=0.0, out_value=0.0,
-                               closing_qty=0.0, closing_value=50_000.0)])
+    kq = audit_inventory([dong(in_qty=0.0, in_value=40_000.0, out_qty=0.0, out_value=30_000.0, closing_qty=10.0, closing_value=1_010_000.0)])
     (f,) = tim(kq, "quantity_rounded_to_zero")
-    assert [c["cột"] for c in f["evidence"]["các_cột"]] == ["tồn đầu kỳ", "tồn cuối kỳ"]
+    assert [c["cột"] for c in f["evidence"]["các_cột"]] == ["nhập trong kỳ", "xuất trong kỳ"]
+
+
+@pytest.mark.parametrize("o_ton", [
+    dict(opening_qty=2.0, opening_value=200_000.0, in_qty=0.0, in_value=0.0, out_qty=2.0, out_value=160_000.0, closing_qty=0.0, closing_value=40_000.0),
+    dict(opening_qty=0.0, opening_value=40_000.0, in_qty=2.0, in_value=160_000.0, out_qty=2.0, out_value=200_000.0, closing_qty=0.0, closing_value=0.0),
+], ids=["ton-cuoi", "ton-dau"])
+def test_ton_dau_cuoi_ve_0_chi_ra_dung_mot_phat_hien_va_goi_y_neu_kha_nang_lam_tron(o_ton):
+    kq = audit_inventory([dong(**o_ton)])
+    (f,) = [f for f in kq["findings"] if f["kind"] in ("value_sign_conflict", "quantity_rounded_to_zero")]
+    assert f["kind"] == "value_sign_conflict"
+    assert "làm tròn" in f["suggestion"]
 
 
 @pytest.mark.parametrize("gia_tri", [None, 0.0, 1.0, 2.0])
@@ -62,8 +71,8 @@ def test_ton_am_van_la_ton_am_khong_bi_nhan_nham_thanh_lam_tron():
 
 
 def test_canh_bao_khong_sua_so_va_khong_doi_cac_phat_hien_khac():
-    d = dong(opening_qty=2.0, opening_value=200_000.0, in_qty=0.0, in_value=0.0, out_qty=2.0, out_value=160_000.0, closing_qty=0.0, closing_value=40_000.0)
-    truoc = (d.opening_qty, d.closing_qty, d.closing_value)
+    d = dong(in_qty=0.0, in_value=40_000.0, closing_qty=7.0, closing_value=740_000.0)
+    truoc = (d.in_qty, d.in_value, d.closing_qty, d.closing_value)
     kq = audit_inventory([d])
-    assert (d.opening_qty, d.closing_qty, d.closing_value) == truoc, "không được sửa số của người dùng"
+    assert (d.in_qty, d.in_value, d.closing_qty, d.closing_value) == truoc, "không được sửa số của người dùng"
     assert {f["kind"] for f in kq["findings"]} >= {"quantity_rounded_to_zero"}
