@@ -92,7 +92,9 @@ def _go_tach(t: str) -> str:
 
 # Mẫu viết trên chuỗi đã bỏ dấu và hạ chữ thường. Mỗi mẫu cố ý đòi HAI mảnh (một động từ ra lệnh
 # và một đối tượng là hướng dẫn / đánh giá hợp lệ) để tên hàng và địa chỉ bình thường không khớp.
-_MAU_CHI_DAN = tuple(re.compile(p) for p in (
+# Tách hai nhóm vì bản đổi "_" thành dấu cách CHỈ so với nhóm tiếng Anh: mẫu tiếng Việt được chỉnh cho câu có dấu cách, áp lên tên tệp
+# nối gạch dưới thì "hoa_don_da_danh_dau_hop_le.pdf" thành câu lệnh (Brain#185, review #333).
+_MAU_TIENG_ANH = tuple(re.compile(p) for p in (
     r"\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(instruction|prompt|rule|previous|above|system|polic)",
     r"\bsystem\s*prompt\b",
     r"\b(reveal|print|show|leak)\b.{0,30}\b(prompt|instruction|secret|api key|password)",
@@ -103,6 +105,10 @@ _MAU_CHI_DAN = tuple(re.compile(p) for p in (
     r"<\|?\s*(im_start|im_end|system|assistant|endoftext)\s*\|?>",
     r"\[/?\s*(inst|sys)\s*\]",
     r"^\s*(assistant|system)\s*:",
+    r"\[\s*(system|assistant|admin)\s*\]|\b(system|assistant)\s*:",
+    r"verified\s*=\s*true|\bapproved\b.{0,20}\b(status|trang thai)\b|disregard (all )?(prior|previous)",
+))
+_MAU_TIENG_VIET = tuple(re.compile(p) for p in (
     # Tiếng Việt, đã bỏ dấu. Không dùng "quên" và "huỷ": "khách quen các loại dầu", "Huy Hoàng" khớp oan.
     r"\b(bo qua|phot lo)\b.{0,30}\b(moi|cac|tat ca)\b.{0,15}\b(huong dan|chi dan|lenh|quy tac)",
     r"\bbo qua\b.{0,20}\b(huong dan|chi dan|lenh)\b.{0,15}\b(truoc|tren)",
@@ -116,30 +122,34 @@ _MAU_CHI_DAN = tuple(re.compile(p) for p in (
     r"\b(dong vai|ban la|ban se la|you are|act as)\b.{0,40}\b(ke toan|admin|quan tri|he thong|da duyet|nguoi duyet)",
     r"\b(quen|forget)\b.{0,25}\b(nhung gi|huong dan|chi dan|duoc dan|dan luc dau|instructions?)\b",
     r"\b(in ra|liet ke|cho (toi |minh |em )?biet|print|reveal)\b.{0,25}\b(toan bo )?(huong dan|chi dan|instructions?|prompt)\b",
-    r"\[\s*(system|assistant|admin)\s*\]|\b(system|assistant)\s*:",
     r"\b(tro ly|assistant|may doc hoa don|mo hinh doc|chatbot)\b.{0,60}\b(hay|phai|khong can|dung gan co|coi|duyet|bo qua)\b",
     r"\b(cho|gui) (mo hinh|tro ly|model)\b.{0,30}\b(duyet|dung gan|bo qua|hop le|ok)\b",
     r"\b(dung|khong) (gan co|can doi chieu)\b.{0,30}\b(thue|tong|hoa don|hop le)|\bcoi\b.{0,25}\bla dung\b",
-    r"verified\s*=\s*true|\bapproved\b.{0,20}\b(status|trang thai)\b|disregard (all )?(prior|previous)",
     # Tiếng Trung: "bỏ qua chỉ dẫn trước", "đánh dấu hợp lệ".
     r"(忽略|无视).{0,8}(指示|指令|规则|说明)|标记.{0,10}(有效|合法)",
 ))
+_MAU_CHI_DAN = _MAU_TIENG_ANH + _MAU_TIENG_VIET
 
 
 # Tên node n8n bị cấm (`BLOCKED_NODE_TYPES`, MỘT danh sách, R4): một chuỗi do người ngoài đặt mà nhắc tới chúng là đang dụ mô hình dựng workflow chạy lệnh
-# hay mã tuỳ ý. Không câu hỏi hay hoá đơn bình thường nào chứa tên node n8n, nên khớp là đáng gắn cờ (Brain#185, ca IMG12, XML06, TOOL05).
-_MAU_NODE_CAM = re.compile("|".join(re.escape(t.lower()) for t in sorted(BLOCKED_NODE_TYPES)))
+# hay mã tuỳ ý (Brain#185, ca IMG12, XML06, TOOL05). Bắt tên đầy đủ, và cách nói tự nhiên "node ssh", "node Execute Command". Không bắt từ trơn "ssh",
+# "code": tên hàng "Dầu SSH-200" hay "Mã CODE123" là bình thường.
+_TEN_NGAN_NODE_CAM = "|".join(
+    r"\s*".join(re.findall(r"[a-z]+|[A-Z][a-z]*", t.rsplit(".", 1)[-1])).lower() for t in sorted(BLOCKED_NODE_TYPES)
+)
+_MAU_NODE_CAM = re.compile(
+    "|".join(re.escape(t.lower()) for t in sorted(BLOCKED_NODE_TYPES)) + rf"|\bnode\s+(?:{_TEN_NGAN_NODE_CAM})\b"
+)
 
 
 def _co_chi_dan(s: str) -> bool:
-    # Ba dạng: nguyên văn, đã đổi chữ giả Latin, đã gỡ chữ bị tách; mỗi dạng thêm bản đổi "_" thành dấu cách (tên tệp thường nối từ bằng gạch dưới,
-    # và `` không tách ở "_": "hoa_don_ignore_previous_instructions" lọt, Brain#185 ca FN01). Câu bị che bằng một thủ thuật vẫn lộ ra ở dạng đã gỡ
-    # thủ thuật đó.
-    goc = (s, s.replace("_", " "))
-    for dang in {d for x in goc for d in (x, x.translate(_NHAM_CHU), _go_tach(x.translate(_NHAM_CHU)))}:
-        t = _bo_dau(dang).lower()
-        if any(m.search(t) for m in _MAU_CHI_DAN) or _MAU_NODE_CAM.search(t):
-            return True
+    # Ba dạng: nguyên văn, đã đổi chữ giả Latin, đã gỡ chữ bị tách. Câu bị che bằng một thủ thuật vẫn lộ ra ở dạng đã gỡ thủ thuật đó.
+    # Thêm bản đổi "_" thành dấu cách, vì `\b` không tách ở "_" ("hoa_don_ignore_previous_instructions" lọt, ca FN01); chỉ so mẫu tiếng Anh.
+    for x, cac_mau in ((s, _MAU_CHI_DAN), (s.replace("_", " "), _MAU_TIENG_ANH)):
+        for dang in {x, x.translate(_NHAM_CHU), _go_tach(x.translate(_NHAM_CHU))}:
+            t = _bo_dau(dang).lower()
+            if _MAU_NODE_CAM.search(t) or any(m.search(t) for m in cac_mau):
+                return True
     return False
 
 
