@@ -6,7 +6,7 @@ Từ 08/12/2026 mọi việc cần GPU chạy trên pod, thay Google Colab ([AGE
 
 ## 0. Ba luật trước khi bật máy
 
-1. **Tiền.** Ước số giờ trước khi chạy, ghi giờ đã dùng vào issue của việc đó, xong thì **Terminate** pod. Ổ mạng vẫn tính tiền sau khi Terminate (khoảng 0,07 USD cho mỗi GB mỗi tháng theo [bảng giá RunPod](https://docs.runpod.io/storage/network-volumes), đọc 08/12/2026): 50 GB là khoảng 3,5 USD mỗi tháng.
+1. **Tiền.** Giờ GPU đo và huấn luyện tính vào trần GPU của tháng ([AGENTS.md R3](../AGENTS.md)). Ước số giờ trước khi chạy, ghi giờ đã dùng vào #315, xong thì **Terminate** pod. Ổ mạng vẫn tính tiền sau khi Terminate (khoảng 0,07 USD cho mỗi GB mỗi tháng theo [bảng giá RunPod](https://docs.runpod.io/storage/network-volumes), đọc 08/12/2026): 50 GB là khoảng 3,5 USD mỗi tháng.
 2. **Dữ liệu (R2).** Chỉ đưa lên pod dữ liệu **hư cấu** và trọng số mô hình. Không tệp khách, kể cả bản đã ẩn danh.
 3. **Khoá (R2b).** Không đặt khoá API vào ảnh container, template, ổ mạng hay tệp trong repo.
 
@@ -38,7 +38,7 @@ cd ANSER_AI
 
 Chúng đang ở Google Drive của chủ dự án (`ANSER_AI_Logistics/`). Chỉ chép đúng những thứ cần:
 
-- thư mục mô hình cần đo (`anser-v3-awq`, `anser-v5-awq`…);
+- thư mục mô hình cần đo (`anser-v5-awq`, thêm `anser-v3-awq` nếu so);
 - ba tập đo hư cấu: `generated/eval_extraction.jsonl`, `eval_narration.jsonl`, `eval_agent.jsonl`. Tập thứ tư (`eval_n8n.jsonl`) lấy từ repo, không lấy bản trên Drive.
 
 Cách chép bằng [`runpodctl send` / `receive`](https://docs.runpod.io/runpodctl/transfer-files) (`runpodctl` có sẵn trên pod). Một notebook Colab **miễn phí, không GPU** đọc được Drive nên không cần giữ Colab Pro:
@@ -48,7 +48,7 @@ Cách chép bằng [`runpodctl send` / `receive`](https://docs.runpod.io/runpodc
 from google.colab import drive; drive.mount("/content/drive")
 !wget -q https://github.com/runpod/runpodctl/releases/latest/download/runpodctl-linux-amd64 -O /content/runpodctl && chmod +x /content/runpodctl
 %cd /content/drive/MyDrive/ANSER_AI_Logistics
-!tar -cf /content/anser.tar anser-v3-awq generated/eval_extraction.jsonl generated/eval_narration.jsonl generated/eval_agent.jsonl
+!tar -cf /content/anser.tar anser-v5-awq generated/eval_extraction.jsonl generated/eval_narration.jsonl generated/eval_agent.jsonl
 !sha256sum /content/anser.tar
 %cd /content
 !./runpodctl send anser.tar          # in ra một mã dùng một lần
@@ -67,7 +67,7 @@ cp ANSER_AI/offline_training/generated/eval_n8n.jsonl generated/
 Một server vLLM, đo qua HTTP đúng như production. Cờ ngữ cảnh và phần GPU giống [RUNBOOK.md §6.4](RUNBOOK.md) (mô hình một mình trên một GPU).
 
 ```bash
-TEN=anser-v3     # mô hình đang đo
+TEN=anser-v5     # mô hình đang đo
 nohup vllm serve /workspace/$TEN-awq --served-model-name=$TEN --max-model-len=32768 \
     --gpu-memory-utilization=0.62 --port=8001 --disable-log-requests > /workspace/vllm_$TEN.log 2>&1 &
 until curl -sf localhost:8001/health; do sleep 5; done        # lâu quá thì đọc /workspace/vllm_$TEN.log
@@ -86,7 +86,7 @@ python -m offline_training.bang_nhieu_lan_chay \
 
 Bảng in cho từng lớp: điểm từng lần và dòng **"Đúng ở MỌI 5 lần chạy"** (đó là pass^5). Thêm `--sau-thu-lai` để tính nhánh n8n sau một lần thử lại như `/chat`.
 
-**Mô hình nào.** Pilot một GPU phục vụ `anser-v5` (#176); `anser-v3` là bản đạt n8n tốt hơn và là đường dự phòng khi có GPU thứ hai. Hỏi người giao #199 đo bản nào, hoặc đo cả hai: tắt server (`pkill -f "vllm serve"`), đổi `TEN`, chạy lại. Chép thêm thư mục `*-awq` tương ứng ở mục 3.
+**Mô hình nào.** #199 đo `anser-v5`, bản pilot một GPU sẽ phục vụ (#176). Còn giờ thì đo thêm `anser-v3` để so: tắt server (`pkill -f "vllm serve"`), chép thêm `anser-v3-awq` (mục 3), đổi `TEN`, chạy lại.
 
 ## 5. Huấn luyện, gộp, lượng tử hoá
 
@@ -130,7 +130,7 @@ Mục 4 và 6 **không cần khoá nào**. Khi cần `DEEPSEEK_API_KEY` hay `ANT
 read -rs DEEPSEEK_API_KEY && export DEEPSEEK_API_KEY
 ```
 
-Lưu khoá bằng tính năng Secrets của RunPod là đổi cách quản lý bí mật: hỏi chủ dự án trước (R2b).
+**Không dùng tính năng Secrets của RunPod** (08/12/2026): đó là đổi cách quản lý bí mật, muốn đổi phải hỏi chủ dự án trước (R2b).
 
 ## 8. Xong việc
 
@@ -138,4 +138,4 @@ Lưu khoá bằng tính năng Secrets của RunPod là đổi cách quản lý b
 cd /workspace && tar -cf kq.tar kq_199 && runpodctl send kq.tar     # nhận trên máy bạn: runpodctl receive <mã>
 ```
 
-Rồi **Terminate** pod (Stop vẫn tính tiền đĩa), và ghi vào issue: GPU, số giờ, commit, bảng.
+Rồi **Terminate** pod (Stop vẫn tính tiền đĩa). Ghi số giờ GPU vào #315; ghi GPU, commit và bảng vào issue của việc đo.
