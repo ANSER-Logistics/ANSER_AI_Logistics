@@ -13,6 +13,9 @@ Một con số duy nhất cho mỗi đối tác, không có ngày hoá đơn. T�
 được nợ quá hạn bao lâu. Muốn có tuổi nợ phải xin thêm 'Sổ chi tiết công nợ
 phải thu'. Module này không giả vờ biết thứ nó không biết.
 
+BẢNG CÔNG NỢ CHI TIẾT (mỗi dòng một hoá đơn) đọc bằng `parse_invoice_table`, để tính tuổi nợ. Bố cục suy từ tên cột
+thường gặp, CHƯA đối chiếu với bản xuất thật nào: bảng thiếu đối tác trên từng dòng (kiểu nhóm theo khách) bị từ chối.
+
 TỰ KIỂM
 -------
 Cột STT của MISA chạy liên tục 1..N. Đọc ra N dòng mà STT lớn nhất khác N thì
@@ -22,11 +25,14 @@ Cột STT của MISA chạy liên tục 1..N. Đọc ra N dòng mà STT lớn nh
 
 from __future__ import annotations
 
+import datetime as dt
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Optional
 
+from src.core.bang_gia_van_tai import doc_ngay
 from src.core.doc_xlsx import doc_dong_xlsx
 from src.core.inventory_import import parse_vn_number
 from src.core.tax_id import chuan_hoa
@@ -111,7 +117,7 @@ def _tim_tieu_de(rows: list[list[Any]]) -> Optional[int]:
     return None
 
 
-def _map_cot(row: list[Any]) -> dict[str, int]:
+def _map_cot(row: list[Any], cot: tuple = _COT) -> dict[str, int]:
     """
     Gán cột theo tiêu đề. Duyệt các bí danh dài trước để 'mã số thuế' không bị
     cột 'mã' nuốt mất — thứ tự khớp ở đây quyết định đúng sai của cả bảng.
@@ -119,7 +125,7 @@ def _map_cot(row: list[Any]) -> dict[str, int]:
     o = [_norm(c) for c in row]
     dung: set[int] = set()
     ra: dict[str, int] = {}
-    cap = [(truong, bd) for truong, bds in _COT for bd in bds]
+    cap = [(truong, bd) for truong, bds in cot for bd in bds]
     cap.sort(key=lambda x: -len(x[1]))
     for truong, bd in cap:
         if truong in ra:
@@ -246,3 +252,146 @@ def load_partners_xlsx_bytes(
     data: bytes, sheet: Optional[str] = None, role: str = ""
 ) -> PartnerParseResult:
     return parse_partner_table(_rows_from_workbook(BytesIO(data), sheet), role=role)
+
+
+# --- bảng công nợ chi tiết theo hoá đơn ------------------------------------
+
+@dataclass
+class KhoanNo:
+    """Một hoá đơn còn theo dõi. Mọi số và ngày bỏ trống nghĩa là CHƯA BIẾT."""
+    code: str
+    name: str = ""
+    invoice: str = ""
+    invoice_date: Optional[dt.date] = None
+    due_date: Optional[dt.date] = None
+    term_days: Optional[int] = None
+    amount: Optional[float] = None
+    paid: Optional[float] = None
+    remaining: Optional[float] = None
+
+
+@dataclass
+class InvoiceParseResult:
+    invoices: list[KhoanNo] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    checks: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.invoices) and not {"missing_columns", "thieu_doi_tac", "thieu_chung_tu"} & set(self.checks)
+
+
+_COT_HOA_DON = (
+    ("code", ("ma khach hang", "ma doi tuong", "ma doi tac", "ma kh")),
+    ("name", ("ten khach hang", "ten doi tuong", "ten doi tac", "ten kh")),
+    ("invoice", ("so hoa don", "so chung tu", "hoa don")),
+    ("invoice_date", ("ngay hoa don", "ngay chung tu")),
+    ("due_date", ("han thanh toan", "ngay den han", "den han")),
+    ("term_days", ("so ngay duoc no", "so ngay no")),
+    ("amount", ("gia tri hoa don", "gia tri", "tong tien thanh toan", "so tien")),
+    ("paid", ("so tien da thanh toan", "so tien da thu", "da thanh toan", "so da thu", "da thu")),
+    ("remaining", ("so tien con phai thu", "so tien con lai", "so tien con no", "gia tri con phai thu", "gia tri con lai",
+                   "so con phai thu", "so con lai", "con phai thu", "con no", "con lai")),
+)
+# So chữ CÒN DẤU: bỏ dấu thì "Công", "Tống", "Cổng nhôm", "Tổng công ty" lẫn với nhãn dòng cộng. Nhãn phải đứng
+# một mình (hoặc theo sau bởi ":" hay "(") và được kiểm trên MỌI dòng: dòng cộng có ngày mà lọt thì tổng nợ gấp đôi.
+_DONG_CONG = re.compile(r"^(tổng cộng|tong cong|cộng nhóm|cộng khách hàng|tổng khách hàng|tổng|cộng)\s*($|[:(])")
+# "Còn lại (ngày)" là cột đếm ngày, không phải cột tiền.
+_COT_DEM_NGAY = re.compile(r"\b(con|qua)\b.*\(ngay\)")
+
+
+def _la_nhan_cong(o: Any) -> bool:
+    return bool(_DONG_CONG.search(unicodedata.normalize("NFC", _text(o)).strip().lower()))
+# '500,000' là năm trăm nghìn kiểu Anh, nhưng đọc theo quy ước Việt là 500: không đoán.
+_PHAY_BA_SO = re.compile(r",\d{3}(?!\d)")
+
+
+def parse_invoice_table(rows: list[list[Any]]) -> InvoiceParseResult:
+    """
+    Đòi: cột đối tác; cột số hoá đơn hoặc ngày; và hoặc cột còn phải thu, hoặc cả cột giá trị lẫn cột đã thu.
+    Dòng có tiền mà không có số hoá đơn lẫn ngày, và không phải dòng cộng, thì không đoán nó là gì: từ chối cả bảng.
+    """
+    res = InvoiceParseResult()
+    if len(rows) > _MAX_ROWS:
+        res.checks["missing_columns"] = ["bảng quá dài"]
+        res.warnings.append(f"Bảng có {len(rows)} dòng, vượt trần {_MAX_ROWS}: không đọc một phần rồi tính tuổi nợ.")
+        return res
+    hdr: dict[str, int] = {}
+    i_hdr = None
+    for i, row in enumerate(rows[:30]):
+        thu = _map_cot(["" if _COT_DEM_NGAY.search(_norm(c)) else c for c in row], _COT_HOA_DON)
+        # Cột "giá trị" mà tên còn chữ "còn" hay "đã" là cột khác bị nhận nhầm: bỏ nó.
+        if "amount" in thu and {"con", "da"} & set(_norm(row[thu["amount"]]).split()):
+            del thu["amount"]
+        if (({"code", "name"} & set(thu)) and ({"invoice", "invoice_date", "due_date"} & set(thu))
+                and ("remaining" in thu or {"amount", "paid"} <= set(thu))):
+            hdr, i_hdr = thu, i
+            break
+    if i_hdr is None:
+        res.checks["missing_columns"] = ["khách hàng", "số hoá đơn hoặc ngày", "còn phải thu (hoặc giá trị và đã thu)"]
+        res.warnings.append("Không tìm thấy dòng tiêu đề có cột khách hàng, cột số hoá đơn hoặc ngày, "
+                            "và cột còn phải thu (hoặc giá trị kèm đã thu).")
+        return res
+
+    def o(row: list[Any], truong: str) -> Any:
+        i = hdr.get(truong)
+        return row[i] if i is not None and i < len(row) else None
+
+    khong_doi_tac = khong_chung_tu = dong_cong = ngay_hong = so_hong = 0
+    for row in rows[i_hdr + 1:]:
+        ma, ten = _text(o(row, "code")), _text(o(row, "name"))
+        so: dict[str, Optional[float]] = {}
+        co_o_tien = False
+        for k in ("amount", "paid", "remaining", "term_days"):
+            tho = o(row, k)
+            mo_ho = isinstance(tho, str) and bool(_PHAY_BA_SO.search(tho))
+            so[k] = None if mo_ho else parse_vn_number(tho)
+            if k != "term_days" and _text(tho):
+                co_o_tien = True
+                so_hong += so[k] is None
+        co_chung_tu = any(_text(o(row, k)) for k in ("invoice", "invoice_date", "due_date"))
+        nhan = [x for x in (ma, ten, o(row, "invoice")) if _text(x)]
+        if not co_chung_tu and not (ma or ten):
+            nhan.append(next((c for c in row if _text(c)), ""))       # nhãn cộng nằm ở một cột khác
+        if any(_la_nhan_cong(x) for x in nhan):
+            dong_cong += co_o_tien
+            continue
+        if not co_chung_tu:
+            khong_chung_tu += co_o_tien
+            continue
+        if not (ma or ten):
+            khong_doi_tac += co_o_tien
+            continue
+        ngay: dict[str, Optional[dt.date]] = {}
+        for k in ("invoice_date", "due_date"):
+            tho = o(row, k)
+            iso = doc_ngay(tho)
+            ngay_hong += bool(_text(tho)) and iso is None
+            ngay[k] = dt.date.fromisoformat(iso) if iso else None
+        han = so["term_days"]
+        res.invoices.append(KhoanNo(
+            code=ma or ten, name=ten, invoice=_text(o(row, "invoice")),
+            term_days=int(han) if han is not None and 0 <= han <= 3650 else None,
+            amount=so["amount"], paid=so["paid"], remaining=so["remaining"], **ngay,
+        ))
+    if khong_doi_tac:
+        # Báo cáo nhóm theo khách để tên ở dòng nhóm: gán nhầm khoản nợ cho khách khác còn tệ hơn từ chối.
+        res.checks["thieu_doi_tac"] = khong_doi_tac
+        res.warnings.append(f"{khong_doi_tac} dòng có tiền mà không ghi khách hàng: không đọc được kiểu bảng này.")
+    if khong_chung_tu:
+        res.checks["thieu_chung_tu"] = khong_chung_tu
+        res.warnings.append(f"{khong_chung_tu} dòng có tiền mà không có số hoá đơn lẫn ngày (dòng cộng theo khách, "
+                            "số dư đầu kỳ?): không đọc được kiểu bảng này.")
+    if dong_cong:
+        res.warnings.append(f"Bỏ qua {dong_cong} dòng cộng.")
+    if so_hong:
+        res.warnings.append(f"{so_hong} ô tiền không đọc chắc được (ví dụ dấu phẩy ngăn nghìn), coi như chưa biết.")
+    if ngay_hong:
+        res.warnings.append(f"{ngay_hong} ô ngày không đọc được, coi như chưa biết.")
+    if not res.invoices:
+        res.warnings.append("Không đọc được hoá đơn nào.")
+    return res
+
+
+def load_invoices_xlsx_bytes(data: bytes, sheet: Optional[str] = None) -> InvoiceParseResult:
+    return parse_invoice_table(_rows_from_workbook(BytesIO(data), sheet))

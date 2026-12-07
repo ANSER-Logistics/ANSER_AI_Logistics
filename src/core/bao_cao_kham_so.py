@@ -26,7 +26,7 @@ from src.core import vat_catalog as vc
 from src.core.bieu_mau import _KY_TU_XML_CAM, _luong, _tien
 from src.core.findings import MUC_DO
 from src.core.inventory_import import ParseResult
-from src.core.partner_import import Partner
+from src.core.partner_import import KhoanNo, Partner
 
 TOI_DA_PHAT_HIEN = 200      # mỗi phần; phần dư được nói ra trong báo cáo, không cắt im lặng
 CHUA_BIET = "chưa biết"
@@ -100,6 +100,7 @@ def lap_bao_cao(
     khach_hang: Optional[list[Partner]] = None,
     nha_cung_cap: Optional[list[Partner]] = None,
     hang_hoa: Optional[list[vc.SanPham]] = None,
+    hoa_don_no: Optional[list[KhoanNo]] = None,
     chua_kiem_them: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """`ValueError` khi không có phần dữ liệu nào, hoặc đưa bản cũ mà không đưa bản mới."""
@@ -107,7 +108,8 @@ def lap_bao_cao(
     khach, ncc, hang = list(khach_hang or []), list(nha_cung_cap or []), list(hang_hoa or [])
     if ton_kho_truoc is not None and not co_kho:
         raise ValueError("có bảng tồn kho bản trước mà không có bản sau để so")
-    if not (co_kho or khach or ncc or hang):
+    no = list(hoa_don_no or [])
+    if not (co_kho or khach or ncc or hang or no):
         raise ValueError("không có dữ liệu nào để lập báo cáo")
 
     chua_kiem = list(chua_kiem_them or [])
@@ -162,7 +164,7 @@ def lap_bao_cao(
     if khach or ncc:
         kq = rcv.audit_partners(khach, ncc)
         cac_phan.append(("Công nợ", kq["findings"]))
-        chua_kiem += [f"Công nợ: {x}" for x in kq["summary"]["không_phân_tích_được"]]
+        chua_kiem += [f"Công nợ: {x}" for x in kq["summary"]["không_phân_tích_được"] if not (no and x.startswith("Tuổi nợ"))]
         for khoa, nhom, chua, tong in (("phai_thu", khach, "khách_chưa_có_số_dư", "tổng_phải_thu"),
                                        ("phai_tra", ncc, "nhà_cung_cấp_chưa_có_số_dư", "tổng_phải_trả")):
             # Không ai có số dư thì tổng của receivables là 0: ở đây phải là "chưa biết".
@@ -178,6 +180,21 @@ def lap_bao_cao(
         chua_kiem.append("Công nợ phải thu: không có danh sách khách hàng.")
     if not ncc:
         chua_kiem.append("Công nợ phải trả: không có danh sách nhà cung cấp.")
+
+    tuoi: Optional[dict[str, Any]] = None
+    if no:
+        tuoi = rcv.tuoi_no(no, ngay)
+        tom_tat["no_qua_han"] = tuoi["qua_han"]
+        if tuoi["qua_han"] is not None and not tuoi["day_du"]:
+            mot_phan.append("no_qua_han")
+        for dem_no, loi in ((tuoi["chua_ro_so_tien"], "hoá đơn không rõ còn nợ bao nhiêu, không cộng vào tuổi nợ"),
+                        (tuoi["nhom"][rcv.CHUA_RO_HAN]["so_khoan"], "hoá đơn còn nợ mà không rõ hạn, không biết đã quá hạn chưa"),
+                        (tuoi["hoa_don_lap"], "số hoá đơn xuất hiện nhiều lần, có thể đang cộng hai lần"),
+                        (tuoi["lech_so_con_lai"], "hoá đơn có số còn lại khác giá trị trừ đã thu; báo cáo dùng số còn lại")):
+            if dem_no:
+                chua_kiem.append(f"Tuổi nợ: {dem_no} {loi}.")
+    else:
+        chua_kiem.append("Tuổi nợ: không có bảng công nợ chi tiết theo hoá đơn.")
 
     if not hang:
         if not any(x.startswith(("Thuế suất:", "Tệp danh mục hàng:")) for x in chua_kiem):
@@ -205,7 +222,7 @@ def lap_bao_cao(
         ["Giá trị tồn kho cuối kỳ", so("ton_kho_cuoi_ky")],
         ["Tiền đọng ở hàng không xuất và bán chậm", so("tien_dong_trong_kho")],
         ["Khách đang nợ", so("phai_thu")],
-        ["Trong đó đã quá hạn", CHUA_BIET],
+        ["Hoá đơn khách nợ đã quá hạn", so("no_qua_han")],
         ["Đang nợ nhà cung cấp", so("phai_tra")],
     ]))
 
@@ -221,6 +238,23 @@ def lap_bao_cao(
             khoi.append(("p", "Không mã nào đứng im hay bán chậm trong kỳ."))
         else:
             khoi.append(("p", "Chưa kiểm đủ để nói có hay không; xem mục Chưa kiểm được."))
+
+    if tuoi is not None:
+        khoi.append(("h2", "Tuổi nợ phải thu"))
+        khoi.append(("p", "Tính từ bảng công nợ chi tiết; có thể không khớp số dư ở danh sách khách hàng, khi đó đối chiếu hai bảng."))
+        khoi.append(("bang", ["Nhóm", "Số hoá đơn", "Còn nợ"],
+                     [[ten, str(n["so_khoan"]), _dong(n["tien"])] for ten, n in tuoi["nhom"].items() if n["so_khoan"]]
+                     or [["Không khoản nào còn nợ tính được", "0", CHUA_BIET]]))
+        qh = tuoi["chi_tiet_qua_han"]
+        if qh:
+            khoi.append(("h3", "Hoá đơn quá hạn, trễ nhất xếp trước"))
+            khoi.append(("bang", ["Khách", "Hoá đơn", "Hạn", "Quá (ngày)", "Còn nợ"],
+                         [[" ".join(dict.fromkeys(x for x in (q["code"], q["name"]) if x)), q["invoice"],
+                           q["han"].strftime("%d/%m/%Y"), str(q["tre"]), _dong(q["con"])] for q in qh[:TOI_DA_PHAT_HIEN]]))
+            if len(qh) > TOI_DA_PHAT_HIEN:
+                khoi.append(("p", f"Còn {len(qh) - TOI_DA_PHAT_HIEN} hoá đơn quá hạn không in ở đây."))
+        if tuoi["du_chua_can_tru"]:
+            khoi.append(("p", f"Khách trả thừa chưa cấn trừ: {_dong(tuoi['du_chua_can_tru'])} (không trừ vào nợ ở trên)."))
 
     for ten, fs in cac_phan:
         khoi.append(("h2", ten))
