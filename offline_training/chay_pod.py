@@ -1,0 +1,673 @@
+"""
+offline_training/chay_pod.py — chạy Brain, hai vLLM và Redis trong MỘT container trên pod RunPod (#325).
+
+Pod RunPod không chạy `docker compose` và không chạy Docker bên trong pod GPU (#315, chốt 05/12/2026: hướng B).
+Tệp này thay compose trên pod, nhưng KHÔNG chép số nào của compose: nó đọc thẳng `deploy/docker-compose.yml`
+(lệnh, biến môi trường, volume, healthcheck, depends_on) và `deploy/Dockerfile` (CMD, WORKDIR, USER của Brain),
+rồi chạy mỗi service thành một tiến trình. Số vLLM (`0.43`, `14336`, `0.44`, `8192`) và danh sách biến của Brain
+vì vậy chỉ sống ở compose (R4): sửa compose là pod đổi theo, không có bản thứ hai để trôi.
+
+    python offline_training/chay_pod.py ke-hoach --env-file .env --du-lieu /tmp/x --profile vision --bo tunnel
+    python offline_training/chay_pod.py chay     --env-file .env --du-lieu /workspace/anser --profile vision \\
+           --bo tunnel --brain-venv /opt/brain --bat-buoc-manifest vllm-vision
+    python offline_training/chay_pod.py anh-vllm      # ảnh vLLM của compose, cho docker build --build-arg
+
+`ke-hoach` chỉ in kế hoạch (lệnh, thư mục, TÊN biến, volume), không in giá trị biến: .env chứa token.
+
+Dịch ngữ nghĩa compose sang một container:
+- Biến: nội suy `${X}`, `${X:-mặc định}`, `${X:?lỗi}`, `${X:+khác}`, `$$` như compose; nguồn là tệp env rồi tới
+  biến môi trường của tiến trình (cái sau thắng, như compose). Tên biến xuất hiện trong `${...}` của compose là
+  không gian tên của `.env`: KHÔNG truyền thẳng cho tiến trình con, chỉ tới nơi compose khai, như container.
+- Mạng: mọi service chung một mạng. `://<tên service>:` trong giá trị biến đổi thành `://127.0.0.1:`, nên
+  `VLLM_BASE_URL` vẫn là host nội bộ và qua `serving.kiem_url_noi_bo` mà không nới phép kiểm đó.
+- Volume: `nguồn:đích` thành liên kết tượng trưng `đích -> nguồn`. Volume có tên nằm ở `--du-lieu/<tên>`
+  (ổ mạng của pod, còn sau khi tắt bật). `:ro` KHÔNG được ép (liên kết không có chế độ chỉ đọc).
+- `restart` khác `no`: tiến trình chết thì bật lại, chờ giãn dần 1, 2, 4... tới 60 giây.
+- `depends_on` với `service_healthy`: chờ healthcheck của service kia đạt rồi mới bật.
+- Bỏ qua: `ports` (chung mạng), `shm_size`, `deploy.resources` (pod có sẵn GPU), `container_name`.
+
+Trọng số không nằm trong ảnh (#325 mục 3): đọc từ ổ đĩa pod qua volume. `--bat-buoc-manifest <service>` bắt
+thư mục trọng số cục bộ của service đó có `MANIFEST.sha256` và khớp từng tệp (#271), trước khi bật bất kỳ gì.
+
+Chỉ thư viện chuẩn + PyYAML. Cách chạy, bật, tắt: deploy/README.md §9.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional, Sequence
+
+import yaml
+
+GOC = Path(__file__).resolve().parent.parent
+if str(GOC) not in sys.path:
+    sys.path.insert(0, str(GOC))
+
+from offline_training.kiem_manifest import TEN_MANIFEST, kiem_manifest  # noqa: E402
+
+COMPOSE = GOC / "deploy" / "docker-compose.yml"
+DOCKERFILE_BRAIN = GOC / "deploy" / "Dockerfile"
+
+DUNG_TOI_DA_S = 10.0          # như stop_grace_period mặc định của compose
+CHO_KHOI_LAI_TOI_DA_S = 60.0
+CHAY_ON_DINH_S = 60.0         # chạy lâu hơn ngần này thì coi như khoẻ, đặt lại thời gian chờ bật lại
+BAO_CHUA_KHOE_MOI_S = 60.0
+
+
+class CauHinhPodSai(Exception):
+    """Cấu hình không dựng được: báo to và dừng, không chạy một nửa."""
+
+
+@dataclass(frozen=True)
+class CachChay:
+    """Thứ compose lấy từ ảnh mà compose không ghi: ENTRYPOINT và WORKDIR."""
+    entrypoint: tuple[str, ...]
+    cwd: str
+
+
+# ENTRYPOINT và WORKDIR của từng ảnh, theo Dockerfile của chính ảnh đó. Ảnh không có ở đây thì không chạy được
+# trên pod: báo lỗi, không đoán.
+ANH_DA_BIET: dict[str, CachChay] = {
+    # vllm-project/vllm docker/Dockerfile @ v0.11.2, stage vllm-openai: ENTRYPOINT ["vllm", "serve"],
+    # WORKDIR /vllm-workspace (tra 07/12/2026).
+    "vllm/vllm-openai": CachChay(("vllm", "serve"), "/vllm-workspace"),
+    # Ảnh redis chính thức: WORKDIR /data. ENTRYPOINT docker-entrypoint.sh chỉ hạ quyền rồi exec lệnh.
+    # Trên pod, redis-server lấy từ apt của Ubuntu (deploy/Dockerfile.pod), xem README §9 về bản 6 và 7.
+    "redis": CachChay((), "/data"),
+}
+
+
+@dataclass(frozen=True)
+class KiemKhoe:
+    lenh: tuple[str, ...]
+    moi_s: float
+    het_gio_s: float
+    so_lan: int
+    cho_dau_s: float
+
+
+@dataclass(frozen=True)
+class Gan:
+    nguon: Path          # trên pod
+    dich: str            # đường dẫn trong container theo compose
+    co_ten: bool         # volume có tên (tạo nếu thiếu) hay bind
+    chi_doc: bool
+
+
+@dataclass
+class DichVu:
+    ten: str
+    argv: list[str]
+    env: dict[str, str]
+    cwd: str
+    user: Optional[str]
+    gan: list[Gan]
+    kiem_khoe: Optional[KiemKhoe]
+    phu_thuoc: dict[str, str]
+    khoi_lai: bool
+    anh: str = ""
+    bien_khai: list[str] = field(default_factory=list)   # tên biến compose khai cho service này
+
+
+# ---------------------------------------------------------------------------
+# Biến: tệp env và nội suy kiểu compose
+# ---------------------------------------------------------------------------
+
+_MAU_NOI_SUY = re.compile(
+    r"\$\$|\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?+])([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)"
+)
+
+
+def doc_tep_env(p: Path) -> dict[str, str]:
+    """Đọc tệp env kiểu compose: `KHOA=GIA_TRI`, bỏ dòng trống và chú thích, bỏ cặp nháy bao ngoài."""
+    ra: dict[str, str] = {}
+    for so, dong in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        s = dong.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("export "):
+            s = s[len("export "):].lstrip()
+        if "=" not in s:
+            raise CauHinhPodSai(f"{p.name} dòng {so}: thiếu dấu '=' ")
+        k, v = s.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+            v = v[1:-1]
+        elif " #" in v:
+            v = v.split(" #", 1)[0].rstrip()
+        ra[k] = v
+    return ra
+
+
+def noi_suy(s: str, nguon: Mapping[str, str]) -> str:
+    def thay(m: re.Match[str]) -> str:
+        if m.group(0) == "$$":
+            return "$"
+        ten = m.group(1) or m.group(4)
+        toan_tu, khac = m.group(2), m.group(3) or ""
+        v = nguon.get(ten)
+        if toan_tu == ":-":
+            return v if v else khac
+        if toan_tu == "-":
+            return v if v is not None else khac
+        if toan_tu == ":?":
+            if not v:
+                raise CauHinhPodSai(f"thiếu {ten}: {khac}")
+            return v
+        if toan_tu == "?":
+            if v is None:
+                raise CauHinhPodSai(f"thiếu {ten}: {khac}")
+            return v
+        if toan_tu == ":+":
+            return khac if v else ""
+        if toan_tu == "+":
+            return khac if v is not None else ""
+        return v or ""
+
+    return _MAU_NOI_SUY.sub(thay, s)
+
+
+def _noi_suy_sau(x: Any, nguon: Mapping[str, str]) -> Any:
+    if isinstance(x, str):
+        return noi_suy(x, nguon)
+    if isinstance(x, list):
+        return [_noi_suy_sau(v, nguon) for v in x]
+    if isinstance(x, dict):
+        return {k: _noi_suy_sau(v, nguon) for k, v in x.items()}
+    return x
+
+
+def ten_bien_compose(van_ban: str) -> set[str]:
+    """Tên biến compose thay thế vào: không gian tên của `.env`, không phải của tiến trình."""
+    return set(re.findall(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)", van_ban))
+
+
+# ---------------------------------------------------------------------------
+# Dockerfile của Brain
+# ---------------------------------------------------------------------------
+
+def doc_dockerfile(p: Path) -> dict[str, Any]:
+    """CMD, WORKDIR, USER cuối cùng của một Dockerfile một stage."""
+    van_ban = re.sub(r"\\\n", " ", p.read_text(encoding="utf-8"))
+    ra: dict[str, Any] = {"cmd": None, "workdir": "/", "user": None}
+    for dong in van_ban.splitlines():
+        s = dong.strip()
+        if s.startswith("CMD "):
+            ra["cmd"] = json.loads(s[4:])
+        elif s.startswith("WORKDIR "):
+            ra["workdir"] = s[8:].strip()
+        elif s.startswith("USER "):
+            ra["user"] = s[5:].strip()
+    if not ra["cmd"]:
+        raise CauHinhPodSai(f"{p} không có CMD dạng JSON")
+    return ra
+
+
+# ---------------------------------------------------------------------------
+# Từ compose ra danh sách dịch vụ
+# ---------------------------------------------------------------------------
+
+def _giay(s: Any, mac_dinh: float) -> float:
+    if s is None:
+        return mac_dinh
+    tong, con = 0.0, str(s).strip()
+    for so, dv in re.findall(r"(\d+(?:\.\d+)?)(ms|s|m|h)", con):
+        tong += float(so) * {"ms": 0.001, "s": 1, "m": 60, "h": 3600}[dv]
+    if not tong and con not in ("0", "0s"):
+        raise CauHinhPodSai(f"không hiểu khoảng thời gian {s!r}")
+    return tong
+
+
+def _kiem_khoe(hc: Optional[Mapping[str, Any]]) -> Optional[KiemKhoe]:
+    if not hc or hc.get("disable"):
+        return None
+    test = hc.get("test")
+    if isinstance(test, str):
+        lenh: tuple[str, ...] = ("/bin/sh", "-c", test)
+    elif test and test[0] == "CMD-SHELL":
+        lenh = ("/bin/sh", "-c", test[1])
+    elif test and test[0] == "CMD":
+        lenh = tuple(test[1:])
+    else:
+        return None
+    return KiemKhoe(lenh, _giay(hc.get("interval"), 30), _giay(hc.get("timeout"), 30),
+                    int(hc.get("retries", 3)), _giay(hc.get("start_period"), 0))
+
+
+# `nguồn:đích[:chế độ]`; nguồn có thể mang ký tự ổ đĩa Windows (`C:\...`) khi chạy test trên máy dev.
+_MAU_VOLUME = re.compile(r"^((?:[A-Za-z]:[\\/])?[^:]+):([^:]+)(?::([^:]+))?$")
+
+
+def _gan(dv: Mapping[str, Any], thu_muc_compose: Path, du_lieu: Path) -> list[Gan]:
+    ra = []
+    for v in dv.get("volumes") or []:
+        if not isinstance(v, str):
+            raise CauHinhPodSai(f"volume dạng dài chưa hỗ trợ: {v!r}")
+        m = _MAU_VOLUME.match(v)
+        if not m:
+            raise CauHinhPodSai(f"volume không hiểu: {v!r}")
+        nguon, dich, che_do = m.group(1), m.group(2), m.group(3) or ""
+        chi_doc = "ro" in che_do.split(",")
+        co_ten = not (nguon.startswith((".", "/", "~")) or Path(nguon).is_absolute())
+        if co_ten:
+            p = du_lieu / nguon
+        elif Path(nguon).is_absolute() or nguon.startswith("/"):
+            p = Path(nguon)
+        else:
+            p = (thu_muc_compose / nguon).resolve()
+        ra.append(Gan(p, dich, co_ten, chi_doc))
+    return ra
+
+
+def _doi_host_noi_bo(gia_tri: str, ten_dich_vu: Sequence[str]) -> str:
+    for t in ten_dich_vu:
+        gia_tri = re.sub(rf"://{re.escape(t)}(?=[:/]|$)", "://127.0.0.1", gia_tri)
+    return gia_tri
+
+
+def _env_dich_vu(dv: Mapping[str, Any], nguon: Mapping[str, str]) -> dict[str, str]:
+    env = dv.get("environment") or {}
+    if isinstance(env, list):
+        d: dict[str, Optional[str]] = {}
+        for muc in env:
+            k, _, v = str(muc).partition("=")
+            d[k] = v if "=" in str(muc) else None
+        env = d
+    return {k: (nguon.get(k, "") if v is None else str(v)) for k, v in env.items()}
+
+
+def _thu_tu(chon: list[str], phu_thuoc: Mapping[str, Mapping[str, str]]) -> list[str]:
+    da: set[str] = set()
+    ra: list[str] = []
+    while len(ra) < len(chon):
+        tien = [t for t in chon if t not in da and all(p in da for p in phu_thuoc[t])]
+        # Service không phải chờ ai khoẻ thì bật trước: Redis không đứng chờ vLLM nạp trọng số vài phút.
+        tien.sort(key=lambda t: sum(c == "service_healthy" for c in phu_thuoc[t].values()))
+        if not tien:
+            raise CauHinhPodSai(f"depends_on vòng tròn giữa {sorted(set(chon) - da)}")
+        ra.append(tien[0])
+        da.add(tien[0])
+    return ra
+
+
+def ke_hoach(
+    *,
+    env_file: Optional[Path],
+    du_lieu: Path,
+    profiles: Sequence[str] = (),
+    bo: Sequence[str] = (),
+    brain_venv: Optional[Path] = None,
+    compose: Path = COMPOSE,
+    dockerfile_brain: Path = DOCKERFILE_BRAIN,
+    moi_truong: Optional[Mapping[str, str]] = None,
+) -> list[DichVu]:
+    """Dựng danh sách dịch vụ theo thứ tự bật. Không chạy gì, không đụng đĩa."""
+    moi_truong = dict(os.environ if moi_truong is None else moi_truong)
+    van_ban = compose.read_text(encoding="utf-8")
+    cau_hinh = yaml.safe_load(van_ban)
+    dich_vu: dict[str, dict[str, Any]] = cau_hinh["services"]
+    nguon = {**(doc_tep_env(env_file) if env_file else {}), **moi_truong}
+    khong_gian_env = ten_bien_compose(van_ban)
+
+    for t in [*bo]:
+        if t not in dich_vu:
+            raise CauHinhPodSai(f"--bo {t}: compose không có service này")
+    co_profile = {p for dv in dich_vu.values() for p in dv.get("profiles") or []}
+    for p in profiles:
+        if p not in co_profile:
+            raise CauHinhPodSai(f"--profile {p}: compose không có profile này")
+
+    chon = [t for t, dv in dich_vu.items()
+            if t not in bo and (not dv.get("profiles") or set(dv["profiles"]) & set(profiles))]
+
+    phu_thuoc: dict[str, dict[str, str]] = {}
+    for t in chon:
+        dep = dich_vu[t].get("depends_on") or {}
+        if isinstance(dep, list):
+            dep = {d: {"condition": "service_started"} for d in dep}
+        phu_thuoc[t] = {d: (c or {}).get("condition", "service_started") for d, c in dep.items()}
+        for d in phu_thuoc[t]:
+            if d not in chon:
+                raise CauHinhPodSai(f"{t} cần {d}, nhưng {d} bị bỏ (--bo hoặc thiếu --profile)")
+
+    dockerfile = doc_dockerfile(dockerfile_brain)
+    nen = {k: v for k, v in moi_truong.items() if k not in khong_gian_env}
+    ra = []
+    for t in _thu_tu(chon, phu_thuoc):
+        dv = _noi_suy_sau(dich_vu[t], nguon)
+        env = {k: _doi_host_noi_bo(v, list(dich_vu)) for k, v in _env_dich_vu(dv, nguon).items()}
+        lenh = dv.get("command")
+        if isinstance(lenh, str):
+            lenh = shlex.split(lenh)
+        user = None
+        if "build" in dv:
+            if Path(dv["build"].get("dockerfile", "")).name != dockerfile_brain.name:
+                raise CauHinhPodSai(f"{t}: build từ Dockerfile khác {dockerfile_brain.name}, chưa hỗ trợ")
+            dau: list[str] = list(dv.get("entrypoint") or [])
+            argv = dau + list(lenh or dockerfile["cmd"])
+            cwd, user, anh = dockerfile["workdir"], dockerfile["user"], "build"
+            duong = [str(brain_venv / "bin")] if brain_venv else []
+            env_tt = {**nen, **env}
+            env_tt["PATH"] = os.pathsep.join([*duong, nen.get("PATH", "")]).strip(os.pathsep)
+        else:
+            anh = dv["image"]
+            ten_anh = anh.rsplit(":", 1)[0] if ":" in anh.split("/")[-1] else anh
+            cach = ANH_DA_BIET.get(ten_anh)
+            if cach is None:
+                raise CauHinhPodSai(f"{t}: chưa biết cách chạy ảnh {anh} trên pod; bỏ bằng --bo {t} hoặc thêm vào ANH_DA_BIET")
+            dau = list(dv.get("entrypoint") or cach.entrypoint)
+            argv = dau + list(lenh or [])
+            cwd = cach.cwd
+            env_tt = {**nen, **env}
+        ra.append(DichVu(
+            ten=t, argv=[str(a) for a in argv], env=env_tt, cwd=cwd, user=user,
+            gan=_gan(dv, compose.parent, du_lieu), kiem_khoe=_kiem_khoe(dv.get("healthcheck")),
+            phu_thuoc=phu_thuoc[t], khoi_lai=str(dv.get("restart", "no")) != "no", anh=anh,
+            bien_khai=sorted(env),
+        ))
+    _kiem_gan_khong_xung_dot(ra)
+    return ra
+
+
+def _kiem_gan_khong_xung_dot(ds: Sequence[DichVu]) -> None:
+    theo_dich: dict[str, Path] = {}
+    for dv in ds:
+        for g in dv.gan:
+            cu = theo_dich.setdefault(g.dich, g.nguon)
+            if cu != g.nguon:
+                raise CauHinhPodSai(f"hai service gắn {g.dich} vào hai nơi khác nhau ({cu} và {g.nguon}); một container chỉ có một")
+
+
+def anh_vllm(compose: Path = COMPOSE) -> str:
+    anh = {dv["image"] for dv in yaml.safe_load(compose.read_text(encoding="utf-8"))["services"].values()
+           if str(dv.get("image", "")).startswith("vllm/")}
+    if len(anh) != 1:
+        raise CauHinhPodSai(f"compose phải dùng đúng MỘT ảnh vLLM, đang có {sorted(anh)}")
+    return anh.pop()
+
+
+# ---------------------------------------------------------------------------
+# Chuẩn bị đĩa: volume và manifest
+# ---------------------------------------------------------------------------
+
+def _thu_muc_trong_so(dv: DichVu) -> list[Path]:
+    """Thư mục trọng số cục bộ trong lệnh vLLM: đối số nằm dưới một điểm gắn, đổi sang đường dẫn trên pod."""
+    to = []
+    for a in dv.argv:
+        to += shlex.split(a) if " " in a else [a]
+    ra = []
+    for tk in to:
+        gt = tk.split("=", 1)[1] if tk.startswith("--model=") else tk
+        for g in dv.gan:
+            goc = g.dich.rstrip("/") + "/"
+            if gt.startswith(goc) and len(gt) > len(goc):
+                ra.append(g.nguon / gt[len(goc):])
+    return ra
+
+
+def kiem_manifest_bat_buoc(ds: Sequence[DichVu], bat_buoc: Sequence[str]) -> None:
+    theo_ten = {d.ten: d for d in ds}
+    for t in bat_buoc:
+        if t not in theo_ten:
+            raise CauHinhPodSai(f"--bat-buoc-manifest {t}: service không chạy trong kế hoạch này")
+        thu_muc = _thu_muc_trong_so(theo_ten[t])
+        if not thu_muc:
+            raise CauHinhPodSai(f"{t}: không thấy thư mục trọng số cục bộ trong lệnh (model tải từ Hub thì không có MANIFEST)")
+        for p in thu_muc:
+            if not (p / TEN_MANIFEST).is_file():
+                raise CauHinhPodSai(f"{t}: {p} thiếu {TEN_MANIFEST} (#271)")
+            loi = kiem_manifest(p)
+            if loi:
+                raise CauHinhPodSai(f"{t}: trọng số lệch {TEN_MANIFEST}: {', '.join(loi)}")
+
+
+def dung_gan(ds: Sequence[DichVu], goc_he_thong: Path = Path("/"), doi_chu: bool = True) -> list[str]:
+    """Tạo `đích -> nguồn` cho mọi volume. Trả về nhật ký từng việc đã làm."""
+    nhat_ky = []
+    da: set[str] = set()
+    for dv in ds:
+        for g in dv.gan:
+            if g.dich in da:
+                continue
+            da.add(g.dich)
+            if not g.nguon.exists():
+                g.nguon.mkdir(parents=True)
+                nhat_ky.append(f"tạo {g.nguon}" + ("" if g.co_ten else " (bind chưa có, tạo rỗng như docker)"))
+                if doi_chu and g.co_ten and dv.user and not g.chi_doc:
+                    _doi_chu(g.nguon, dv.user)
+            dich = goc_he_thong / g.dich.lstrip("/")
+            if dich.is_symlink():
+                if dich.resolve() == g.nguon.resolve():
+                    continue
+                dich.unlink()
+            elif dich.exists():
+                if dich.resolve() == g.nguon.resolve():
+                    continue
+                if dich.is_dir() and not any(dich.iterdir()):
+                    dich.rmdir()
+                else:
+                    raise CauHinhPodSai(f"{dich} đã có dữ liệu, không thay bằng liên kết tới {g.nguon}")
+            dich.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(g.nguon, dich, target_is_directory=True)
+            nhat_ky.append(f"{g.dich} -> {g.nguon}" + (" (compose ghi :ro, pod không ép)" if g.chi_doc else ""))
+    return nhat_ky
+
+
+def _doi_chu(p: Path, user: str) -> None:
+    """Giao volume mới cho người chạy service (Brain chạy bằng `anser`, như deploy/Dockerfile). Chỉ Linux, chỉ khi là root."""
+    if sys.platform == "win32" or os.geteuid() != 0:
+        return
+    import pwd
+    try:
+        u = pwd.getpwnam(user)
+    except KeyError:
+        return
+    os.chown(p, u.pw_uid, u.pw_gid)
+
+
+# ---------------------------------------------------------------------------
+# Giám sát tiến trình
+# ---------------------------------------------------------------------------
+
+@dataclass
+class _DangChay:
+    dv: DichVu
+    proc: Any
+    bat_luc: float
+    lan_hong: int = 0
+    doc: Optional[threading.Thread] = field(default=None, repr=False)
+
+
+class GiamSat:
+    def __init__(
+        self,
+        ds: Sequence[DichVu],
+        *,
+        in_ra: Callable[[str], None] = print,
+        dong_ho: Callable[[], float] = time.monotonic,
+        ngu: Callable[[float], None] = time.sleep,
+        chay_lenh: Callable[..., Any] = subprocess.run,
+    ) -> None:
+        self.ds = list(ds)
+        self.in_ra = in_ra
+        self.dong_ho = dong_ho
+        self.ngu = ngu
+        self.chay_lenh = chay_lenh
+        self.dung = threading.Event()
+        self.dang: dict[str, _DangChay] = {}
+        self._khoa_in = threading.Lock()
+
+    def _ghi(self, ten: str, s: str) -> None:
+        with self._khoa_in:
+            self.in_ra(f"[{ten}] {s}")
+
+    def _bat(self, dv: DichVu, lan_hong: int = 0) -> None:
+        kw: dict[str, Any] = {}
+        if dv.user and hasattr(os, "geteuid") and os.geteuid() == 0:
+            kw["user"] = dv.user
+        cwd = dv.cwd if Path(dv.cwd).is_dir() else None
+        proc = subprocess.Popen(
+            dv.argv, env=dv.env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1, **kw,
+        )
+        dc = _DangChay(dv, proc, self.dong_ho(), lan_hong)
+        dc.doc = threading.Thread(target=self._doc_dau_ra, args=(dv.ten, proc), daemon=True)
+        dc.doc.start()
+        self.dang[dv.ten] = dc
+        self._ghi("chay_pod", f"bật {dv.ten} (pid {proc.pid})")
+
+    def _doc_dau_ra(self, ten: str, proc: Any) -> None:
+        for dong in proc.stdout:
+            self._ghi(ten, dong.rstrip("\n"))
+
+    def _khoe(self, dv: DichVu) -> bool:
+        kk = dv.kiem_khoe
+        if kk is None:
+            return True
+        cwd = dv.cwd if Path(dv.cwd).is_dir() else None
+        try:
+            r = self.chay_lenh(list(kk.lenh), env=dv.env, cwd=cwd, timeout=kk.het_gio_s,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (subprocess.TimeoutExpired, OSError):
+            return False
+        return r.returncode == 0
+
+    def cho_khoe(self, ten: str) -> bool:
+        dv = self.dang[ten].dv
+        t0 = self.dong_ho()
+        bao_luc = t0 + BAO_CHUA_KHOE_MOI_S
+        while not self.dung.is_set():
+            if self._khoe(dv):
+                self._ghi("chay_pod", f"{ten} khoẻ sau {self.dong_ho() - t0:.0f} giây")
+                return True
+            self.kiem_tien_trinh()
+            if self.dong_ho() >= bao_luc:
+                self._ghi("chay_pod", f"{ten} chưa khoẻ sau {self.dong_ho() - t0:.0f} giây, vẫn chờ")
+                bao_luc += BAO_CHUA_KHOE_MOI_S
+            self.ngu(dv.kiem_khoe.moi_s if dv.kiem_khoe else 1.0)
+        return False
+
+    def kiem_tien_trinh(self) -> None:
+        for ten, dc in list(self.dang.items()):
+            ma = dc.proc.poll()
+            if ma is None or self.dung.is_set():
+                continue
+            if not dc.dv.khoi_lai:
+                self._ghi("chay_pod", f"{ten} thoát mã {ma}, không bật lại (restart: no)")
+                del self.dang[ten]
+                continue
+            lan = 0 if self.dong_ho() - dc.bat_luc >= CHAY_ON_DINH_S else dc.lan_hong + 1
+            cho = min(CHO_KHOI_LAI_TOI_DA_S, 2.0 ** max(lan - 1, 0)) if lan else 1.0
+            self._ghi("chay_pod", f"{ten} thoát mã {ma}, bật lại sau {cho:.0f} giây")
+            self.ngu(cho)
+            if not self.dung.is_set():
+                self._bat(dc.dv, lan)
+
+    def chay(self, vong_lap: Optional[int] = None) -> int:
+        for dv in self.ds:
+            for dep, dk in dv.phu_thuoc.items():
+                if dk == "service_healthy" and not self.cho_khoe(dep):
+                    self.tat_het()
+                    return 0
+            if self.dung.is_set():
+                break
+            self._bat(dv)
+        n = 0
+        while not self.dung.is_set() and (vong_lap is None or n < vong_lap):
+            self.kiem_tien_trinh()
+            self.ngu(1.0)
+            n += 1
+        self.tat_het()
+        return 0
+
+    def tat_het(self) -> None:
+        self.dung.set()
+        for dv in reversed(self.ds):
+            dc = self.dang.pop(dv.ten, None)
+            if dc is None or dc.proc.poll() is not None:
+                continue
+            self._ghi("chay_pod", f"tắt {dv.ten}")
+            dc.proc.terminate()
+            try:
+                dc.proc.wait(timeout=DUNG_TOI_DA_S)
+            except subprocess.TimeoutExpired:
+                self._ghi("chay_pod", f"{dv.ten} không tắt sau {DUNG_TOI_DA_S:.0f} giây, giết")
+                dc.proc.kill()
+                dc.proc.wait()
+
+
+# ---------------------------------------------------------------------------
+# Dòng lệnh
+# ---------------------------------------------------------------------------
+
+def in_ke_hoach(ds: Sequence[DichVu]) -> str:
+    dong = []
+    for dv in ds:
+        dong.append(f"== {dv.ten}  ({dv.anh})")
+        dong.append(f"   lệnh: {shlex.join(dv.argv)}")
+        dong.append(f"   thư mục: {dv.cwd}" + (f"   người chạy: {dv.user}" if dv.user else ""))
+        dong.append(f"   biến (chỉ tên): {', '.join(dv.bien_khai) or '(không)'}")
+        for g in dv.gan:
+            dong.append(f"   gắn: {g.dich} -> {g.nguon}" + (" (ro, không ép)" if g.chi_doc else ""))
+        if dv.phu_thuoc:
+            dong.append(f"   chờ: {', '.join(f'{k} ({v})' for k, v in dv.phu_thuoc.items())}")
+        if dv.kiem_khoe:
+            dong.append(f"   kiểm khoẻ: {shlex.join(dv.kiem_khoe.lenh)} mỗi {dv.kiem_khoe.moi_s:.0f}s")
+    return "\n".join(dong)
+
+
+def _tham_so(argv: Optional[Sequence[str]]) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
+    sub = ap.add_subparsers(dest="lenh", required=True)
+    for ten in ("ke-hoach", "chay"):
+        s = sub.add_parser(ten)
+        s.add_argument("--env-file", type=Path)
+        s.add_argument("--du-lieu", type=Path, required=True, help="nơi đặt volume có tên (ổ mạng của pod)")
+        s.add_argument("--profile", action="append", default=[])
+        s.add_argument("--bo", action="append", default=[], help="service không chạy trên pod")
+        s.add_argument("--brain-venv", type=Path)
+        s.add_argument("--bat-buoc-manifest", action="append", default=[])
+    sub.add_parser("anh-vllm")
+    return ap.parse_args(argv)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    a = _tham_so(argv)
+    try:
+        if a.lenh == "anh-vllm":
+            print(anh_vllm())
+            return 0
+        ds = ke_hoach(env_file=a.env_file, du_lieu=a.du_lieu, profiles=a.profile, bo=a.bo, brain_venv=a.brain_venv)
+        if a.lenh == "ke-hoach":
+            print(in_ke_hoach(ds))
+            return 0
+        kiem_manifest_bat_buoc(ds, a.bat_buoc_manifest)
+        for d in dung_gan(ds):
+            print(f"[chay_pod] {d}")
+    except CauHinhPodSai as e:
+        print(f"[chay_pod] LỖI CẤU HÌNH: {e}", file=sys.stderr)
+        return 2
+
+    gs = GiamSat(ds)
+
+    def _nhan_tin_hieu(so: int, _khung: Any) -> None:
+        print(f"[chay_pod] nhận tín hiệu {so}, tắt mọi service", flush=True)
+        gs.dung.set()
+
+    for tin_hieu in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(tin_hieu, _nhan_tin_hieu)
+    return gs.chay()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
