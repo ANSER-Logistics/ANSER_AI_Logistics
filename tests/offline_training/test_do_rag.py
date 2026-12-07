@@ -320,3 +320,71 @@ def test_cli_do_rag_mock_va_ablation_xuat_json(tmp_path, capsys):
         assert d["nhom"] == dr.NHOM_TU_NHIEN
         assert d["grounding_checked"] <= d["grounding_doi_tuong"]
         assert "grounding_ok" in d and "nhom_khac" in d
+
+
+def test_duong_mac_dinh_cua_bo_do_khop_kb_search(tmp_path):
+    """Bộ đo chép lại các bước của `KnowledgeBase.search`; ai đổi `search` mà không đổi bộ đo thì test này đỏ (R4)."""
+    kb, cau = _kho_nho(tmp_path)
+    cau_hoi = [cau[i] for i in range(0, 30, 3)] + ["Chính sách thưởng doanh số quý 4 quy định thế nào?"]
+    for q in cau_hoi:
+        that = kb.search("ws_test", q, top_k=3)
+        cua_do = [p for p in dr.truy_hoi_ung_vien(kb, "ws_test", q, n_dense=10, n_bm25=5, tong_doan_kha_dung=30)
+                  if p.score >= dr.RELEVANCE_THRESHOLD][:3]
+        assert [(p.text, p.score) for p in cua_do] == [(p.text, p.score) for p in that], q
+
+
+def test_dap_an_khong_nam_tron_trong_doan_nao_thi_loai_va_dem(tmp_path):
+    kb, cau = _kho_nho(tmp_path)
+    cat_doi = _cau_tu_nhien(0, cau[0], "")
+    cat_doi["doan_chuan"] = cau[0] + " " + cau[1]      # trải qua hai văn bản: không đoạn nào chứa trọn
+    kq = dr.danh_gia_cau_hinh(kb, "ws_test", [cat_doi, _cau_tu_nhien(2, cau[2], "")])
+    assert kq.n_cau_khong_the_trung == 1 and kq.n_cau_co_tai_lieu == 1
+    assert kq.recall_20 == 1.0, "câu không thể trúng không được tính là trượt"
+
+
+def test_tat_reranker_thi_chi_so_tu_choi_va_duong_cong_la_null(tmp_path):
+    kb, cau = _kho_nho(tmp_path)
+    bo = [_cau_tu_nhien(0, cau[0], cau[0]), _cau_ngoai_kho(1)]
+    kq = dr.danh_gia_cau_hinh(kb, "ws_test", bo, dung_reranker=False)
+    assert kq.refusal_precision is None and kq.refusal_recall is None and kq.false_refusal_rate is None
+    assert kq.duong_cong_nguong == []
+    assert dr.ket_qua_ra_json([kq])[0]["refusal_recall"] is None
+    dr.in_bao_cao([kq], bo, tmp_path)       # đường in không được vỡ vì None / đường cong rỗng
+
+
+def test_tat_bm25_van_lay_du_15_va_20_ung_vien(tmp_path, monkeypatch):
+    kb, cau = _kho_nho(tmp_path)
+    sau: list[int] = []
+    that = dr.truy_hoi_ung_vien
+
+    def ghi(*a, **kw):
+        sau.append(kw["n_dense"] + (kw["n_bm25"] if kw["dung_bm25"] else 0))
+        return that(*a, **kw)
+
+    monkeypatch.setattr(dr, "truy_hoi_ung_vien", ghi)
+    dr.danh_gia_cau_hinh(kb, "ws_test", [_cau_tu_nhien(0, cau[0], "")], dung_bm25=False)
+    assert sau == [15, 20]
+
+
+def test_embedder_gia_tat_dinh_giua_cac_tien_trinh():
+    import subprocess
+    import sys
+
+    ma = "from offline_training.do_rag import _MockEmbedder as E; print(E()._vec('dau nhot 15W40 thung'))"
+    ra = {subprocess.run([sys.executable, "-c", ma], capture_output=True, text=True, env={**__import__("os").environ, "PYTHONHASHSEED": h}, check=True).stdout
+          for h in ("1", "2")}
+    assert len(ra) == 1
+
+
+def test_chuyen_sang_web_la_o_rieng_khong_phai_tra_loi(tmp_path, monkeypatch):
+    kb, cau = _kho_nho(tmp_path)
+
+    class ChoWeb:
+        allow = True
+
+    monkeypatch.setattr(dr, "decide_web_fallback", lambda q: ChoWeb())
+    cau_la = _cau_tu_nhien(0, cau[0], "có đáp án mẫu 123")
+    cau_la["cau_hoi"] = "zzz qqq www"                       # không đoạn nào vượt ngưỡng
+    kq = dr.danh_gia_cau_hinh(kb, "ws_test", [cau_la])
+    assert kq.n_chuyen_web == 1 and kq.grounding_doi_tuong == 0 and kq.grounding_ok_rate is None
+    assert kq.false_refusal_rate == 0.0

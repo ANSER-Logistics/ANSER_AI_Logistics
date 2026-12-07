@@ -30,6 +30,7 @@ import random
 import re
 import sys
 import tempfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -84,7 +85,7 @@ class _MockEmbedder:
     def _vec(self, text: str) -> list[float]:
         v = [0.0] * self.dim
         for tok in re.findall(r"\w+", text.casefold()):
-            v[hash(tok) % self.dim] += 1.0
+            v[zlib.crc32(tok.encode("utf-8")) % self.dim] += 1.0
         norm = math.sqrt(sum(x * x for x in v)) or 1.0
         return [x / norm for x in v]
 
@@ -352,6 +353,8 @@ class KetQuaDo:
     n_cau_co_tai_lieu: int
     n_cau_tu_choi: int
     n_tai_lieu_doc_lap: int
+    n_cau_khong_the_trung: int  # câu có tài liệu nhưng không đoạn nào chứa trọn đáp án (cách chia đoạn), không đo Recall/MRR
+    n_chuyen_web: int  # câu có tài liệu, kho không trả đoạn nào, hệ thống chuyển sang tra web: không tính là trả lời
     tong_doan_trong_kho: int
     recall_15: float | None
     recall_15_ci: tuple[float, float] | None
@@ -403,6 +406,8 @@ def _do_mot_nhom(
     fp_refusal = 0
     fn_refusal = 0
     tn_answer = 0
+    n_chuyen_web = 0
+    n_khong_the_trung = 0
 
     grounding_ok = 0
     grounding_checked = 0
@@ -418,7 +423,7 @@ def _do_mot_nhom(
             kb,
             workspace_id,
             q,
-            n_dense=10,
+            n_dense=10 if dung_bm25 else 15,
             n_bm25=5,
             dung_bm25=dung_bm25,
             dung_reranker=dung_reranker,
@@ -429,7 +434,7 @@ def _do_mot_nhom(
             kb,
             workspace_id,
             q,
-            n_dense=15,
+            n_dense=15 if dung_bm25 else 20,
             n_bm25=5,
             dung_bm25=dung_bm25,
             dung_reranker=dung_reranker,
@@ -439,24 +444,24 @@ def _do_mot_nhom(
         cache_ung_vien.append((item, cand_15))
 
         if co_tl:
-            hit_15 = 1.0 if any(doan_khop_nhan(p.text, doan_chuan) for p in cand_15[:15]) else 0.0
-            hit_20 = 1.0 if any(doan_khop_nhan(p.text, doan_chuan) for p in cand_20[:20]) else 0.0
-            rr = 0.0
-            for rank, p in enumerate(cand_15[:15], start=1):
-                if doan_khop_nhan(p.text, doan_chuan):
-                    rr = 1.0 / rank
-                    break
-
             n_doan_chua_dap_an = sum(1 for d in effective_docs if doan_khop_nhan(d, doan_chuan))
-            mr15 = xac_suat_may_rui(n_tong_doan, n_doan_chua_dap_an, 15)
-            mr20 = xac_suat_may_rui(n_tong_doan, n_doan_chua_dap_an, 20)
+            if n_doan_chua_dap_an == 0:
+                n_khong_the_trung += 1
+            else:
+                hit_15 = 1.0 if any(doan_khop_nhan(p.text, doan_chuan) for p in cand_15[:15]) else 0.0
+                hit_20 = 1.0 if any(doan_khop_nhan(p.text, doan_chuan) for p in cand_20[:20]) else 0.0
+                rr = 0.0
+                for rank, p in enumerate(cand_15[:15], start=1):
+                    if doan_khop_nhan(p.text, doan_chuan):
+                        rr = 1.0 / rank
+                        break
 
-            r15_list.append(hit_15)
-            r20_list.append(hit_20)
-            mrr_list.append(rr)
-            mr15_list.append(mr15)
-            mr20_list.append(mr20)
-            cum_metrics.setdefault(doc_id, []).append({"r15": hit_15, "r20": hit_20, "mrr": rr})
+                r15_list.append(hit_15)
+                r20_list.append(hit_20)
+                mrr_list.append(rr)
+                mr15_list.append(xac_suat_may_rui(n_tong_doan, n_doan_chua_dap_an, 15))
+                mr20_list.append(xac_suat_may_rui(n_tong_doan, n_doan_chua_dap_an, 20))
+                cum_metrics.setdefault(doc_id, []).append({"r15": hit_15, "r20": hit_20, "mrr": rr})
 
         passages_top3 = [p for p in cand_15 if p.score >= nguong][:3]
         he_thong_tu_choi = len(passages_top3) == 0 and not decide_web_fallback(q).allow
@@ -469,6 +474,8 @@ def _do_mot_nhom(
         else:
             if he_thong_tu_choi:
                 fp_refusal += 1
+            elif not passages_top3:
+                n_chuyen_web += 1
             else:
                 tn_answer += 1
                 cau_mau = item.get("cau_tra_loi_mau", "")
@@ -513,6 +520,8 @@ def _do_mot_nhom(
         n_cau_co_tai_lieu=len(r15_list),
         n_cau_tu_choi=tp_refusal + fn_refusal,
         n_tai_lieu_doc_lap=len(cum_metrics),
+        n_cau_khong_the_trung=n_khong_the_trung,
+        n_chuyen_web=n_chuyen_web,
         tong_doan_trong_kho=n_tong_doan,
         recall_15=_trung_binh(r15_list),
         recall_15_ci=cluster_bootstrap_ci(cum_metrics, "r15"),
@@ -522,14 +531,14 @@ def _do_mot_nhom(
         may_rui_20=_trung_binh(mr20_list),
         mrr=_trung_binh(mrr_list),
         mrr_ci=cluster_bootstrap_ci(cum_metrics, "mrr"),
-        refusal_precision=_ty_le(tp_refusal, tp_refusal + fp_refusal),
-        refusal_recall=_ty_le(tp_refusal, tp_refusal + fn_refusal),
-        false_refusal_rate=_ty_le(fp_refusal, fp_refusal + tn_answer),
+        refusal_precision=_ty_le(tp_refusal, tp_refusal + fp_refusal) if dung_reranker else None,
+        refusal_recall=_ty_le(tp_refusal, tp_refusal + fn_refusal) if dung_reranker else None,
+        false_refusal_rate=_ty_le(fp_refusal, fp_refusal + tn_answer + n_chuyen_web) if dung_reranker else None,
         grounding_doi_tuong=tn_answer,
         grounding_checked=grounding_checked,
         grounding_ok=grounding_ok,
         grounding_ok_rate=_ty_le(grounding_ok, grounding_checked),
-        duong_cong_nguong=duong_cong,
+        duong_cong_nguong=duong_cong if dung_reranker else [],
     )
 
 
@@ -587,7 +596,8 @@ def doc_corpus_tu_thu_muc(thu_muc: Path = DOCS_DIR) -> list[dict[str, Any]]:
             continue
         try:
             boc = doc_extract.extract(p.read_bytes(), p.name)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Bỏ tài liệu không đọc được khi dựng kho đo: %s (%s)", p.name, type(exc).__name__)
             continue
         if not boc.text.strip():
             continue
@@ -922,6 +932,12 @@ def in_bao_cao(ket_qua_ds: list[KetQuaDo], cau_hoi: list[dict[str, Any]], nguon_
         f"Các số dưới đây là của nhóm câu hỏi \"{chinh.nhom_ten}\" ({chinh.n_cau_co_tai_lieu} câu có tài liệu, "
         f"{chinh.n_cau_tu_choi} câu ngoài kho). Câu có gợi ý chỉ in riêng ở mục so sánh, không dùng để kết luận."
     )
+    for kq in ket_qua_ds:
+        if kq.n_cau_khong_the_trung or kq.n_chuyen_web:
+            print(
+                f"  {kq.ten}: loại {kq.n_cau_khong_the_trung} câu không đoạn nào chứa trọn đáp án (không đo Recall/MRR); "
+                f"{kq.n_chuyen_web} câu chuyển sang web (không tính là trả lời)."
+            )
 
     header = (
         f"\n{'Cấu hình':<26}{'Đoạn':>6}{'Recall@15 (95% CI)':>26}{'May rủi@15':>12}"
@@ -998,6 +1014,8 @@ def _tom_tat_json(k: KetQuaDo) -> dict[str, Any]:
         "nhom": k.nhom_ten,
         "n_cau_co_tai_lieu": k.n_cau_co_tai_lieu,
         "n_cau_tu_choi": k.n_cau_tu_choi,
+        "n_cau_khong_the_trung": k.n_cau_khong_the_trung,
+        "n_chuyen_web": k.n_chuyen_web,
         "n_tai_lieu_doc_lap": k.n_tai_lieu_doc_lap,
         "tong_doan_trong_kho": k.tong_doan_trong_kho,
         "recall_15": _lam_tron(k.recall_15),
