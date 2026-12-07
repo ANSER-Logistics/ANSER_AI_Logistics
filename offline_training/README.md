@@ -100,6 +100,31 @@ data tư vấn — data tư vấn hiện lấy từ v2 convert lại.
 - Colab **chỉ** dùng cho train/quantize/benchmark — không phục vụ traffic
   thật (ARCHITECTURE §4.4).
 
+## Tham chiếu pháp lý cũ (#187, 05/12/2026)
+
+Báo cáo nghiên cứu pilot (repo tài liệu, riêng tư) ghi: NĐ 13/2023 hết hiệu lực từ 01/01/2026, hoá đơn điện tử nay theo
+NĐ 254/2026 và TT 91/2026. Nguồn của báo cáo là trang sao chép thương mại, **chưa ai đối chiếu với văn bản chính thức hay
+luật sư**, nên mọi chỗ dưới đây chỉ được gắn nhãn hoặc ghi chú, **không** viết điều khoản mới. Quét lại bằng
+`git grep -nIE -e 13/2023 -e 123/2020 -e 78/2021 -- . ':!src/data'` (Body: không có chỗ nào ở `master`, đo 05/12/2026).
+
+| Chỗ | Là gì | Quyết định |
+|---|---|---|
+| `src/core/prompts.py`, mọi `src/` trừ hai dòng bên dưới | Không có tham chiếu cũ | Giữ sạch: `tests/contracts/test_tham_chieu_phap_ly_cu.py` chặn thêm mới |
+| `src/core/han_nghia_vu.py` (4 chỗ) | "NĐ 78/2021/NĐ-CP" là nghị định về **Quỹ phòng, chống thiên tai**, không phải TT 78/2021 về hoá đơn; bảng đã ghi văn bản thay thế `53/2026/NĐ-CP` và nhãn "T" (chưa kiểm) | Giữ |
+| `src/core/retrieval_policy.py` (1 chỗ) | Ví dụ **định dạng** số hiệu trong chú thích, không khẳng định hiện hành | Giữ |
+| `tests/` (3 chỗ) | Chuỗi đầu vào mẫu để thử bộ giữ số hiệu văn bản khi tra web | Giữ |
+| `offline_training/hoa_don_luat.py` | Chú thích lịch sử "chế độ cũ lẫn mới (TT 78/2021 và TT 91/2026)" | Giữ |
+| `offline_training/legal_miner.py` (4 chỗ) | Danh sách nguồn cào cho RAG, ưu tiên "high" cho NĐ 123/2020 và NĐ 13/2023 | **Gắn nhãn `[CHƯA KIỂM]`**, giữ mục, thêm khối giải thích |
+| `.agents/agents.md` | Thiết lập v1 đã ghi **lỗi thời** | Giữ (không làm theo, xem AGENTS §4.2) |
+| `src/core/hoa_don_dien_tu.py` (chú thích đầu tệp), và mô tả của PR Brain#311 | Gọi "Quyết định 1233/QĐ-CT (27/8/2026)" là chuẩn dữ liệu hiện hành; tìm công khai ngày 05/12/2026 **không thấy** văn bản mang số hiệu đó (xem bảng đối chiếu ở Brain#300) | **Gắn nhãn `[CHƯA KIỂM]`** trong chú thích, không sửa điều khoản; mô tả PR đã gộp thì không sửa |
+| `seed_prompts.jsonl` (6 dòng) | Câu hỏi hạt giống kiểu v2 hỏi "theo NĐ 123/2020", "theo TT 78/2021", "NĐ 13/2023" | Giữ, **cần chủ dự án quyết** (xem dưới) |
+| `v2_sources/train_final.jsonl` (42 mẫu: 119 lần "123/2020", 57 "78/2021", 12 "13/2023"), `distillation_v2_test.jsonl` (1 mẫu) | Mẫu huấn luyện v2 dạy mô hình trích các văn bản trên là hiện hành; `build_dataset_v3.py` vẫn đọc thư mục này | Giữ nguyên, **cần chủ dự án quyết** (xem dưới) |
+
+**Cần quyết:** 43 mẫu v2 và 6 câu hạt giống có thể dạy mô hình trích văn bản đã bị thay. Gỡ hay giữ là quyết định về dữ liệu
+huấn luyện (đổi là phải huấn luyện lại, tốn giờ Colab), và để thay bằng điều khoản đúng thì cần luật sư (AGENTS R1: không
+để mô hình tự "biết luật"). Cho tới lúc đó, câu trả lời pháp lý của Brain đến từ kho tài liệu có nguồn (RAG, #34) và bảng
+tất định có nhãn "chưa kiểm", không đến từ trí nhớ của mô hình.
+
 ## File cũ (giữ để tham khảo, KHÔNG chạy lại)
 
 `training.py`, `day1_test_batch.py`, `day2_full_batch.py`, `merge_all.py`,

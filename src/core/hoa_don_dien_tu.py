@@ -4,10 +4,15 @@ src/core/hoa_don_dien_tu.py — đọc XML hoá đơn điện tử, kiểm số 
 Toàn bộ bằng mã (R1): số lấy nguyên từ XML (`Decimal`), không có mô hình nào đọc hay tính. Giai đoạn 1 KHÔNG ghi vào kho: mọi bản nháp chờ người duyệt.
 
 CĂN CỨ CẤU TRÚC THẺ
-    Quyết định 1450/QĐ-TCT (07/10/2021), phần hoá đơn GTGT, đọc ngày 30/11/2026 qua một trang chép văn bản (luatvietnam.vn), CHƯA đối chiếu bản chính thức,
-    chưa đọc bản sửa đổi 1510/QĐ-TCT và các phụ lục. Chuẩn dữ liệu hiện hành là Quyết định 1233/QĐ-CT (27/8/2026): BẢNG THẺ CHƯA ĐỌC (Brain #300).
-    Theo bài tóm tắt, chuẩn mới có `TChat` 1-5 (giá trị 5 chưa rõ nghĩa: để người duyệt) và thêm nhãn thuế suất (nhãn lạ là "chưa biết", không là 0).
-    Giá trị `TChat`: văn bản đọc được chỉ nêu "4 - ghi chú/diễn giải"; 1 hàng hoá, 2 khuyến mại, 3 chiết khấu thương mại là theo thông lệ phần mềm hoá đơn.
+    Quyết định 1450/QĐ-TCT (07/10/2021), Quy định về thành phần chứa dữ liệu nghiệp vụ hoá đơn điện tử, XML phiên bản 2.0.0. ĐÃ ĐỐI CHIẾU ngày 05/12/2026
+    với bản chính thức tải từ cổng gdt.gov.vn (bản quét có số, ngày và chữ ký, cùng bản `.doc` kỹ thuật): tên thẻ, thứ bậc thẻ và các giá trị liệt kê
+    (Phụ lục IV `TChat` 1-4, Phụ lục V nhãn `TSuat`, Phụ lục VI `LHDCLQuan`, `TCHDon` 1 thay thế / 2 điều chỉnh) đều khớp; bảng đối chiếu ở Brain #300.
+    `tests/unit/core/test_hoa_don_khop_quy_dinh_1450.py` khoá phần đã đối chiếu.
+    CHƯA kiểm được, đừng tin như đã kiểm:
+      - phiên bản `PBan` 2.0.1, 2.1.0, 2.1.1: văn bản 1450 chỉ nêu 2.0.0; ba bản kia chắc đến từ Quyết định 1510/QĐ-TCT, chưa đọc;
+      - `TChat` = 5 và nhãn thuế mới [CHƯA KIỂM]: dựa trên "Quyết định 1233/QĐ-CT (27/8/2026)" lấy từ một bài tóm tắt; tìm công khai ngày 05/12/2026
+        không thấy văn bản mang số hiệu đó, nên số hiệu và nội dung đều chưa xác nhận;
+      - các công thức số học (thành tiền dòng, tổng, thuế theo mức): văn bản 1450 không viết chúng, đó là quy ước kế toán chứ không phải quy tắc của định dạng.
     Chỗ nào không chắc, bộ đọc trả "chưa kiểm được", không đoán.
 
 KHÔNG làm: kiểm chữ ký số, tra trạng thái hoá đơn trên cổng thuế. Chỉ báo CÓ hay KHÔNG CÓ chữ ký người bán và mã của cơ quan thuế.
