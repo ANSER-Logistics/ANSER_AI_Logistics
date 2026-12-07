@@ -39,7 +39,7 @@ COPY offline_training/ ./offline_training/
 # anser để volume mới mang đúng chủ sở hữu; không có thì volume thuộc root và
 # user thường không ghi được.
 RUN useradd --create-home --uid 10001 anser \
- && mkdir -p /app/data/vector_db /sao-luu \
+ && mkdir -p /app/data/vector_db /app/data/metrics /sao-luu \
  && chown -R anser:anser /app /sao-luu
 USER anser
 

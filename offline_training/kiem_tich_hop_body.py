@@ -349,6 +349,7 @@ class Brain:
 
     def _dau(self, json_body: bool, dinh_danh: bool, token: Optional[str]) -> dict[str, str]:
         dau = {"Content-Type": "application/json"} if json_body else {}
+        dau["X-Anser-Kiem"] = "1"          # không tính vào lượt khách dùng
         t = self.token if token is None else token
         if t:
             dau["X-API-Token"] = t
