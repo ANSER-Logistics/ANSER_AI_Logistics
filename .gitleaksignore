@@ -1,0 +1,8 @@
+# Ba kết quả của `gitleaks detect --log-opts="--all"` (05/12/2026, Brain#197) đã đọc và là GIÁ TRỊ GIẢ, không phải bí mật thật:
+#   1-2. tests/test_a7_chay_that_dau_cuoi.py, dòng 21: một chuỗi token đặt tên giả cho bài thử (hai commit, hai nhánh).
+#   3.   offline_training/v2_sources/train_final.jsonl, dòng 163: một mẫu huấn luyện v2 dạy mã PHP, giá trị `secret` là chuỗi ví dụ.
+# Dấu vân tay có dạng commit:tệp:luật:dòng, không chứa giá trị. Thêm dòng vào đây chỉ sau khi MỞ đọc và kết luận là giả.
+# Bí mật THẬT thì không bao giờ vào danh sách này: xoay credential trước (AGENTS R2b).
+4d82d18f5a8404a0bacc4d0c8212168a59926c57:tests/test_a7_chay_that_dau_cuoi.py:generic-api-key:21
+659ec278edd3cf34ce077e0db493928e258cc99f:offline_training/v2_sources/train_final.jsonl:generic-api-key:163
+a6a5f667e53fb17d2d622cece2efc1a4497ac1bf:tests/test_a7_chay_that_dau_cuoi.py:generic-api-key:21

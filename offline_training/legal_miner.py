@@ -42,6 +42,12 @@ CHUNK_OVERLAP     = 150
 
 USE_MOCK = not FIRECRAWL_API_KEY or FIRECRAWL_API_KEY.startswith("mock")
 
+# ── Tham chiếu pháp lý CŨ (#187, 05/12/2026) ──────────────────────────────────
+# Báo cáo nghiên cứu pilot ghi: NĐ 13/2023 hết hiệu lực từ 01/01/2026 (Luật 91/2025/QH15 và NĐ 356/2025
+# thay); hoá đơn điện tử nay theo NĐ 254/2026 và TT 91/2026. Nguồn đó chỉ là trang sao chép thương mại,
+# CHƯA ai đối chiếu với văn bản chính thức hay luật sư. Vì vậy danh sách dưới đây chỉ GẮN NHÃN "[CHƯA KIỂM]"
+# trên ba mục nghi đã bị thay, KHÔNG viết điều khoản mới và không xoá mục nào. Chạy công cụ này ra
+# `legal_chunks.jsonl` rồi nạp RAG thì phải đối chiếu lại ba mục ấy trước. Bảng đầy đủ: `README.md` cùng thư mục.
 # ── Scrape targets ─────────────────────────────────────────────────────────────
 #  Mỗi entry: (url, topic, priority)
 #  priority: "high" = scrape trước, "low" = scrape sau nếu còn thời gian
@@ -50,7 +56,7 @@ SCRAPE_TARGETS = [
     ("https://thuvienphapluat.vn/van-ban/Thue/Nghi-dinh-72-2024-ND-CP-giam-thue-gia-tri-gia-tang-627388.aspx",
      "NĐ 72/2024 — Giảm thuế GTGT 2% (8%)", "high"),
     ("https://thuvienphapluat.vn/van-ban/Ke-toan-Kiem-toan/Nghi-dinh-123-2020-ND-CP-hoa-don-chung-tu-455618.aspx",
-     "NĐ 123/2020 — Hóa đơn điện tử", "high"),
+     "NĐ 123/2020 — Hóa đơn điện tử [CHƯA KIỂM: có thể đã được thay thế, #187]", "high"),
     ("https://thuvienphapluat.vn/van-ban/Thue/Thong-tu-80-2021-TT-BTC-huong-dan-Luat-Quan-ly-thue-488779.aspx",
      "TT 80/2021 — Luật Quản lý thuế", "high"),
     ("https://thuvienphapluat.vn/van-ban/Thue/Luat-Thue-gia-tri-gia-tang-13-2008-QH12-73985.aspx",
@@ -58,7 +64,7 @@ SCRAPE_TARGETS = [
     ("https://thuvienphapluat.vn/van-ban/Thue/Nghi-quyet-142-2024-QH15-thu-tien-thue-GTGT-657098.aspx",
      "NQ 142/2024 — Gia hạn giảm VAT đến 2025", "high"),
     ("https://thuvienphapluat.vn/van-ban/Thue/Thong-tu-78-2021-TT-BTC-hoa-don-dien-tu-486807.aspx",
-     "TT 78/2021 — Hướng dẫn hóa đơn điện tử", "medium"),
+     "TT 78/2021 — Hướng dẫn hóa đơn điện tử [CHƯA KIỂM: có thể đã được thay thế, #187]", "medium"),
     ("https://thuvienphapluat.vn/van-ban/Thue/Nghi-dinh-15-2022-ND-CP-giam-thue-gia-tri-gia-tang-506258.aspx",
      "NĐ 15/2022 — Giảm VAT trước NĐ 72", "medium"),
     ("https://thuvienphapluat.vn/van-ban/Thue/Nghi-dinh-82-2023-ND-CP-gia-han-nop-thue-tiep-thi-thuong-mai-626006.aspx",
@@ -96,7 +102,7 @@ SCRAPE_TARGETS = [
 
     # ── Bảo vệ dữ liệu ─────────────────────────────────────────────────────
     ("https://thuvienphapluat.vn/van-ban/Cong-nghe-thong-tin/Nghi-dinh-13-2023-ND-CP-bao-ve-du-lieu-ca-nhan-556745.aspx",
-     "NĐ 13/2023 — Bảo vệ dữ liệu cá nhân (PDPA VN)", "high"),
+     "NĐ 13/2023 — Bảo vệ dữ liệu cá nhân (PDPA VN) [CHƯA KIỂM: có thể hết hiệu lực từ 01/01/2026, #187]", "high"),
 ]
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -130,6 +136,7 @@ MOCK_CONTENT = {
 Phụ lục I. Danh mục hàng hóa, dịch vụ không được giảm thuế GTGT theo Nghị định này bao gồm: viễn thông, tài chính, ngân hàng, chứng khoán, bảo hiểm, bất động sản, kim loại, sản phẩm từ kim loại, sản phẩm khai khoáng (không kể khai thác than), than cốc, dầu mỏ tinh chế và sản phẩm hóa chất, sản phẩm hàng hóa và dịch vụ chịu thuế tiêu thụ đặc biệt.
 Hàng hóa, dịch vụ quy định tại Điều 1 Nghị định này được giảm thuế GTGT còn 8%.""",
 
+    # Bản chép tay dự phòng khi không scrape được, KHÔNG phải văn bản chính thức; cũng [CHƯA KIỂM] (#187).
     "NĐ 123/2020": """Nghị định 123/2020/NĐ-CP ngày 19/10/2020 quy định về hóa đơn, chứng từ.
 Điều 10. Nội dung hóa đơn gồm: tên hóa đơn, ký hiệu mẫu số hóa đơn, ký hiệu hóa đơn, số hóa đơn, tên, địa chỉ, mã số thuế của người bán, tên, địa chỉ, mã số thuế của người mua, tên hàng hóa dịch vụ, đơn vị tính, số lượng, đơn giá, thành tiền, chữ ký.
 Điều 13. Hóa đơn điện tử: người bán phải lập hóa đơn điện tử kể từ thời điểm hàng hóa dịch vụ được cung cấp.

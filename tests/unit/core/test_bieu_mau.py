@@ -125,3 +125,30 @@ def test_ky_tu_dieu_khien_bi_bo_va_canh_bao_lech_dong():
 def test_chuoi_giong_lenh_chi_la_chu():
     chu = chu_trong(dung(doi_tac={**KHACH, "ten": "{{ ''.__class__.__mro__ }}"})["noi_dung"])
     assert "{{ ''.__class__.__mro__ }}" in chu
+
+
+def test_ghi_chu_in_duoi_bang_va_tra_ve_cho_nguoi_dung():
+    kq = dung("doi_chieu_cong_no", hoa_don=[{"so": "H1", "tong": 10, "da_thu": 0}],
+              ghi_chu=["Chưa gồm nợ đầu kỳ 50.000.000 đồng.", "Chưa gồm 3 hoá đơn không đặt hạn."])
+    chu = chu_trong(kq["noi_dung"])
+    assert "Lưu ý: Chưa gồm nợ đầu kỳ 50.000.000 đồng." in chu and "Chưa gồm 3 hoá đơn không đặt hạn." in chu
+    assert kq["canh_bao"] == ["Chưa gồm nợ đầu kỳ 50.000.000 đồng.", "Chưa gồm 3 hoá đơn không đặt hạn."]
+    d = docx.Document(BytesIO(kq["noi_dung"]))
+    vi_tri = [i for i, p in enumerate(d.paragraphs) if p.text.startswith("Lưu ý:")]
+    assert vi_tri and vi_tri[0] > next(i for i, p in enumerate(d.paragraphs) if p.text.startswith("Bằng chữ"))
+
+
+def test_tong_cong_no_khong_con_nhan_la_toan_bo_khoan_phai_tra():
+    chu = chu_trong(dung("doi_chieu_cong_no", hoa_don=[{"so": "H1", "tong": 10, "da_thu": 0}])["noi_dung"])
+    assert "Tổng còn lại của các hoá đơn trên" in chu and "Tổng còn phải thanh toán" not in chu
+
+
+def test_ghi_chu_rong_hoac_ky_tu_cam_bi_bo():
+    kq = dung(ghi_chu=["", "  ", "Có\x00 chữ"])
+    assert kq["canh_bao"] == ["Có chữ"]
+
+
+def test_qua_nhieu_ghi_chu_bi_tu_choi():
+    with pytest.raises(ValueError, match="ghi chú"):
+        dung(ghi_chu=["x"] * (bm.TOI_DA_GHI_CHU + 1))
+

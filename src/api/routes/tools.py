@@ -1067,6 +1067,8 @@ class BieuMauIn(_ToolIn):
     da_thu: int = Field(0, ge=0, le=10**15)
     dong: list[DongBieuMauIn] = Field(default_factory=list, max_length=bm.TOI_DA_DONG)
     hoa_don: list[HoaDonNoIn] = Field(default_factory=list, max_length=bm.TOI_DA_DONG)
+    ghi_chu: list[Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=list, max_length=bm.TOI_DA_GHI_CHU, description="In nguyên văn dưới bảng, trên chỗ ký; dùng để nói phạm vi số liệu")
 
 
 @router.post("/document-render")
