@@ -409,3 +409,106 @@ def test_bo_do_khong_co_to_thi_goi_y_nhu_truoc(tmp_path, monkeypatch):
 def test_bo_do_co_to_thi_truyen_so_tien_chuoi(tmp_path, monkeypatch):
     nhan = _chay_bo_do(tmp_path, monkeypatch, so_tien_chuoi=True)
     assert nhan and all(k == {"so_tien_chuoi": True} for k in nhan)
+
+
+# ---------------------------------------------------------------------------
+# Bản thứ ba: bản chuỗi + GIỮ dòng không đọc được giá (Brain#39). Mặc định tắt, chỉ để đo.
+# ---------------------------------------------------------------------------
+
+def test_prompt_giu_dong_chi_khac_ban_chuoi_dung_mot_cau():
+    goc, moi = Prompts.VLM_INVOICE_CHUOI, Prompts.VLM_INVOICE_CHUOI_GIU_DONG
+    assert "Bỏ qua dòng nào không đọc được" in goc, "bản chuỗi còn câu làm mất dòng âm thầm: đó là lý do có bản thứ ba"
+    assert "Bỏ qua dòng nào không đọc được" not in moi, "câu bỏ dòng phải biến mất"
+    assert moi != goc and moi.startswith(goc.split("Bỏ qua dòng")[0]), "phần còn lại phải giữ nguyên từng chữ để phép so chỉ đo MỘT thay đổi"
+    assert "VẪN ghi dòng đó" in moi and "price là null" in moi and "KHÔNG bỏ dòng" in moi and "KHÔNG đoán giá" in moi
+    assert "không điền 0" in moi and "NGUYÊN VĂN" in moi, "vẫn giữ cấm điền 0 và chép nguyên văn"
+    assert '"price": 0' not in moi
+
+
+def test_vision_giu_dong_dung_prompt_thu_ba_va_van_doc_chuoi_thanh_so():
+    m = MotorGia('{"items": [{"name": "A", "price": "4.300.000", "qty": 2}, {"name": "B", "price": null, "qty": 1}], "total": "8.600.000"}')
+    kq = _chay(VisionAgent(m).extract_invoice("a.png", giu_dong=True))
+    assert m.goi[0]["prompt"] is Prompts.VLM_INVOICE_CHUOI_GIU_DONG
+    assert kq["items"][0] == {"name": "A", "price": 4_300_000, "qty": 2}
+    assert kq["items"][1]["price"] is None, "dòng không đọc được giá vẫn có mặt, giá là None, không phải 0"
+    assert kq["total"] == 8_600_000
+
+
+def test_giu_dong_tat_thi_hai_duong_cu_khong_doi():
+    m = MotorGia('{"items": [{"name": "A", "price": 100, "qty": 1}], "total": 100}')
+    _chay(VisionAgent(m).extract_invoice("a.png"))
+    assert m.goi[0]["prompt"] is Prompts.VLM_INVOICE
+    m2 = MotorGia('{"items": [{"name": "A", "price": "100", "qty": 1}], "total": "100"}')
+    _chay(VisionAgent(m2).extract_invoice("a.png", so_tien_chuoi=True))
+    assert m2.goi[0]["prompt"] is Prompts.VLM_INVOICE_CHUOI
+
+
+def test_hoa_don_cuoc_khong_co_ban_giu_dong_va_khong_doi():
+    m = MotorGia('{"charges": [], "total": 5}')
+    _chay(VisionAgent(m).extract_freight_invoice("a.png"))
+    assert m.goi[0]["prompt"] is Prompts.VLM_FREIGHT
+    assert VisionAgent(m)._prompt_for("freight_invoice_giu_dong") is Prompts.VLM_FREIGHT, "nhánh cước đi trước, không rơi sang bản bán lẻ"
+
+
+def test_bo_do_giu_dong_chi_truyen_co_cho_hoa_don_ban_le(monkeypatch, tmp_path):
+    """`--giu-dong` chạy cả hai loại: bán lẻ nhận `giu_dong`, cước chỉ nhận `so_tien_chuoi` (hàm cước không có tham số đó)."""
+    from offline_training import do_vlm_hoa_don as do
+
+    goi = {}
+
+    class V:
+        async def extract_invoice(self, anh, **kw):
+            goi["ban_le"] = kw
+            return {"items": [], "total": 0}
+
+        async def extract_freight_invoice(self, anh, **kw):
+            goi["cuoc"] = kw
+            return {"charges": [], "total": 0}
+
+    class RT:
+        vision = V()
+        vision_error = None
+
+        async def ensure_vision_runtime(self):
+            return None
+
+    from src.api import dependencies as deps
+
+    monkeypatch.setattr(deps, "runtime", RT())
+    ca = [{"id": "a", "kind": "retail", "variant": "clean", "image": "a.png", "gt": {"items": [], "total": 0}},
+          {"id": "b", "kind": "freight", "variant": "clean", "image": "b.png", "gt": {"charges": [], "total": 0}}]
+    monkeypatch.setattr(do, "_doc_ca", lambda _d: ca)
+    monkeypatch.setattr(do, "cham", lambda c, out: {"id": c["id"], "kind": c["kind"], "variant": c["variant"], "tat_ca_dung": True})
+    asyncio.run(do.chay(tmp_path, 0, False, True))
+    assert goi["ban_le"] == {"so_tien_chuoi": True, "giu_dong": True}
+    assert goi["cuoc"] == {"so_tien_chuoi": True}, "hàm cước không có tham số giu_dong"
+    goi.clear()
+    asyncio.run(do.chay(tmp_path, 0, False, False))
+    assert goi["ban_le"] == {} and goi["cuoc"] == {}, "không cờ thì lời gọi giống hệt trước (đường mặc định không đổi)"
+
+
+def test_http_ban_le_dong_gia_null_giu_cac_dong_khac_va_buoc_nguoi_xem(vision_gia):
+    vision_gia.ket_qua = {"items": [{"name": "A", "price": 100_000, "qty": 1}, {"name": "B", "price": None, "qty": 2}], "total": 300_000}
+    body = _post("/ocr").json()
+    assert body["success"] is True and body["needs_manual_review"] is True
+    assert [i["price"] for i in body["invoice"]["items"]] == [100_000, None], "dòng đọc được vẫn dùng được, dòng thiếu giá là null"
+    v = body["validation"]
+    assert v["is_valid"] is False and v["dong_thieu_gia"] == [2]
+    assert "calculated_total" not in v and "difference" not in v, "không tính lại bằng 0 giả"
+
+
+def test_bo_cham_phan_biet_bo_dong_voi_giu_dong_gia_null(capsys):
+    from offline_training import do_vlm_hoa_don as do
+    from offline_training import vlm_hoadon as v
+
+    ca = {"id": "c", "kind": "retail", "variant": "clean",
+          "gt": {"items": [{"name": "A", "price": 100, "qty": 1}, {"name": "B", "price": 200, "qty": 1}], "total": 330}}
+    bo = v.cham(ca, {"items": [{"name": "A", "price": 100, "qty": 1}], "total": 330})
+    giu = v.cham(ca, {"items": [{"name": "A", "price": 100, "qty": 1}, {"name": "B", "price": None, "qty": 1}], "total": 330})
+    assert bo["dong_dung"] is False and giu["dong_dung"] is False
+    g_bo, g_giu = v.tong_hop([bo])["all"], v.tong_hop([giu])["all"]
+    assert (g_bo["mat_dong"], g_bo["gia_null"]) == (1, 0)
+    assert (g_giu["mat_dong"], g_giu["gia_null"]) == (0, 1)
+    do.in_bang(v.tong_hop([bo, giu]))
+    chu = capsys.readouterr().out
+    assert "mất dòng" in chu and "giá null" in chu
