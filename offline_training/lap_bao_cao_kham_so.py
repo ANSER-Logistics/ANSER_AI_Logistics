@@ -4,7 +4,7 @@ offline_training/lap_bao_cao_kham_so.py — lập báo cáo khám sổ từ tệ
 Dùng khi chưa có màn hình bên Body: người được phép xem tệp của khách chạy lệnh này trên máy mình, đọc rồi gửi báo cáo.
 
     py -m offline_training.lap_bao_cao_kham_so --ton-kho nxt.xlsx [--ton-kho-truoc nxt_cu.xlsx] \\
-        [--khach kh.xlsx] [--ncc ncc.xlsx] [--hang-hoa hh.xlsx] [--ten "Tên đơn vị"] --ra THU_MUC
+        [--khach kh.xlsx] [--ncc ncc.xlsx] [--hang-hoa hh.xlsx] [--cong-no-chi-tiet hd.xlsx] [--ten "Tên đơn vị"] --ra THU_MUC
 
 R2: không gọi mạng, không in nội dung tệp ra màn hình (chỉ số đếm và đường dẫn). Báo cáo chứa số liệu thật nên
 KHÔNG được ghi vào trong repo (dễ lỡ commit lên repo công khai).
@@ -27,7 +27,7 @@ GOC_REPO = Path(__file__).resolve().parents[1]
 
 
 _TEN_TEP = {"ton_kho": "tồn kho", "ton_kho_truoc": "tồn kho bản cũ", "khach_hang": "khách hàng",
-            "nha_cung_cap": "nhà cung cấp", "hang_hoa": "danh mục hàng"}
+            "nha_cung_cap": "nhà cung cấp", "hang_hoa": "danh mục hàng", "hoa_don_no": "công nợ chi tiết"}
 
 
 def _nap(a: argparse.Namespace) -> tuple[dict[str, Any], list[str], int]:
@@ -46,6 +46,7 @@ def _nap(a: argparse.Namespace) -> tuple[dict[str, Any], list[str], int]:
         ("khach_hang", a.khach, lambda b: pi.load_partners_xlsx_bytes(b, role=pi.KHACH_HANG), lambda r: r.partners),
         ("nha_cung_cap", a.ncc, lambda b: pi.load_partners_xlsx_bytes(b, role=pi.NHA_CUNG_CAP), lambda r: r.partners),
         ("hang_hoa", a.hang_hoa, vc.load_products_xlsx_bytes, lambda r: r.products),
+        ("hoa_don_no", a.cong_no_chi_tiet, pi.load_invoices_xlsx_bytes, lambda r: r.invoices),
     ):
         if duong is None:
             continue
@@ -66,7 +67,7 @@ def _nap(a: argparse.Namespace) -> tuple[dict[str, Any], list[str], int]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for co in ("--ton-kho", "--ton-kho-truoc", "--khach", "--ncc", "--hang-hoa"):
+    for co in ("--ton-kho", "--ton-kho-truoc", "--khach", "--ncc", "--hang-hoa", "--cong-no-chi-tiet"):
         ap.add_argument(co, type=Path)
     ap.add_argument("--ten", default="", help="tên đơn vị in trên báo cáo")
     ap.add_argument("--ra", type=Path, required=True, help="thư mục ghi báo cáo, NGOÀI repo")
