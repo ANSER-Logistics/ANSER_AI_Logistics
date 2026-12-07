@@ -448,6 +448,11 @@ DOI_HANH_VI: dict[str, str] = {
         "định 7). Đây là ngưỡng quyết định khi nào khách KHÔNG nhận được báo giá, nên "
         "phải đổi được khi triển khai."
     ),
+    "KB_MAX_CHUNKS_PER_DOC": (
+        "Trần số đoạn mỗi tài liệu nạp kho tri thức (mặc định 500, #210). Tài liệu "
+        "vượt trần bị từ chối. Compose không truyền thì đặt trong deploy/.env không "
+        "có tác dụng, container vẫn dùng 500 (Minh soát ra ở PR #322)."
+    ),
 }
 
 

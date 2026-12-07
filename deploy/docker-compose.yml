@@ -230,6 +230,10 @@ services:
       # Phải KHỚP `BRAIN_KB_WORKSPACE` bên Body. Lệch thì tra sai kho tri
       # thức — xem cảnh báo đầu src/api/routes/knowledge.py.
       KB_WORKSPACE_ID: ${KB_WORKSPACE_ID:-default}
+      # Trần số đoạn mỗi tài liệu nạp vào kho tri thức (#210, src/core/config.py::kb_max_chunks_per_doc).
+      # Vượt trần thì /knowledge/* trả 4xx thay vì nhúng hàng giờ trên CPU. RỖNG = mặc định trong mã (500),
+      # nên con số chỉ sống ở MỘT nơi (R4). Ngoài 1..20000 hay không phải số nguyên thì dịch vụ không khởi động.
+      KB_MAX_CHUNKS_PER_DOC: ${KB_MAX_CHUNKS_PER_DOC:-}
       # Workflow n8n THẬT của Body (#20), tải bằng
       #   python offline_training/dong_bo_n8n_body.py tai   -> deploy/n8n-body/
       # và mount ở /app/n8n-body (volumes dưới). Chưa tải thì thư mục rỗng,
