@@ -198,3 +198,9 @@ def test_main_nhan_bo_ma_tep(tmp_path, capsys):
     assert main(["--lan", ghi("v3", [True, True, True, False]), "--lan", ghi("v4", [True, False, True, False]),
                  "--bo-ma-tep", str(bo)]) == 0
     assert "đã BỎ khỏi điểm: D (đề mơ hồ)" in capsys.readouterr().out
+
+
+def test_dem_cau_dung_o_moi_lan_chay_la_pass_k():
+    lan = [_lc(f"l{i}", n8n=_muc(IDS, kq)) for i, kq in enumerate(
+        [[True, True, True, False], [True, False, True, False], [True, True, True, True]], 1)]
+    assert "Đúng ở MỌI 3 lần chạy: 2/4" in bang(lan, set())

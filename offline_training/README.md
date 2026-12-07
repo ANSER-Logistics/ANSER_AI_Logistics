@@ -91,6 +91,8 @@ data tư vấn — data tư vấn hiện lấy từ v2 convert lại.
 
 ## Ghi chú Colab
 
+Từ 08/12/2026 đo và huấn luyện chạy trên pod: [RUNBOOK_RUNPOD.md](RUNBOOK_RUNPOD.md). Mục này là ghi chú cũ.
+
 - `train_v3.py` tự nhận bf16 (L4/A100) hay fp16 (T4). Ghim version bằng
   `requirements_training.txt` — **đừng** cài bản mới nhất.
 - `autoawq` cài riêng ở bước quantize (restart runtime nếu xung đột). Nếu
