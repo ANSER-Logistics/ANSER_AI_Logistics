@@ -143,7 +143,7 @@ class KetNoi:
             self._c = TestClient(app)
 
     def goi(self, route: str, ten: str, du_lieu: bytes) -> tuple[int, dict]:
-        head = {"X-Api-Token": self.token} if self.token else {}
+        head = {"X-Anser-Kiem": "1"} | ({"X-Api-Token": self.token} if self.token else {})
         r = self._c.post(route, files={"file": (ten, du_lieu, "application/octet-stream")}, headers=head)
         try:
             return r.status_code, r.json() if r.status_code == 200 else {}

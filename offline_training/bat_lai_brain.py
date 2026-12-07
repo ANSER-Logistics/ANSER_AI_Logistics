@@ -255,7 +255,7 @@ def _chay():
     rq = urllib.request.Request(
         "http://127.0.0.1:8000/tools/vat",
         data=b'{"items":[],"stated_total":0}',
-        headers={"Content-Type": "application/json", "X-API-Token": env["API_AUTH_TOKEN"]},
+        headers={"Content-Type": "application/json", "X-API-Token": env["API_AUTH_TOKEN"], "X-Anser-Kiem": "1"},
         method="POST")
     try:
         urllib.request.urlopen(rq, timeout=10).read()

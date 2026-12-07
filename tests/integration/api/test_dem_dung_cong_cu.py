@@ -1,0 +1,60 @@
+"""
+Đếm lượt dùng công cụ `/tools/*` cho tiêu chí "dùng đều". Nhật ký chỉ được chứa giờ, đường dẫn route và mã trạng thái.
+"""
+
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from offline_training import su_dung_hang_tuan as sd
+from src.api.main import app
+from src.core import metrics
+
+
+def _nhat_ky() -> list[dict]:
+    tep = Path(metrics.METRICS_PATH).with_name("su_dung_cong_cu.jsonl")
+    return [json.loads(d) for d in tep.read_text(encoding="utf-8").splitlines()] if tep.is_file() else []
+
+
+def test_goi_cong_cu_ghi_dung_ba_truong_va_khong_ghi_noi_dung():
+    with TestClient(app) as client:
+        assert client.post("/tools/vat", json={"amount": 1000, "category": "Khach Hang Bi Mat"}).status_code < 500
+        client.post("/tools/Khach-Hang-Bi-Mat", json={})       # URL lạ: không route nào khớp
+        client.get("/health")
+    dong = _nhat_ky()
+    assert [d["duong_dan"] for d in dong] == ["/tools/vat"]
+    assert set(dong[0]) == {"ts", "duong_dan", "ma"}
+    assert "Bi Mat" not in json.dumps(dong) and "Bi-Mat" not in json.dumps(dong)
+
+
+def test_gom_theo_tuan_gio_viet_nam_va_dong_hong():
+    dong = [
+        '{"ts":"2027-01-03T18:00:00+00:00","duong_dan":"/tools/health-report","ma":200}',   # 01:00 thứ Hai 04/01 giờ VN
+        '{"ts":"2027-01-05T03:00:00+00:00","duong_dan":"/tools/inventory-import","ma":422}',
+        "rác",
+    ]
+    tuan, hong = sd.gom_tuan(dong)
+    assert hong == 1 and list(tuan) == ["2027-W01"]
+    assert (tuan["2027-W01"]["dat"], tuan["2027-W01"]["loi"]) == (1, 1)
+    assert tuan["2027-W01"]["cong_cu"] == {"health-report": 1}
+
+
+def test_khong_co_du_lieu_thi_thoat_2(tmp_path):
+    assert sd.main([str(tmp_path / "khong_co.jsonl")]) == 2
+
+
+def test_luot_loi_500_va_luot_qua_mcp_van_dem_con_script_kiem_thi_khong():
+    def no():
+        raise RuntimeError("thử")
+
+    app.add_api_route("/tools/__thu_loi", no, methods=["POST"])
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            assert client.post("/tools/__thu_loi").status_code == 500
+            client.post("/mcp/tools/call", json={"name": "vat", "arguments": {}})
+            client.post("/tools/vat", json={}, headers={"X-Anser-Kiem": "1"})
+    finally:
+        app.router.routes.pop()
+    assert [d["duong_dan"] for d in _nhat_ky()] == ["/tools/__thu_loi", "/mcp/tools/call"]
+    assert _nhat_ky()[0]["ma"] == 500

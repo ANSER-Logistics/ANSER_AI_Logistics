@@ -64,7 +64,7 @@ def goi(port: int, duong: str, than: dict | None = None, han: float = 15.0, hmac
     url = f"http://127.0.0.1:{port}{duong}"
     byte = json.dumps(than).encode() if than is not None else None
     method = "POST" if than is not None else "GET"
-    dau = {"Content-Type": "application/json"}
+    dau = {"Content-Type": "application/json", "X-Anser-Kiem": "1"}        # không tính vào lượt khách dùng
     if hmac:
         dau.update(_chu_ky_hmac(method, duong, byte or b""))
     req = urllib.request.Request(url, data=byte, headers=dau, method=method)

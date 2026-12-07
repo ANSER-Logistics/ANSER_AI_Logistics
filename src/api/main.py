@@ -116,13 +116,29 @@ app.add_middleware(
 )
 
 
+def _dem_dung(request: Request, ma: int) -> None:
+    """
+    Đếm lượt dùng công cụ. Đường dẫn lấy từ route ĐÃ KHỚP, không lấy từ URL: URL lạ có thể mang chữ do người gọi gõ (R2).
+    Script kiểm và vận hành của nhóm gửi `X-Anser-Kiem` để không bị đếm thành khách dùng.
+    """
+    route = getattr(request.scope.get("route"), "path", "")
+    if (request.method == "POST" and (route.startswith("/tools/") or route == "/mcp/tools/call")
+            and "x-anser-kiem" not in request.headers):
+        metrics.ghi_su_dung(route, ma)
+
+
 # Middleware: attach request ID
 @app.middleware("http")
 async def attach_request_id(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID", os.urandom(8).hex())
     request.state.request_id = request_id
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        _dem_dung(request, 500)      # lượt gặp lỗi vẫn là một lượt có người dùng
+        raise
     response.headers["X-Request-ID"] = request_id
+    _dem_dung(request, response.status_code)
     return response
 
 
