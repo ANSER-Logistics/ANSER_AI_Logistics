@@ -36,10 +36,12 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from offline_training.dgen_common import GENERATED_DIR  # noqa: E402
-from offline_training.vlm_hoadon import (  # noqa: E402
+from offline_training.vlm_hoadon import (
+    # noqa: E402
     BIEN_THE_CHUP,
     CAU_NHIEU_LOAN,
     MUC_HONG,
+    bo_gia_goc,
     he_so_phoi_canh,
     sinh_ca,
     tham_so_bien_dang,
@@ -363,7 +365,7 @@ def _ve_layout_pos_kho_hep(ca: dict[str, Any], f_thuong, f_dam, f_nho):
         d.text((64, y), f"{hang[2]} x {hang[3]}", font=f_thuong, fill="black")
         d.text((rong - 32, y), hang[4], font=f_thuong, fill="black", anchor="ra")
         row_boxes.append((32, y - 36, rong - 32, y + 32))
-        price_boxes.append((130, y - 4, 340, y + 32))
+        price_boxes.append((64 + int(f_thuong.getlength(f"{hang[2]} x ")), y - 4, 340, y + 32))
         y += 40
 
     d.text((32, y), "-" * 54, font=f_nho, fill="black")
@@ -391,6 +393,11 @@ def _ve_layout_pos_kho_hep(ca: dict[str, Any], f_thuong, f_dam, f_nho):
 # Lớp 3: Mô phỏng ảnh chụp điện thoại & phép thử âm bán lẻ bằng Pillow
 # ---------------------------------------------------------------------------
 
+def vung_che(o_gia: tuple[int, int, int, int], o_dong: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """Từ đầu đơn giá tới hết dòng: che cả đơn giá lẫn thành tiền, chừa tên và số lượng (đáp án vẫn đòi hai thứ đó)."""
+    return o_gia[0] - 6, o_gia[1] - 4, o_dong[2] + 6, o_gia[3] + 4
+
+
 def _ap_bien_dang_anh_chup(
     img,
     ca: dict[str, Any],
@@ -412,34 +419,15 @@ def _ap_bien_dang_anh_chup(
     if bien == "lowcontrast":
         return ImageEnhance.Contrast(img).enhance(0.45)
 
-    # Phép thử âm bán lẻ (BR-19 phần 2b)
-    if bien == "retail_price_obscured" and price_boxes:
-        ts = tham_so_bien_dang(bien, sev, ca_seed)
-        overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        od = ImageDraw.Draw(overlay)
-        x1, y1, x2, y2 = price_boxes[-1]
-        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-        od.ellipse(
-            [(x1 - 10, y1 - 8), (x2 + 10, y2 + 8)],
-            fill=(185, 25, 25, ts["obscure_alpha"]),
-        )
-        od.rectangle([(x1 - 6, cy - 6), (x2 + 6, cy + 6)], fill=(150, 15, 15, 250))
-        img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
-        return img.filter(ImageFilter.GaussianBlur(ts["blur_radius"] * 0.4))
-
-    if bien == "retail_line_clipped" and row_boxes:
-        ts = tham_so_bien_dang(bien, sev, ca_seed)
-        overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        od = ImageDraw.Draw(overlay)
-        x1, y1, x2, y2 = row_boxes[-1]
-        # Ngón tay che từ khoảng 38% chiều ngang sang mép phải, che kín phần số lượng/đơn giá/thành tiền
-        finger_x1 = x1 + int((x2 - x1) * 0.36)
-        od.rounded_rectangle(
-            [(finger_x1, y1 - 4), (img.width, y2 + 6)],
-            radius=24,
-            fill=(196, 152, 124, ts["obscure_alpha"]),
-        )
-        return Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+    # Phép thử âm bán lẻ (BR-19 phần 2b): đáp án là `price: None`, nên đơn giá VÀ thành tiền của dòng đó phải không đọc được (thành tiền / số lượng ra giá).
+    if bien in ("retail_price_obscured", "retail_line_clipped") and price_boxes:
+        vung = vung_che(price_boxes[-1], row_boxes[-1])
+        d = ImageDraw.Draw(img)
+        if bien == "retail_price_obscured":          # mực đè
+            d.rectangle(vung, fill=(160, 25, 25))
+        else:                                          # ngón tay che mép phải
+            d.rounded_rectangle([(vung[0], vung[1]), (img.width, vung[3])], radius=8, fill=(196, 152, 124))
+        return img
 
     if bien not in BIEN_THE_CHUP:
         return img
@@ -643,7 +631,7 @@ def main() -> None:
         hau_to = f"_{sev}" if sev and sev != "clean" else ""
         anh = f"{ca['id']}_{ca['kind']}_{ca['variant']}{hau_to}.png"
         ve(ca, rng).save(out / anh)
-        dong.append({**ca, "image": anh})
+        dong.append({**ca, "gt": bo_gia_goc(ca["gt"]), "image": anh})
     (out / "eval_vlm_hoadon.jsonl").write_text(
         "\n".join(json.dumps(r, ensure_ascii=False) for r in dong) + "\n", encoding="utf-8"
     )

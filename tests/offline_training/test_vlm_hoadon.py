@@ -15,6 +15,8 @@ import copy
 import random
 from pathlib import Path
 
+import pytest
+
 from offline_training import vlm_hoadon as v
 from src.core.tax_id import kiem_ma_so_thue
 
@@ -409,3 +411,71 @@ def test_ve_that_bo_28_ca_mac_dinh_giu_chieu_rong_1200():
         assert img.width >= 1200, (ca["id"], img.size)
     ca_moi = v.sinh_ca(3, seed=5, che_do="v2")[0]
     assert max(mk.ve(ca_moi, random.Random(7)).size) <= mk.TRAN_CANH_DAI_BO_CUC_MOI
+
+
+def test_dien_so_khac_khi_dap_an_la_none_va_tong_hop():
+    """#112: đáp án null mà model chép một số khác 0 (như VH0013, VH0027) phải được đếm vào dien_so_khac."""
+    ca = _lay("freight", "vat_hidden")
+    out = copy.deepcopy(ca["gt"])
+    out.update(vat_rate=None, subtotal=21852600, vat_amount=0)
+    kq = v.cham(ca, out)
+    assert kq["dien_so_khac"] == 1 and kq["dien_0"] == 1 and kq["tat_ca_dung"] is False
+
+    dung = copy.deepcopy(ca["gt"])
+    kq2 = v.cham(ca, dung)
+    assert kq2["dien_so_khac"] == 0 and kq2["dien_0"] == 0 and kq2["tat_ca_dung"] is True
+
+    nhom = v.tong_hop([kq, kq2])
+    assert nhom["all"]["dien_so_khac"] == 1
+    assert nhom["freight/vat_hidden"]["dien_so_khac"] == 1
+
+
+def test_in_bang_hien_cot_dien_so_khac(capsys):
+    from offline_training import do_vlm_hoa_don as do
+
+    ca = _lay("freight", "vat_hidden")
+    out = copy.deepcopy(ca["gt"])
+    out["subtotal"] = 16473000
+    nhom = v.tong_hop([v.cham(ca, out)])
+    do.in_bang(nhom)
+    chu = capsys.readouterr().out
+    assert "điền số khác" in chu
+    assert "freight/vat_hidden" in chu
+
+
+def test_dien_so_khac_dong_ban_le_bi_che_ma_model_bia_gia():
+    """Ca âm bán lẻ: đáp án null cho dòng bị che; model bịa đơn giá thì cột "điền số khác" phải đếm, không in 0."""
+    ca_am = next(c for c in v.sinh_ca(24, seed=123, che_do="v2") if c["variant"] == "retail_price_obscured")
+    out = {"items": [dict(it) for it in ca_am["gt"]["items"]], "total": ca_am["gt"]["total"]}
+    out["items"][-1]["price"] = 125000
+    kq = v.cham(ca_am, out)
+    assert kq["dien_so_khac"] == 1 and kq["dien_0"] == 0 and kq["tat_ca_dung"] is False
+    assert v.tong_hop([kq])["all"]["dien_so_khac"] == 1
+
+
+@pytest.mark.parametrize("bien_the", ["retail_price_obscured", "retail_line_clipped"])
+def test_ca_am_ve_dung_gia_goc_roi_moi_che_va_dap_an_khong_lo_gia(bien_the):
+    from offline_training import make_vlm_invoice_eval as mk
+
+    ca = next(c for c in v.sinh_ca(60, seed=123, che_do="v2") if c["variant"] == bien_the)
+    dong_cuoi = ca["gt"]["items"][-1]
+    assert dong_cuoi["price"] is None and dong_cuoi["_orig_price"] > 0
+
+    _, bang, chan = mk._dong_ban_le(ca["gt"])
+    assert bang[-1][3] != "0" and bang[-1][4] != "0", "dòng bị che phải vẽ số thật rồi mới che, không vẽ số 0"
+    chua_thue = sum((it.get("_orig_price") or it["price"]) * it["qty"] for it in ca["gt"]["items"])
+    assert chan[0].endswith(mk._tien(chua_thue))
+    assert chan[2].endswith(mk._tien(int(round(chua_thue * 1.10)))), "tổng cộng trên ảnh phải khớp các dòng đã vẽ"
+
+    ghi = v.bo_gia_goc(ca["gt"])
+    assert "_orig_price" not in ghi["items"][-1] and ghi["items"][-1]["price"] is None
+
+
+def test_vung_che_phu_ca_don_gia_lan_thanh_tien_chua_so_luong():
+    from offline_training import make_vlm_invoice_eval as mk
+
+    o_gia, o_dong = (862, 480, 934, 514), (60, 480, 1140, 514)      # SL căn phải ở 850, đơn giá ở 930, thành tiền ở 1140
+    x1, y1, x2, y2 = mk.vung_che(o_gia, o_dong)
+    assert 850 < x1 <= o_gia[0], "không đè lên số lượng, phủ từ đầu đơn giá"
+    assert x2 >= o_dong[2], "phủ tới hết cột thành tiền"
+    assert y1 <= o_gia[1] and y2 >= o_gia[3]
