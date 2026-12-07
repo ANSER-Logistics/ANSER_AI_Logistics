@@ -49,8 +49,8 @@ from src.core.nguong_p95 import danh_gia  # noqa: E402  — chỉ thư viện ch
 AWQ_MAC_DINH = "/content/drive/MyDrive/ANSER_AI_Logistics/anser-v3-awq"
 TEN_MODEL = "anser-v3"                     # trùng --served-model-name của compose
 CONG_VLLM, CONG_BRAIN = 8001, 8000
-THU_MUC_LOG = "/content/br04_logs"
-DUONG_KQ = "/content/br04_ket_qua.json"
+THU_MUC_LOG = os.getenv("ANSER_CTX_LOG_DIR", "/content/br04_logs")          # pod: trỏ vào /workspace
+DUONG_KQ = os.getenv("ANSER_CTX_KET_QUA", "/content/br04_ket_qua.json")
 CTX_DICH = 32768                           # S2 đòi 32k: đơn vị quy đổi của yêu cầu 5
 NGUONG_SACH_MB = 1024
 SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
