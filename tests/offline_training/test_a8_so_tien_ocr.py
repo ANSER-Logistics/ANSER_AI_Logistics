@@ -485,3 +485,30 @@ def test_bo_do_giu_dong_chi_truyen_co_cho_hoa_don_ban_le(monkeypatch, tmp_path):
     goi.clear()
     asyncio.run(do.chay(tmp_path, 0, False, False))
     assert goi["ban_le"] == {} and goi["cuoc"] == {}, "không cờ thì lời gọi giống hệt trước (đường mặc định không đổi)"
+
+
+def test_http_ban_le_dong_gia_null_giu_cac_dong_khac_va_buoc_nguoi_xem(vision_gia):
+    vision_gia.ket_qua = {"items": [{"name": "A", "price": 100_000, "qty": 1}, {"name": "B", "price": None, "qty": 2}], "total": 300_000}
+    body = _post("/ocr").json()
+    assert body["success"] is True and body["needs_manual_review"] is True
+    assert [i["price"] for i in body["invoice"]["items"]] == [100_000, None], "dòng đọc được vẫn dùng được, dòng thiếu giá là null"
+    v = body["validation"]
+    assert v["is_valid"] is False and v["dong_thieu_gia"] == [2]
+    assert "calculated_total" not in v and "difference" not in v, "không tính lại bằng 0 giả"
+
+
+def test_bo_cham_phan_biet_bo_dong_voi_giu_dong_gia_null(capsys):
+    from offline_training import do_vlm_hoa_don as do
+    from offline_training import vlm_hoadon as v
+
+    ca = {"id": "c", "kind": "retail", "variant": "clean",
+          "gt": {"items": [{"name": "A", "price": 100, "qty": 1}, {"name": "B", "price": 200, "qty": 1}], "total": 330}}
+    bo = v.cham(ca, {"items": [{"name": "A", "price": 100, "qty": 1}], "total": 330})
+    giu = v.cham(ca, {"items": [{"name": "A", "price": 100, "qty": 1}, {"name": "B", "price": None, "qty": 1}], "total": 330})
+    assert bo["dong_dung"] is False and giu["dong_dung"] is False
+    g_bo, g_giu = v.tong_hop([bo])["all"], v.tong_hop([giu])["all"]
+    assert (g_bo["mat_dong"], g_bo["gia_null"]) == (1, 0)
+    assert (g_giu["mat_dong"], g_giu["gia_null"]) == (0, 1)
+    do.in_bang(v.tong_hop([bo, giu]))
+    chu = capsys.readouterr().out
+    assert "mất dòng" in chu and "giá null" in chu

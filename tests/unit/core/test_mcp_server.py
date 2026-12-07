@@ -187,8 +187,9 @@ def test_thieu_ten_dong_van_chay_duoc():
 
 
 def test_gia_hoac_tong_de_trong_khong_lam_sap():
+    """Không sập, và KHÔNG coi giá trống là 0: trước đây trả "tính ra 0, hợp lệ" cho một hoá đơn chưa đọc được gì (R1, #39)."""
     kq = MCPServer.validate_invoice_total(
         items=[{"name": "A", "price": None, "qty": None}], stated_total=None,
     )
-    assert kq["calculated_total"] == 0
-    assert kq["is_valid"]
+    assert kq["is_valid"] is False and kq["dong_thieu_gia"] == [1]
+    assert "calculated_total" not in kq and "difference" not in kq

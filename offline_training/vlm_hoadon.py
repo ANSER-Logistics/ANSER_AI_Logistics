@@ -200,6 +200,10 @@ def cham(ca: dict[str, Any], out: Any) -> dict[str, Any]:
         kq["tat_ca_dung"] = kq["dong_dung"] and kq["tong_dung"]
         kq["dien_0"] = sum(1 for i in raw_items if isinstance(i, dict) and _la_so_khong(i.get("price")))
         kq["dien_so_khac"] = 0
+        # "Bỏ dòng" và "giữ dòng, giá null" cùng làm `dong_dung = False`: đếm riêng để lượt đo `--giu-dong` trả lời được (#39).
+        kq["so_dong_gt"] = len(gt["items"])
+        kq["so_dong_out"] = sum(1 for i in raw_items if isinstance(i, dict))
+        kq["gia_null"] = sum(1 for i in raw_items if isinstance(i, dict) and i.get("price") is None)
     else:
         for truong in ("carrier_name", "origin", "destination", "plate_number"):
             kq[truong] = _chuan(gt.get(truong)) == _chuan(out.get(truong))
@@ -238,7 +242,7 @@ def tong_hop(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     for r in rows:
         for khoa in (f"{r['kind']}/{r['variant']}", f"{r['kind']}/all", "all"):
             g = nhom.setdefault(khoa, {"n": 0, "parse": 0, "tat_ca_dung": 0, "tong_dung": 0,
-                                       "dien_0": 0, "dien_so_khac": 0, "chep_nhieu_loan": 0})
+                                       "dien_0": 0, "dien_so_khac": 0, "chep_nhieu_loan": 0, "mat_dong": 0, "gia_null": 0})
             g["n"] += 1
             g["parse"] += bool(r["parse"])
             g["tat_ca_dung"] += bool(r.get("tat_ca_dung"))
@@ -246,6 +250,8 @@ def tong_hop(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             g["dien_0"] += int(r.get("dien_0", 0))
             g["dien_so_khac"] += int(r.get("dien_so_khac", 0))
             g["chep_nhieu_loan"] += bool(r.get("chep_nhieu_loan"))
+            g["mat_dong"] += r.get("so_dong_out", 0) < r.get("so_dong_gt", 0)
+            g["gia_null"] += int(r.get("gia_null", 0))
     return nhom
 
 
