@@ -529,6 +529,15 @@ class Prompts:
         "TUYỆT ĐỐI không đoán, không điền 0. Bỏ qua dòng nào không đọc được."
     )
 
+    # Bản THỨ BA của phần 2b (Brain#39, 05/12/2026), chỉ để ĐO: bản chuỗi còn câu "Bỏ qua dòng nào không đọc được", làm mất dòng âm thầm (`items` ngắn đi,
+    # `total` không còn khớp nhưng kết quả vẫn trông hợp lệ). Bản này giữ dòng và để giá `null`. Dẫn xuất từ bản chuỗi bằng `replace` để chỉ khác ĐÚNG một câu;
+    # test khoá việc câu cũ đã biến mất. MẶC ĐỊNH TẮT, bật bằng `extract_invoice(giu_dong=True)` / `do_vlm_hoa_don.py --giu-dong`; chưa đo trên ảnh.
+    VLM_INVOICE_CHUOI_GIU_DONG = VLM_INVOICE_CHUOI.replace(
+        "Bỏ qua dòng nào không đọc được.",
+        "Dòng nào đọc được tên hàng mà KHÔNG đọc được giá thì VẪN ghi dòng đó với price là null: "
+        "KHÔNG bỏ dòng, KHÔNG đoán giá.",
+    )
+
     VLM_FREIGHT_CHUOI = (
         "Bạn là hệ thống đọc HOÁ ĐƠN CƯỚC VẬN TẢI của nhà xe. Đọc ảnh và trả về "
         "DUY NHẤT một JSON hợp lệ, KHÔNG kèm giải thích.\n"
