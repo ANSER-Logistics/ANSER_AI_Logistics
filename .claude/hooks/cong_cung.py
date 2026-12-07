@@ -56,15 +56,68 @@ def _duong_tuong_doi(duong: str, cwd: Path) -> str | None:
         return None
 
 
-def kiem_ghi_tep(duong: str, cwd: Path) -> None:
-    rel = _duong_tuong_doi(duong, cwd)
-    if rel is None:
-        return
+def _kiem_tuong_doi(rel: str) -> None:
+    """Luật `src/data/` và `.env` trên đường dẫn đã tính so với gốc một worktree (kiểu posix, chữ thường)."""
     if rel == "src/data" or rel.startswith("src/data/"):
         raise Chan("R2: không ghi vào src/data/ (nơi có thể chứa dữ liệu khách). Cần thật thì nhờ chủ dự án sửa tay.")
     ten = rel.rsplit("/", 1)[-1]
     if ten == ".env" or (ten.startswith(".env.") and ten != ".env.example"):
         raise Chan("R2b: không ghi tệp .env. Đổi cách giữ bí mật phải hỏi chủ dự án trước.")
+
+
+def _chuan(p: Path | str) -> str:
+    return os.path.normcase(os.path.realpath(p))
+
+
+def _git_chung(thu_muc: Path) -> Path | None:
+    """
+    Thư mục git CHUNG (`--git-common-dir`) của repo chứa `thu_muc`; mọi worktree của một kho trỏ về cùng một nơi. None nếu `thu_muc` không nằm trong repo git.
+    Mọi lỗi khác thì ném: cổng hỏng thì CHẶN, không đoán "chắc là repo khác" (Brain#303).
+    """
+    r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=thu_muc, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+    if r.returncode != 0:
+        if "not a git repository" in r.stderr.lower():
+            return None
+        raise RuntimeError(f"git rev-parse trả mã {r.returncode}")
+    chung = Path(r.stdout.strip())
+    return Path(_chuan(chung if chung.is_absolute() else thu_muc / chung))
+
+
+def _cung_kho(thu_muc: Path) -> bool:
+    """`thu_muc` thuộc CÙNG kho git với hook này (một worktree khác, hoặc chính nó)."""
+    kia = _git_chung(thu_muc)
+    return kia is not None and kia == _git_chung(GOC)
+
+
+def _goc_nhanh(p: Path) -> Path | None:
+    """Gốc worktree gần nhất phía trên `p` (thư mục có `.git`, là tệp ở worktree phụ), không cần git. None nếu không nằm trong repo nào."""
+    for d in (p.parent, *p.parents):
+        if (d / ".git").exists():
+            return d
+    return None
+
+
+def kiem_ghi_tep(duong: str, cwd: Path) -> None:
+    """
+    Luật `src/data/` và `.env` áp theo gốc của CHÍNH worktree chứa tệp đích, không chỉ gốc nơi hook nằm (Brain#303): ghi `src/data/x` vào một worktree khác của
+    cùng kho từng lọt vì đường dẫn "nằm ngoài" repo của hook. Worktree lồng bên trong repo của hook cũng được xét theo gốc riêng của nó.
+    Tệp ở repo git KHÁC, hay ngoài mọi repo, không phải việc của cổng này.
+    """
+    p = Path(duong)
+    p = Path(os.path.normpath(p if p.is_absolute() else cwd / p))
+    rel = _duong_tuong_doi(duong, cwd)
+    if rel is not None:
+        _kiem_tuong_doi(rel)
+    goc_dich = _goc_nhanh(p)
+    if goc_dich is None or _chuan(goc_dich) == _chuan(GOC):
+        return
+    if rel is None and not _cung_kho(goc_dich):
+        return
+    try:
+        rel_dich = p.relative_to(goc_dich).as_posix().lower()
+    except ValueError:
+        return
+    _kiem_tuong_doi(rel_dich)
 
 
 def _thu_muc_repo(lenh: str, cwd: Path) -> Path:
@@ -243,7 +296,7 @@ def kiem_commit(repo: Path) -> None:
         raise Chan(f"R2b: thấy chuỗi giống bí mật trong tệp đang đổi, chưa theo dõi hoặc đã stage: {ds}. Giá trị thật thì XOAY nó trước rồi mới dọn; "
                    "fixture của test thì thêm vào BO_QUA của offline_training/quet_secret_pre_commit.py. Không in giá trị ra.")
     py = [t for t in tep if t.endswith(".py")]
-    if py and goc_git == GOC:
+    if py and (goc_git == GOC or _cung_kho(goc_git)):                      # cả worktree khác của cùng kho (Brain#303)
         r = subprocess.run([sys.executable, "-m", "ruff", "check", "--output-format=json", "--no-cache", *py], cwd=goc_git, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=90)
         if r.returncode == 1 and "No module named" not in r.stderr:
