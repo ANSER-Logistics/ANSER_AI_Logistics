@@ -101,10 +101,11 @@
 /src/api/hmac_auth.py               @Dgsonn @ANSER-Logistics/brain
 /src/core/sanitize.py               @Dgsonn @ANSER-Logistics/brain
 
-# Hạ tầng kiểm thử (không gồm test của từng tính năng, tệp nào cũng có): Minh (@wikiepeidia)
-/tests/conftest.py                  @wikiepeidia @ANSER-Logistics/brain
-/tests/support/                     @wikiepeidia @ANSER-Logistics/brain
-/tests/contracts/                   @wikiepeidia @ANSER-Logistics/brain
+# Hạ tầng kiểm thử (không gồm test của từng tính năng, tệp nào cũng có): cả team Brain.
+# Người phụ trách cũ đã chuyển hẳn sang đội Body (chủ dự án chốt 08/12/2026).
+/tests/conftest.py                  @ANSER-Logistics/brain
+/tests/support/                     @ANSER-Logistics/brain
+/tests/contracts/                   @ANSER-Logistics/brain
 
 # RAG và đo lường: Thành (@tranthanh-riu)
 /src/core/knowledge.py              @tranthanh-riu @ANSER-Logistics/brain

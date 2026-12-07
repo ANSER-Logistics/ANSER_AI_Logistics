@@ -113,7 +113,7 @@ Trần hạ tầng phục vụ pilot miễn phí (chủ dự án chốt 04/12/20
 
 *(Mức này thay mức 500.000 đến 700.000đ/tháng cho GPU, mục tiêu bậc T0 ≈ 750.000đ, chủ dự án chốt 21/11/2026; trước đó 5.000.000đ. Hai con số 1,2–1,3 triệu và 2 triệu là trần do chủ dự án đặt; số giờ GPU và tổng chi phí cụ thể là ước tính, chưa đối chiếu với hoá đơn thật. Mỗi lần chọn máy, ghi nhà cung cấp, loại GPU, gói và giá mỗi giờ vào #315.)*
 
-**Đo, huấn luyện và thử mô hình chạy trên pod RunPod** (chủ dự án chốt 08/12/2026; sẽ huỷ Google Colab Pro). Giờ GPU cho các việc này nay tốn tiền từ cùng số dư với pilot; **chủ dự án chưa chốt chúng có tính vào trần ở trên hay không**. Cho tới khi chốt: ước số giờ trước khi chạy, tắt (Terminate) pod ngay khi xong, và ghi giờ đã dùng vào issue của việc đó. Số giờ GPU mỗi tháng phụ thuộc loại GPU và gói thuê: chạy theo giờ làm việc, không chạy 24/7.
+**Đo, huấn luyện và thử mô hình chạy trên pod RunPod** (chủ dự án chốt 08/12/2026; sẽ huỷ Google Colab Pro). **Giờ GPU cho các việc này tính vào trần 1.200.000 đến 1.300.000đ/tháng ở trên**, chung với giờ phục vụ pilot (chủ dự án chốt 08/12/2026). Ước tính với RTX A5000 giá 0,27 USD/giờ (tra 07/12, ghi ở #315), ổ mạng 40 GB và giả định 26.000đ/USD: trần đủ khoảng 160 đến 175 giờ mỗi tháng, xấp xỉ 8 giờ × 22 ngày. Nghĩa là pilot chạy trọn giờ hành chính cả tháng thì không còn giờ cho đo và huấn luyện. Vì vậy: trước khi chạy, ước số giờ; tắt (Terminate) pod ngay khi xong; ghi số giờ đã chạy vào #315, một chỗ duy nhất để cộng cả tháng.
 
 Mọi PR làm tăng chi phí vận hành (model to hơn, context dài hơn, thêm GPU, thêm service thường trực) phải kèm:
 1. Chi phí tăng thêm, tính bằng VNĐ/tháng
@@ -255,14 +255,14 @@ Hai đầu của một việc, mỗi đầu một nơi bắt buộc:
 
 **Vì sao hai đầu chứ không phải một.** Giao việc qua bảng thì ai cũng thấy việc đang ở đâu mà không phải hỏi. Trả việc qua PR thì có một chỗ cụ thể để đọc thay đổi, và có một người khác nhìn trước khi nó thành thật. Thiếu đầu nào thì đầu kia mất tác dụng: giao trên bảng rồi nhận kết quả qua chat thì bảng nói dối; bắt PR mà việc không nằm trên bảng thì không ai biết PR đó thuộc việc nào.
 
-**Điều kiện kỹ thuật, kiểm lại 16/11/2026.** Người được giao phải có quyền `write` trên repo thì mới đẩy nhánh lên được để mở PR. Hiện **cả năm thành viên đều đủ quyền** — không ai cần fork:
+**Điều kiện kỹ thuật, kiểm lại 08/12/2026.** Người được giao phải có quyền `write` trên repo thì mới đẩy nhánh lên được để mở PR. Cả năm người trong bảng đều đủ quyền, không ai cần fork:
 
 | Thành viên | Quyền trên repo Brain |
 |---|---|
-| `Dgsonn`, `tranthanh-riu`, `wikiepeidia` | `write` ✅ |
+| `Dgsonn`, `tranthanh-riu`, `erichocolatte` | `write` ✅ |
 | `SiPhung953`, `PCBoiz` | `admin` ✅ |
 
-*(Bản 07/11 ghi `wikiepeidia` chỉ có `read`, "phải fork mới mở PR được". Sai từ khi quyền được nâng: đo 16/11 bằng lệnh dưới ra `write`, và nhánh của PR #110 đẩy thẳng lên repo được.)*
+*`wikiepeidia` chuyển hẳn sang đội Body (chủ dự án chốt 08/12/2026, bên đó thiếu người): không giao việc Brain và không gắn làm người duyệt PR Brain.*
 
 **Đối chiếu bằng lệnh, đừng nhớ** — bảng này lệch ngay khi ai đó đổi quyền:
 
