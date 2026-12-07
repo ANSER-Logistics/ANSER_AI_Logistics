@@ -113,7 +113,7 @@ Trần hạ tầng phục vụ pilot miễn phí (chủ dự án chốt 04/12/20
 
 *(Mức này thay mức 500.000 đến 700.000đ/tháng cho GPU, mục tiêu bậc T0 ≈ 750.000đ, chủ dự án chốt 21/11/2026; trước đó 5.000.000đ. Hai con số 1,2–1,3 triệu và 2 triệu là trần do chủ dự án đặt; số giờ GPU và tổng chi phí cụ thể là ước tính, chưa đối chiếu với hoá đơn thật. Mỗi lần chọn máy, ghi nhà cung cấp, loại GPU, gói và giá mỗi giờ vào #315.)*
 
-**Đo, huấn luyện và thử mô hình chạy trên pod RunPod** (chủ dự án chốt 08/12/2026; sẽ huỷ Google Colab Pro). Giờ GPU cho các việc này nay tốn tiền từ cùng số dư với pilot; **chủ dự án chưa chốt chúng có tính vào trần ở trên hay không**. Cho tới khi chốt: ước số giờ trước khi chạy, tắt (Terminate) pod ngay khi xong, và ghi giờ đã dùng vào issue của việc đó. Số giờ GPU mỗi tháng phụ thuộc loại GPU và gói thuê: chạy theo giờ làm việc, không chạy 24/7.
+**Đo, huấn luyện và thử mô hình chạy trên pod RunPod** (chủ dự án chốt 08/12/2026; sẽ huỷ Google Colab Pro). **Giờ GPU cho các việc này tính vào trần 1.200.000 đến 1.300.000đ/tháng ở trên**, chung với giờ phục vụ pilot (chủ dự án chốt 08/12/2026). Ước tính với RTX A5000 giá 0,27 USD/giờ (tra 07/12, ghi ở #315), ổ mạng 40 GB và giả định 26.000đ/USD: trần đủ khoảng 160 đến 175 giờ mỗi tháng, xấp xỉ 8 giờ × 22 ngày. Nghĩa là pilot chạy trọn giờ hành chính cả tháng thì không còn giờ cho đo và huấn luyện. Vì vậy: trước khi chạy, ước số giờ; tắt (Terminate) pod ngay khi xong; ghi số giờ đã chạy vào #315, một chỗ duy nhất để cộng cả tháng.
 
 Mọi PR làm tăng chi phí vận hành (model to hơn, context dài hơn, thêm GPU, thêm service thường trực) phải kèm:
 1. Chi phí tăng thêm, tính bằng VNĐ/tháng
