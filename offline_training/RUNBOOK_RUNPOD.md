@@ -2,7 +2,7 @@
 
 Từ 08/12/2026 mọi việc cần GPU chạy trên pod, thay Google Colab ([AGENTS.md §3.1b](../AGENTS.md)). Trang này nói cách chạy; ý nghĩa của các con số đo vẫn đọc ở [RUNBOOK.md](RUNBOOK.md).
 
-> **Các lệnh dưới đây chưa được chạy trên pod thật.** Chúng dựng từ mã trong repo và tài liệu RunPod. Lệnh nào hỏng thì sửa trang này trong cùng PR với kết quả đo.
+> **Trang này dựng từ mã trong repo và tài liệu RunPod; chưa có ai chạy trọn nó trên pod.** Những chỗ vấp ở lần dùng pod đầu (08/12/2026, bình luận ở #315) đã sửa vào đây. Lệnh nào hỏng thì sửa trang này trong cùng PR với kết quả đo.
 
 ## 0. Ba luật trước khi bật máy
 
@@ -20,6 +20,12 @@ Từ 08/12/2026 mọi việc cần GPU chạy trên pod, thay Google Colab ([AGE
 | Dung lượng ổ mạng | 50 GB để đo, 100 GB nếu huấn luyện (ước, chưa đo) | Mô hình gốc và bản gộp mỗi cái khoảng 16 GB |
 | Đĩa container | từ 40 GB (ước, chưa đo) | torch và vLLM cài ở đây |
 | Ảnh | template PyTorch của RunPod, Python 3.10 đến 3.13 | |
+
+Ba điều đã gặp ngày 08/12/2026:
+
+- **Cổng bị chiếm.** nginx của template giữ sẵn 8001, 9091, 7861, 8081, 7270 và 3001. vLLM bật ở 8001 chết với `Address already in use`, trong khi nginx vẫn trả lời `/health` nên tưởng đã lên. Trên pod dùng **18001** (và 18002 cho server thứ hai), kể cả khi chép lệnh từ [RUNBOOK.md](RUNBOOK.md).
+- **Jupyter Lab (cổng 8888) mở ra internet qua proxy của RunPod.** Không dùng thì bỏ 8888 khỏi *Expose HTTP Ports* lúc tạo pod. Bắt buộc tắt trước khi pod có bất kỳ dữ liệu thật nào.
+- **Pod không gắn ổ mạng** thì Terminate là mất venv và trọng số; dựng lại mất 30 đến 40 phút, tính cả chép trọng số. A5000 Secure có lúc hết hàng; phương án dự phòng là 3090.
 
 ## 2. Mã và thư viện (mỗi pod mới)
 
@@ -69,12 +75,16 @@ Một server vLLM, đo qua HTTP đúng như production. Cờ ngữ cảnh và ph
 ```bash
 TEN=anser-v5     # mô hình đang đo
 nohup vllm serve /workspace/$TEN-awq --served-model-name=$TEN --max-model-len=32768 \
-    --gpu-memory-utilization=0.62 --port=8001 --disable-log-requests > /workspace/vllm_$TEN.log 2>&1 &
-until curl -sf localhost:8001/health; do sleep 5; done        # lâu quá thì đọc /workspace/vllm_$TEN.log
+    --gpu-memory-utilization=0.62 --port=18001 --disable-log-requests > /workspace/vllm_$TEN.log 2>&1 &
+# Chờ đúng TÊN MÔ HÌNH, không chờ /health: tiến trình khác giữ cổng cũng trả 200. Server chết thì in cuối nhật ký.
+until curl -sf localhost:18001/v1/models | grep -q "\"$TEN\""; do
+  pgrep -f "vllm serve" > /dev/null || { tail -30 /workspace/vllm_$TEN.log; break; }
+  sleep 5
+done
 
 KQ=/workspace/kq_199/$TEN && mkdir -p $KQ
 for i in 1 2 3 4 5; do
-  python offline_training/benchmark_v3.py --model "openai:http://127.0.0.1:8001/v1#$TEN" \
+  python offline_training/benchmark_v3.py --model "openai:http://127.0.0.1:18001/v1#$TEN" \
       --doi-du-tap-do --thu-lai-n8n --json $KQ/lan$i.json --tho $KQ/lan$i.jsonl > $KQ/lan$i.log 2>&1
   echo "lần $i: mã thoát $?"          # 0 đạt, 1 dưới ngưỡng, 2 thiếu tập đo
 done
@@ -112,7 +122,7 @@ python offline_training/merge_and_quantize.py --stage quant
 Với server vLLM của mục 4 đang chạy:
 
 ```bash
-export ENV=SERVER VLLM_BASE_URL=http://127.0.0.1:8001/v1 VLLM_MODEL=$TEN
+export ENV=SERVER VLLM_BASE_URL=http://127.0.0.1:18001/v1 VLLM_MODEL=$TEN
 export API_AUTH_TOKEN=$(python -c "import secrets; print(secrets.token_urlsafe(32))")   # token tạm của phiên, không ghi tệp
 export BRAIN_URL=http://127.0.0.1:8000 BRAIN_API_TOKEN=$API_AUTH_TOKEN AI_METRICS_PATH=/workspace/ai_metrics.jsonl
 nohup uvicorn src.api.main:app --host 127.0.0.1 --port 8000 > /workspace/brain.log 2>&1 &
