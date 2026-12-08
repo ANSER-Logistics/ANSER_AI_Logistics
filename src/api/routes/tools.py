@@ -549,7 +549,8 @@ def _dem(kq: dict[str, Any], thieu: bool = False) -> dict[str, Any]:
 
 def _dem_kho(kq: dict[str, Any]) -> dict[str, Any]:
     # Cảnh báo "mức CAO" là nhắc đọc kết quả; cảnh báo còn lại là phép kiểm bị bỏ.
-    return _dem(kq, any("mức CAO" not in w for w in kq["warnings"]))
+    # Kỳ ngắn hơn ngưỡng hoặc không có kỳ: bộ soát bỏ phép kiểm hàng không xuất mà không cảnh báo.
+    return _dem(kq, kq["period"]["days"] < inv._DEAD_MIN_DAYS or any("mức CAO" not in w for w in kq["warnings"]))
 
 
 @router.post("/inventory-audit")

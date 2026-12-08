@@ -83,8 +83,12 @@ def test_phep_kiem_khong_chay_thi_khong_ghi_0(capsys, tmp_path):
         assert client.post("/tools/inventory-audit", json={
             "lines": [dong], "period_start": "2026-02-01", "period_end": "2026-01-01"}).status_code == 200
         assert client.post("/tools/health-report", json={"invoices": [no]}).status_code == 200
+        # Kỳ 30 ngày và không gửi kỳ: phép kiểm bị bỏ mà bộ soát không cảnh báo.
+        assert client.post("/tools/inventory-audit", json={
+            "lines": [dong], "period_start": "2026-01-01", "period_end": "2026-01-31"}).status_code == 200
+        assert client.post("/tools/inventory-audit", json={"lines": [dong]}).status_code == 200
     ghi = _nhat_ky()
-    assert [(d.get("so_phat_hien"), d.get("soat_thieu")) for d in ghi] == [(None, 1), (None, 1)]
+    assert [(d.get("so_phat_hien"), d.get("soat_thieu")) for d in ghi] == [(None, 1)] * 4
 
     tep = tmp_path / "tuan.jsonl"
     tep.write_text("\n".join(json.dumps(d) for d in [*ghi, {**ghi[0], "so_phat_hien": 2}]), encoding="utf-8")
