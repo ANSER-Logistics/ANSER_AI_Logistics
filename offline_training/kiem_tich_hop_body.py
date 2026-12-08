@@ -283,11 +283,16 @@ def kiem_man_moi(ket: dict[str, Any]) -> list[Chi]:
         "han_nop": lambda r: bool(r.get("so_muc")),
     }
     ra: list[Chi] = []
+
+    def lay(ten: str) -> dict[str, Any]:
+        v = ket.get(ten)
+        return v if isinstance(v, dict) else {}
+
     for ten, dat in dung.items():
-        r = ket.get(ten) if isinstance(ket.get(ten), dict) else {}
+        r = lay(ten)
         if not r.get("ok") or not dat(r):
             ra.append((TRUOT, f"{ten}: {json.dumps(r, ensure_ascii=False)[:200]}"))
-    v = ket.get("van_ban") if isinstance(ket.get("van_ban"), dict) else {}
+    v = lay("van_ban")
     if not v.get("ok") or not v.get("nguon_ok"):      # phụ thuộc cổng văn bản của nhà nước: báo, không chặn
         ra.append((CANH_BAO, f"getLegalUpdates: {json.dumps(v, ensure_ascii=False)[:160]}"))
     return ra
