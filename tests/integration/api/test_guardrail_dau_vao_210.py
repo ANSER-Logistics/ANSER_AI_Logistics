@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from src.api.main import app  # noqa: E402
 from src.core import config, partner_import, vat_catalog  # noqa: E402
-from src.core.chunking import chunk_document  # noqa: E402
+from src.core.chunking import MAX_CHARS, chunk_document  # noqa: E402
 from src.core.knowledge import KnowledgeBase  # noqa: E402
 from tests.unit.core.test_knowledge import FakeCollection, FakeEmbedder, FakeReranker  # noqa: E402
 
@@ -117,6 +117,54 @@ def test_nap_lai_ban_qua_tran_khong_xoa_ban_cu(monkeypatch):
     moi = client.post("/knowledge/documents", files={"file": ("quy_dinh.txt", _van_ban(12).encode())}, data={"workspace_id": HP})
     assert moi.status_code == 422
     assert kb.collection.rows == truoc
+
+
+def _dong_rat_dai(so_dong: int = 400, do_dai: int = 12_000) -> str:
+    """Đầu vào review #322: mỗi dòng dài hơn MAX_CHARS nên mỗi dòng thành một đoạn, số đoạn dưới trần nhưng mỗi đoạn rất dài."""
+    dong = (DAU_HIEU + " ") + "x" * (do_dai - len(DAU_HIEU) - 1)
+    return "\n".join(dong for _ in range(so_dong))
+
+
+def test_doan_dai_duoi_tran_so_doan_van_422_khong_nhung(monkeypatch):
+    """Review #322: trần số đoạn không đo độ dài đoạn. 400 dòng x 12.000 ký tự (4,8 MB) ra 400 đoạn < 500, đoạn dài nhất 36.002 ký tự."""
+    kb, emb = _kb(monkeypatch)
+    van_ban = _dong_rat_dai()
+    doan = chunk_document(van_ban)
+    assert len(doan) <= kb._max_chunks, "đầu vào phải lọt trần số đoạn, không thì test này đo trùng test trên"
+    r = client.post("/knowledge/documents", files={"file": ("dong_dai.txt", van_ban.encode())}, data={"workspace_id": HP})
+    assert r.status_code == 422
+    assert "ký tự" in r.json()["detail"]
+    assert emb.so_doan_da_nhung == 0, "không được nhúng đoạn nào"
+    assert kb.collection.rows == {}
+
+
+def test_nap_lai_ban_doan_dai_khong_xoa_ban_cu(monkeypatch):
+    kb, _ = _kb(monkeypatch)
+    cu = client.post("/knowledge/documents", files={"file": ("dong_dai.txt", _van_ban(2).encode())}, data={"workspace_id": HP})
+    assert cu.status_code == 200 and cu.json()["chunks"] > 0
+    truoc = dict(kb.collection.rows)
+    moi = client.post("/knowledge/documents", files={"file": ("dong_dai.txt", _dong_rat_dai().encode())}, data={"workspace_id": HP})
+    assert moi.status_code == 422
+    assert kb.collection.rows == truoc
+
+
+@pytest.mark.parametrize("do_dai", [200, 400, 800, 1_150, MAX_CHARS])
+@pytest.mark.parametrize("cach_dong", ["\n", "\n\n"])
+def test_dong_khong_qua_max_chars_khong_bao_gio_cham_tran_ky_tu(monkeypatch, do_dai, cach_dong):
+    """Phần chồng lấn được chép sang đoạn sau, nên `trần đoạn x MAX_CHARS` chặn nhầm văn bản có đoạn văn dài (đo: 1,5-2,9 lần).
+    Bất biến: dòng nào cũng <= MAX_CHARS và số đoạn lọt trần thì trần ký tự không được chặn, kể cả dòng dài đúng MAX_CHARS."""
+    tran = 5
+    kb, emb = _kb(monkeypatch, tran=tran)
+    dong = (DAU_HIEU + " ") + "x" * (do_dai - len(DAU_HIEU) - 1)
+    so_dong = 1
+    while len(chunk_document(cach_dong.join([dong] * (so_dong + 1)))) <= tran:
+        so_dong += 1
+    van_ban = cach_dong.join([dong] * so_dong)
+    # Ca xấu nhất: tài liệu dài nhất còn lọt trần số đoạn (có dòng trắng thì số đoạn nhảy 2 một lần, không chạm đúng trần).
+    assert len(chunk_document(van_ban)) <= tran < len(chunk_document(cach_dong.join([dong] * (so_dong + 1))))
+    assert len(chunk_document(van_ban)) >= tran - 1
+    r = client.post("/knowledge/documents", files={"file": ("doan_van.txt", van_ban.encode())}, data={"workspace_id": HP})
+    assert r.status_code == 200, r.json()
 
 
 def test_tai_lieu_dung_tran_van_nap(monkeypatch):
