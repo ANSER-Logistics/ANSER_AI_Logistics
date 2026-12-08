@@ -3,8 +3,10 @@
 """
 
 import json
+from datetime import date
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from offline_training import su_dung_hang_tuan as sd
@@ -75,6 +77,7 @@ def test_cong_cu_soat_ghi_so_phat_hien_con_so_khong_duoc_thi_vang():
 
 
 def test_phep_kiem_khong_chay_thi_khong_ghi_0(capsys, tmp_path):
+    pytest.importorskip("docx")      # /health-report dựng .docx
     dong = {"code": "A", "name": "A", "opening_qty": 5, "opening_value": 500, "in_qty": 0, "in_value": 0,
             "out_qty": 0, "out_value": 0, "closing_qty": 5, "closing_value": 500}
     no = {"code": "K", "invoice": "H1", "remaining": 100, "due_date": "2026-01-01"}
@@ -97,3 +100,42 @@ def test_phep_kiem_khong_chay_thi_khong_ghi_0(capsys, tmp_path):
     tep.write_text("\n".join(json.dumps(d) for d in [*ghi, {**ghi[0], "so_phat_hien": 2}]), encoding="utf-8")
     assert sd.main([str(tep)]) == 0
     assert "phát hiện: 2 (chưa đủ)" in capsys.readouterr().out
+
+
+def test_route_nhap_tep_cung_duoc_dem_va_bo_soat_thi_la_thieu(capsys, tmp_path, monkeypatch):
+    pytest.importorskip("openpyxl")
+    from sample_data import make_sample_data as m
+
+    monkeypatch.setattr("src.api.routes.tools.hom_nay_vn", lambda: date(2026, 12, 1))      # bảng thuế còn hiệu lực
+
+    m.ghi_doi_tac(tmp_path / "khach.xlsx", "khách hàng")
+    m.ghi_danh_muc(tmp_path / "hang.xlsx")
+    m.ghi_hoa_don(tmp_path / "hd.xml", "hoa_don_mua_mau.xml")
+    hong = tmp_path / "hong.xlsx"
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active.append(["Không phải bảng nào cả"])
+    wb.save(hong)
+
+    def gui(client, duong_dan, tep, **form):
+        kq = client.post(duong_dan, files={"file": (tep.name, tep.read_bytes())}, data=form)
+        assert kq.status_code == 200, (duong_dan, kq.status_code, kq.text[:200])
+        return kq.json()
+
+    with TestClient(app) as client:
+        doi_tac = gui(client, "/tools/partner-import", tmp_path / "khach.xlsx", role="khách hàng")
+        hang = gui(client, "/tools/product-import", tmp_path / "hang.xlsx")
+        hoa_don = gui(client, "/tools/einvoice-import", tmp_path / "hd.xml", company_tax_id=m.CONG_TY_MAU[1])
+        for duong_dan in ("/tools/partner-import", "/tools/product-import", "/tools/inventory-import"):
+            assert gui(client, duong_dan, hong)["audit"] is None
+    ghi = _nhat_ky()
+    assert [d.get("so_phat_hien") for d in ghi[:3]] == [len(x) for x in (doi_tac["audit"]["findings"], hang["audit"]["findings"], hoa_don["findings"])]
+    assert [(d.get("so_phat_hien"), d.get("soat_thieu")) for d in ghi[3:]] == [(None, 1)] * 3
+
+    tep = tmp_path / "tuan.jsonl"
+    tep.write_text("\n".join(json.dumps(d) for d in [{**ghi[0], "so_phat_hien": 0}, ghi[3]]), encoding="utf-8")
+    assert sd.main([str(tep)]) == 0
+    assert "phát hiện: chưa biết" in capsys.readouterr().out
+    tuan, hong_dong = sd.gom_tuan([json.dumps({**ghi[0], "so_phat_hien": None})])
+    assert hong_dong == 0 and [x["dat"] for x in tuan.values()] == [1]

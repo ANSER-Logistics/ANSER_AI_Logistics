@@ -38,7 +38,7 @@ def gom_tuan(dong: Iterable[str]) -> tuple[dict[str, dict], int]:
             r = json.loads(d)
             luc = datetime.fromisoformat(r["ts"]).astimezone(GIO_VN)
             ma, ten = int(r["ma"]), str(r["duong_dan"]).removeprefix("/tools/")
-            so = int(r["so_phat_hien"]) if "so_phat_hien" in r else None
+            so = int(r["so_phat_hien"]) if r.get("so_phat_hien") is not None else None
         except (ValueError, KeyError, TypeError):
             hong += 1
             continue
@@ -67,7 +67,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     for ten_tuan, m in tuan.items():
         chi_tiet = ", ".join(f"{k} {v}" for k, v in m["cong_cu"].most_common()) or "không có"
-        phat_hien = "chưa biết" if m["phat_hien"] is None else f"{m['phat_hien']}{' (chưa đủ)' if m['thieu'] else ''}"
+        chua_biet = m["phat_hien"] is None or (m["thieu"] and not m["phat_hien"])      # 0 từ lượt thiếu không phải là "sạch"
+        phat_hien = "chưa biết" if chua_biet else f"{m['phat_hien']}{' (chưa đủ)' if m['thieu'] else ''}"
         print(f"{ten_tuan}: {m['dat']} lượt thành công, {m['loi']} lượt lỗi, phát hiện: {phat_hien}. Công cụ: {chi_tiet}")
     if hong:
         print(f"Bỏ qua {hong} dòng hỏng.")

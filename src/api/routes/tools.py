@@ -553,6 +553,16 @@ def _dem_kho(kq: dict[str, Any]) -> dict[str, Any]:
     return _dem(kq, kq["period"]["days"] < inv._DEAD_MIN_DAYS or any("mức CAO" not in w for w in kq["warnings"]))
 
 
+def _dem_doi_tac(kq: dict[str, Any]) -> dict[str, Any]:
+    return _dem(kq, bool(kq["summary"]["khách_chưa_có_số_dư"] or kq["summary"]["nhà_cung_cấp_chưa_có_số_dư"]))
+
+
+def _dem_thue(kq: dict[str, Any]) -> dict[str, Any]:
+    # Không mã nào được đối chiếu, hoặc bảng tra đã hết hiệu lực: 0 không có nghĩa là danh mục sạch.
+    s = kq["summary"]
+    return _dem(kq, s["không_tra_được"] == s["số_mã"] or hom_nay_vn() > date.fromisoformat(vc.HIEU_LUC_DEN))
+
+
 @router.post("/inventory-audit")
 async def tool_inventory_audit(
     req: InventoryAuditRequest, x_api_token: Optional[str] = Header(None)
@@ -638,6 +648,7 @@ async def tool_inventory_import(
             "xem 'checks'. Kiểm trên dữ liệu đọc sai còn nguy hơn không kiểm: "
             "kết quả trông sạch sẽ và thuyết phục trong khi mọi con số đã lệch cột."
         )
+        metrics.dem_phat_hien(0, True)
         return payload
 
     # Giá vốn suy ra được cho từng mã, KÈM chỗ lấy ra. Body dùng bảng này để
@@ -693,7 +704,7 @@ async def tool_partner_audit(
              for p in req.suppliers],
             gia_von_moi_ngay=req.cogs_per_day,
         )
-        return _dem(kq, bool(kq["summary"]["khách_chưa_có_số_dư"] or kq["summary"]["nhà_cung_cấp_chưa_có_số_dư"]))
+        return _dem_doi_tac(kq)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -716,8 +727,7 @@ async def tool_vat_catalog_audit(
     require_api_token(x_api_token)
     try:
         kq = vc.audit_vat_catalog([vc.SanPham(**p.model_dump()) for p in req.products])
-        # Không mã nào được đối chiếu, hoặc bảng tra đã hết hiệu lực: 0 không có nghĩa là danh mục sạch.
-        return _dem(kq, not kq["summary"]["số_mã"] or hom_nay_vn() > date.fromisoformat(vc.HIEU_LUC_DEN))
+        return _dem_thue(kq)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -792,11 +802,12 @@ async def tool_partner_import(
             "Chưa đọc chắc chắn được danh sách nên không soi công nợ — xem 'checks'. "
             "Soi trên dữ liệu thiếu dòng sẽ cho ra tỷ lệ tập trung sai mà vẫn trông hợp lý."
         )
+        metrics.dem_phat_hien(0, True)
         return payload
 
     khach = res.partners if res.role != pi.NHA_CUNG_CAP else []
     ncc = res.partners if res.role == pi.NHA_CUNG_CAP else []
-    payload["audit"] = rcv.audit_partners(khach, ncc)
+    payload["audit"] = _dem_doi_tac(rcv.audit_partners(khach, ncc))
     return payload
 
 
@@ -831,8 +842,9 @@ async def tool_product_import(
         payload["audit_skipped_reason"] = (
             "Chưa đọc chắc chắn được danh mục nên không đối chiếu thuế suất — xem 'checks'."
         )
+        metrics.dem_phat_hien(0, True)
         return payload
-    payload["audit"] = vc.audit_vat_catalog(res.products)
+    payload["audit"] = _dem_thue(vc.audit_vat_catalog(res.products))
     return payload
 
 
@@ -850,7 +862,9 @@ async def tool_einvoice_import(
     require_api_token(x_api_token)
     data = await _doc_file(request, file)
     try:
-        return await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
+        kq = await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
+        # Không rõ mua hay bán thì phép nhắc chứng từ thanh toán (chỉ cho hoá đơn mua) không chạy.
+        return _dem(kq, kq["chieu"] not in ("mua", "ban"))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
