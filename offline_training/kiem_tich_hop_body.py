@@ -269,6 +269,44 @@ def node_dung_duoc(phien_ban: str) -> bool:
     return chinh >= 24 or (chinh == 23 and phu >= 6) or (chinh == 22 and phu >= 18)
 
 
+def kiem_man_moi(ket: dict[str, Any]) -> list[Chi]:
+    """Các hàm brain.ts của những màn Body gộp sau demo, đối chiếu đáp án của `sample_data`."""
+    from sample_data import make_sample_data as m
+
+    dap_gia = {n: [list(x) for x in v] for n, v in m.DAP_AN_BANG_GIA[0].items()}
+    dung: dict[str, Callable[[dict[str, Any]], bool]] = {
+        "hoa_don": lambda r: (r.get("chieu"), r.get("tong"), r.get("co_nhap"), r.get("khop")) == ("mua", m.DAP_AN_HOA_DON["hoa_don_mua_mau.xml"]["tong"], True, "exact_code"),
+        "bang_gia": lambda r: r.get("nhom") == dap_gia,
+        "doi_tac": lambda r: r.get("so_dong") == len(m.DOI_TAC["khách hàng"]) and bool(r.get("co_soat")) and bool(r.get("so_phat_hien")),
+        "hang_hoa": lambda r: r.get("so_dong") == len(m.DANH_MUC) and r.get("so_phat_hien") is not None,
+        "bieu_mau": lambda r: (r.get("so_byte") or 0) > 1000,
+        "han_nop": lambda r: bool(r.get("so_muc")),
+    }
+    ra: list[Chi] = []
+    for ten, dat in dung.items():
+        r = ket.get(ten) if isinstance(ket.get(ten), dict) else {}
+        if not r.get("ok") or not dat(r):
+            ra.append((TRUOT, f"{ten}: {json.dumps(r, ensure_ascii=False)[:200]}"))
+    v = ket.get("van_ban") if isinstance(ket.get("van_ban"), dict) else {}
+    if not v.get("ok") or not v.get("nguon_ok"):      # phụ thuộc cổng văn bản của nhà nước: báo, không chặn
+        ra.append((CANH_BAO, f"getLegalUpdates: {json.dumps(v, ensure_ascii=False)[:160]}"))
+    return ra
+
+
+def _ghi_tep_man_moi(thu_muc: Path) -> None:
+    from sample_data import make_sample_data as m
+
+    thu_muc.mkdir()
+    m.ghi_hoa_don(thu_muc / "hoa_don_mua_mau.xml", "hoa_don_mua_mau.xml")
+    for ten in m.BANG_GIA_NHA_XE:
+        m.ghi_bang_gia(thu_muc / ten, ten)
+    m.ghi_doi_tac(thu_muc / "khach_hang_mau.xlsx", "khách hàng")
+    m.ghi_danh_muc(thu_muc / "danh_muc_hang_hoa_mau.xlsx")
+    ten_form = {"nha_xe": "carrier", "don_vi_mac_dinh": "don_vi", "thue_mac_dinh": "thue"}    # ten truong nhu route cua Body gui
+    cau_hinh = {"mst": m.CONG_TY_MAU[1], "vai_khach": "khách hàng", "bang_gia": {t: {ten_form[k]: x for k, x in v["khai"].items()} for t, v in m.BANG_GIA_NHA_XE.items()}}
+    (thu_muc / "cau_hinh.json").write_text(json.dumps(cau_hinh, ensure_ascii=False), encoding="utf-8")
+
+
 def kiem_brain_ts(ket: Any, can_model: bool, co_token: bool) -> Chi:
     """Kết quả chạy CHÍNH brain.ts của Body (`chay_brain_ts.mts`): Body có đọc được câu trả lời của Brain không."""
     if not isinstance(ket, dict):
@@ -297,11 +335,12 @@ def kiem_brain_ts(ket: Any, can_model: bool, co_token: bool) -> Chi:
         mau.append((TRUOT, f"askBrain: {ch.get('kind')} {ch.get('loi', '')}".strip()))
     else:
         mau.append(kiem_chat({"status": "completed", "result": {"answer": ch.get("tra_loi")}}, float(ch.get("giay") or 0), can_model))
+    mau += kiem_man_moi(ket)
     for xau in (TRUOT, MOCK, CANH_BAO):
         loi = [ct for tt, ct in mau if tt == xau]
         if loi:
             return xau, "; ".join(loi)
-    return DAT, "health, báo cáo, nạp tồn kho, lỗi token sai và chat đều đọc được qua mã thật của Body"
+    return DAT, "health, báo cáo, tồn kho, hoá đơn, bảng giá xe, đối tác, hàng hoá, biểu mẫu, hạn nộp, token sai và chat đều đọc được qua mã thật của Body"
 
 
 def chay_brain_ts(url: str, token: str, brain_ts: str, han_chat_s: float, file_ton_kho: Path, file_ban_sau: Path) -> Any:
@@ -325,6 +364,7 @@ def chay_brain_ts(url: str, token: str, brain_ts: str, han_chat_s: float, file_t
         (thu_muc / "brain.ts").write_text(ma_nguon, encoding="utf-8")
         runner = thu_muc / "chay_brain_ts.mts"
         runner.write_text((ROOT / "offline_training" / "chay_brain_ts.mts").read_text(encoding="utf-8"), encoding="utf-8")
+        _ghi_tep_man_moi(thu_muc / "mau")
         moi_truong = {k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE")}
         moi_truong.update({"BRAIN_URL": url, "BRAIN_CHAT_TIMEOUT_MS": str(int(han_chat_s * 1000))})
         if token:
