@@ -323,7 +323,7 @@ def test_cli_do_rag_mock_va_ablation_xuat_json(tmp_path, capsys):
 
 
 def test_duong_mac_dinh_cua_bo_do_khop_kb_search(tmp_path):
-    """Bộ đo chép lại các bước của `KnowledgeBase.search`; ai đổi `search` mà không đổi bộ đo thì test này đỏ (R4)."""
+    """Đường mặc định của bộ đo phải cho đúng đoạn và điểm mà `KnowledgeBase.search` trả (R4)."""
     kb, cau = _kho_nho(tmp_path)
     cau_hoi = [cau[i] for i in range(0, 30, 3)] + ["Chính sách thưởng doanh số quý 4 quy định thế nào?"]
     for q in cau_hoi:
@@ -333,13 +333,26 @@ def test_duong_mac_dinh_cua_bo_do_khop_kb_search(tmp_path):
         assert [(p.text, p.score) for p in cua_do] == [(p.text, p.score) for p in that], q
 
 
-def test_dap_an_khong_nam_tron_trong_doan_nao_thi_loai_va_dem(tmp_path):
+def test_bo_do_va_search_lay_ung_vien_bang_cung_mot_ham_va_cung_do_sau(tmp_path, monkeypatch):
+    kb, cau = _kho_nho(tmp_path)
+    goi: list[tuple] = []
+    that = kb.lay_ung_vien
+    monkeypatch.setattr(kb, "lay_ung_vien", lambda *a: goi.append(a[3:]) or that(*a))
+    kb.search("ws_test", cau[0])
+    dr.truy_hoi_ung_vien(kb, "ws_test", cau[0])
+    assert len(goi) == 2 and goi[0] == goi[1]
+
+
+def test_dap_an_khong_nam_tron_trong_doan_nao_van_tinh_la_truot_va_dem(tmp_path, capsys):
     kb, cau = _kho_nho(tmp_path)
     cat_doi = _cau_tu_nhien(0, cau[0], "")
     cat_doi["doan_chuan"] = cau[0] + " " + cau[1]      # trải qua hai văn bản: không đoạn nào chứa trọn
-    kq = dr.danh_gia_cau_hinh(kb, "ws_test", [cat_doi, _cau_tu_nhien(2, cau[2], "")])
-    assert kq.n_cau_khong_the_trung == 1 and kq.n_cau_co_tai_lieu == 1
-    assert kq.recall_20 == 1.0, "câu không thể trúng không được tính là trượt"
+    bo = [cat_doi, _cau_tu_nhien(2, cau[2], "")]
+    kq = dr.danh_gia_cau_hinh(kb, "ws_test", bo)
+    assert kq.n_cau_khong_the_trung == 1 and kq.n_cau_co_tai_lieu == 2
+    assert kq.recall_20 == 0.5, "bỏ câu đó khỏi mẫu số thì Recall thành 1.0"
+    dr.in_bao_cao([kq], bo, tmp_path)
+    assert "CHƯA ĐO: cách chấm chỉ cho tối đa 0.500" in capsys.readouterr().out
 
 
 def test_tat_reranker_thi_chi_so_tu_choi_va_duong_cong_la_null(tmp_path):

@@ -45,13 +45,14 @@ from offline_training.dgen_common import GENERATED_DIR  # noqa: E402
 from src.core import doc_extract  # noqa: E402
 from src.core.grounding import guard_answer  # noqa: E402
 from src.core.knowledge import (  # noqa: E402
+    N_BM25,
+    N_UNG_VIEN,
     RELEVANCE_THRESHOLD,
     KnowledgeBase,
     Passage,
     format_for_prompt,
     is_effective,
-    merge_candidates,
-    sigmoid,
+    select_relevant,
     to_date_int,
     to_float_lists,
 )
@@ -62,7 +63,6 @@ DOCS_DIR = ROOT / "src" / "data" / "docs"
 INTERNAL_DOC_NAME = "chinh_sach_cua_hang.txt"
 DEFAULT_DATASET_PATH = GENERATED_DIR / "do_rag_eval.jsonl"
 NGUONG_RECALL20_MUC_TIEU = 0.80
-_DA_CANH_BAO_BM25 = False
 
 def _chuan_chuoi(text: str) -> str:
     return " ".join((text or "").split()).casefold()
@@ -183,8 +183,8 @@ def truy_hoi_ung_vien(
     workspace_id: str,
     query: str,
     *,
-    n_dense: int = 10,
-    n_bm25: int = 5,
+    n_dense: int = N_UNG_VIEN,
+    n_bm25: int = N_BM25,
     dung_bm25: bool = True,
     dung_reranker: bool = True,
     tong_doan_kha_dung: int = 0,
@@ -194,74 +194,18 @@ def truy_hoi_ung_vien(
         return []
 
     ngay = int((on_date or hom_nay_vn()).strftime("%Y%m%d"))
-    dieu_kien: dict[str, Any] = {
-        "$and": [
-            {"workspace_id": workspace_id},
-            {"eff_from_int": {"$lte": ngay}},
-            {"eff_to_int": {"$gte": ngay}},
-        ]
-    }
-
-    dense: list[tuple[str, dict[str, Any]]] = []
-    n_query = min(n_dense, tong_doan_kha_dung) if tong_doan_kha_dung > 0 else n_dense
-    if n_query > 0:
-        kq = kb.collection.query(
-            query_embeddings=to_float_lists(kb.embedder.encode([query])),
-            n_results=n_query,
-            where=dieu_kien,
-        )
-        docs = (kq.get("documents") or [[]])[0]
-        metas = (kq.get("metadatas") or [[]])[0]
-        dense = list(zip(docs, metas))
-
-    lexical: list[tuple[str, dict[str, Any]]] = []
-    if dung_bm25 and n_bm25 > 0:
-        try:
-            bm25, pairs = kb._bm25_for(workspace_id)
-            if bm25 and pairs:
-                from underthesea import word_tokenize
-
-                diem = bm25.get_scores(word_tokenize(query.lower()))
-                xep = sorted(zip(diem, pairs), key=lambda x: x[0], reverse=True)
-                lexical = [p for _, p in xep if is_effective(p[1], ngay)][:n_bm25]
-        except Exception:
-            # Không nuốt im lặng (AGENTS §4.1): cấu hình "hybrid" mà BM25 hỏng thì thực chất chỉ chạy vector.
-            global _DA_CANH_BAO_BM25
-            if not _DA_CANH_BAO_BM25:
-                _DA_CANH_BAO_BM25 = True
-                logger.warning("BM25 không chạy được, truy hồi lai rơi về chỉ vector", exc_info=True)
-            lexical = []
-
-    candidates = merge_candidates(dense, lexical)
+    n_vector = min(n_dense, tong_doan_kha_dung) if tong_doan_kha_dung > 0 else n_dense
+    candidates = kb.lay_ung_vien(workspace_id, query, ngay, n_vector, n_bm25 if dung_bm25 else 0)
     if not candidates:
         return []
 
     if dung_reranker:
-        raw = kb.reranker.predict([[query, text] for text, _ in candidates])
-        scored = [
-            (sigmoid(float(s)), text, meta)
-            for s, (text, meta) in zip(list(raw), candidates)
-        ]
-        scored.sort(key=lambda x: x[0], reverse=True)
+        scored = kb.cham_diem(query, candidates)
     else:
-        n_cand = max(len(candidates), 1)
-        scored = [
-            (round(1.0 - (idx / (n_cand + 1)), 4), text, meta)
-            for idx, (text, meta) in enumerate(candidates)
-        ]
+        n_cand = len(candidates)
+        scored = [(round(1.0 - (idx / (n_cand + 1)), 4), text, meta) for idx, (text, meta) in enumerate(candidates)]
 
-    return [
-        Passage(
-            text=text,
-            source=str(meta.get("source", "?")),
-            score=round(float(score), 4),
-            chunk_index=int(meta.get("chunk_index", 0)),
-            heading=str(meta.get("heading", "")),
-            effective_from=meta.get("effective_from") or None,
-            effective_to=meta.get("effective_to") or None,
-        )
-        for score, text, meta in scored
-    ]
+    return select_relevant(scored, float("-inf"), len(scored))      # mọi ứng viên, xếp theo điểm, chưa lọc ngưỡng
 
 
 def xac_suat_may_rui(n_tong: int, n_dung: int, k: int) -> float:
@@ -353,7 +297,7 @@ class KetQuaDo:
     n_cau_co_tai_lieu: int
     n_cau_tu_choi: int
     n_tai_lieu_doc_lap: int
-    n_cau_khong_the_trung: int  # câu có tài liệu nhưng không đoạn nào chứa trọn đáp án (cách chia đoạn), không đo Recall/MRR
+    n_cau_khong_the_trung: int  # câu có tài liệu mà không đoạn nào chứa trọn đáp án: vẫn tính là trượt, nên đây là trần của Recall
     n_chuyen_web: int  # câu có tài liệu, kho không trả đoạn nào, hệ thống chuyển sang tra web: không tính là trả lời
     tong_doan_trong_kho: int
     recall_15: float | None
@@ -423,8 +367,8 @@ def _do_mot_nhom(
             kb,
             workspace_id,
             q,
-            n_dense=10 if dung_bm25 else 15,
-            n_bm25=5,
+            n_dense=N_UNG_VIEN if dung_bm25 else N_UNG_VIEN + N_BM25,
+            n_bm25=N_BM25,
             dung_bm25=dung_bm25,
             dung_reranker=dung_reranker,
             tong_doan_kha_dung=n_tong_doan,
@@ -434,8 +378,8 @@ def _do_mot_nhom(
             kb,
             workspace_id,
             q,
-            n_dense=15 if dung_bm25 else 20,
-            n_bm25=5,
+            n_dense=N_UNG_VIEN + N_BM25 if dung_bm25 else N_UNG_VIEN + 2 * N_BM25,
+            n_bm25=N_BM25,
             dung_bm25=dung_bm25,
             dung_reranker=dung_reranker,
             tong_doan_kha_dung=n_tong_doan,
@@ -446,22 +390,21 @@ def _do_mot_nhom(
         if co_tl:
             n_doan_chua_dap_an = sum(1 for d in effective_docs if doan_khop_nhan(d, doan_chuan))
             if n_doan_chua_dap_an == 0:
-                n_khong_the_trung += 1
-            else:
-                hit_15 = 1.0 if any(doan_khop_nhan(p.text, doan_chuan) for p in cand_15[:15]) else 0.0
-                hit_20 = 1.0 if any(doan_khop_nhan(p.text, doan_chuan) for p in cand_20[:20]) else 0.0
-                rr = 0.0
-                for rank, p in enumerate(cand_15[:15], start=1):
-                    if doan_khop_nhan(p.text, doan_chuan):
-                        rr = 1.0 / rank
-                        break
+                n_khong_the_trung += 1      # không loại khỏi mẫu số: kho thiếu hay hỏng tài liệu sẽ làm Recall đẹp lên
+            hit_15 = 1.0 if any(doan_khop_nhan(p.text, doan_chuan) for p in cand_15[:15]) else 0.0
+            hit_20 = 1.0 if any(doan_khop_nhan(p.text, doan_chuan) for p in cand_20[:20]) else 0.0
+            rr = 0.0
+            for rank, p in enumerate(cand_15[:15], start=1):
+                if doan_khop_nhan(p.text, doan_chuan):
+                    rr = 1.0 / rank
+                    break
 
-                r15_list.append(hit_15)
-                r20_list.append(hit_20)
-                mrr_list.append(rr)
-                mr15_list.append(xac_suat_may_rui(n_tong_doan, n_doan_chua_dap_an, 15))
-                mr20_list.append(xac_suat_may_rui(n_tong_doan, n_doan_chua_dap_an, 20))
-                cum_metrics.setdefault(doc_id, []).append({"r15": hit_15, "r20": hit_20, "mrr": rr})
+            r15_list.append(hit_15)
+            r20_list.append(hit_20)
+            mrr_list.append(rr)
+            mr15_list.append(xac_suat_may_rui(n_tong_doan, n_doan_chua_dap_an, 15))
+            mr20_list.append(xac_suat_may_rui(n_tong_doan, n_doan_chua_dap_an, 20))
+            cum_metrics.setdefault(doc_id, []).append({"r15": hit_15, "r20": hit_20, "mrr": rr})
 
         passages_top3 = [p for p in cand_15 if p.score >= nguong][:3]
         he_thong_tu_choi = len(passages_top3) == 0 and not decide_web_fallback(q).allow
@@ -935,7 +878,7 @@ def in_bao_cao(ket_qua_ds: list[KetQuaDo], cau_hoi: list[dict[str, Any]], nguon_
     for kq in ket_qua_ds:
         if kq.n_cau_khong_the_trung or kq.n_chuyen_web:
             print(
-                f"  {kq.ten}: loại {kq.n_cau_khong_the_trung} câu không đoạn nào chứa trọn đáp án (không đo Recall/MRR); "
+                f"  {kq.ten}: {kq.n_cau_khong_the_trung}/{kq.n_cau_co_tai_lieu} câu không đoạn nào chứa trọn đáp án (vẫn tính là trượt); "
                 f"{kq.n_chuyen_web} câu chuyển sang web (không tính là trả lời)."
             )
 
@@ -955,7 +898,13 @@ def in_bao_cao(ket_qua_ds: list[KetQuaDo], cau_hoi: list[dict[str, Any]], nguon_
     if chinh.recall_20 is None:
         dat_nguong = "CHƯA ĐO"
     else:
-        dat_nguong = "ĐẠT" if chinh.recall_20 >= NGUONG_RECALL20_MUC_TIEU else "CHƯA ĐẠT"
+        tran = 1 - chinh.n_cau_khong_the_trung / chinh.n_cau_co_tai_lieu
+        if chinh.recall_20 >= NGUONG_RECALL20_MUC_TIEU:
+            dat_nguong = "ĐẠT"
+        elif tran < NGUONG_RECALL20_MUC_TIEU:
+            dat_nguong = f"CHƯA ĐO: cách chấm chỉ cho tối đa {tran:.3f}"
+        else:
+            dat_nguong = "CHƯA ĐẠT"
     print(
         f"\nMốc khởi điểm Recall@20 >= {NGUONG_RECALL20_MUC_TIEU:.2f}: "
         f"{_so(chinh.recall_20)} ({dat_nguong}) | Số tài liệu độc lập: {chinh.n_tai_lieu_doc_lap}"
