@@ -381,6 +381,9 @@ def _check_dead_and_slow(line: InventoryLine, period_days: int) -> list[dict[str
         return out
 
     if line.out_qty <= _QTY_TOL and period_days >= _DEAD_MIN_DAYS:
+        # Có giá trị xuất mà số lượng 0 thì chưa biết có xuất hay không: `quantity_rounded_to_zero` đã báo, đừng đồng thời gọi là hàng chết.
+        if line.out_value is not None and abs(line.out_value) > _VALUE_TOL:
+            return out
         out.append(_finding(
             "dead_stock", "trung bình", line,
             f"Không xuất đơn vị nào trong {period_days} ngày",
