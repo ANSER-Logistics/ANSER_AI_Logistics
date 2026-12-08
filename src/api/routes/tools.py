@@ -542,9 +542,14 @@ async def tool_report(req: ReportRequestIn, x_api_token: Optional[str] = Header(
         raise HTTPException(status_code=422, detail=str(exc))
 
 
-def _dem(kq: dict[str, Any]) -> dict[str, Any]:
-    metrics.dem_phat_hien(len(kq["findings"]))
+def _dem(kq: dict[str, Any], thieu: bool = False) -> dict[str, Any]:
+    metrics.dem_phat_hien(len(kq["findings"]), thieu)
     return kq
+
+
+def _dem_kho(kq: dict[str, Any]) -> dict[str, Any]:
+    # Cảnh báo "mức CAO" là nhắc đọc kết quả; cảnh báo còn lại là phép kiểm bị bỏ.
+    return _dem(kq, any("mức CAO" not in w for w in kq["warnings"]))
 
 
 @router.post("/inventory-audit")
@@ -561,7 +566,7 @@ async def tool_inventory_audit(
     """
     require_api_token(x_api_token)
     try:
-        return _dem(inv.audit_inventory(
+        return _dem_kho(inv.audit_inventory(
             [inv.InventoryLine(**ln.model_dump()) for ln in req.lines],
             warehouse=req.warehouse,
             period_start=req.period_start,
@@ -646,7 +651,7 @@ async def tool_inventory_import(
         if cost is not None
     ]
 
-    payload["audit"] = _dem(inv.audit_inventory(
+    payload["audit"] = _dem_kho(inv.audit_inventory(
         res.lines,
         warehouse=res.warehouse,
         period_start=res.period_start,
@@ -680,13 +685,14 @@ async def tool_partner_audit(
         # Không loại ra thì `model_dump()` và tham số `role=` va nhau:
         # "got multiple values for keyword argument 'role'" —
         # `tests/integration/api/test_body_contract.py` bắt được ngay khi thêm trường (04/11/2026).
-        return _dem(rcv.audit_partners(
+        kq = rcv.audit_partners(
             [pi.Partner(**p.model_dump(exclude={"role"}), role=pi.KHACH_HANG)
              for p in req.customers],
             [pi.Partner(**p.model_dump(exclude={"role"}), role=pi.NHA_CUNG_CAP)
              for p in req.suppliers],
             gia_von_moi_ngay=req.cogs_per_day,
-        ))
+        )
+        return _dem(kq, bool(kq["summary"]["khách_chưa_có_số_dư"] or kq["summary"]["nhà_cung_cấp_chưa_có_số_dư"]))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -739,7 +745,7 @@ async def tool_period_diff(
 
     try:
         kq = pdiff.doi_chieu_hai_lan_xuat(_dung(req.truoc), _dung(req.sau))
-        return kq if kq["warnings"] else _dem(kq)      # có cảnh báo = không so được, đừng đếm thành 0
+        return _dem(kq, bool(kq["warnings"]))      # có cảnh báo = không so được
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -1156,7 +1162,7 @@ async def tool_health_report(req: HealthReportRequest, x_api_token: Optional[str
         raise HTTPException(status_code=422, detail="có số tiền quá lớn để cộng")
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-    metrics.dem_phat_hien(sum(kq["tom_tat"]["so_phat_hien"].values()))
+    metrics.dem_phat_hien(sum(kq["tom_tat"]["so_phat_hien"].values()), bool(kq["chua_kiem"]))
     return {**{k: v for k, v in kq.items() if k != "noi_dung"}, "docx_base64": base64.b64encode(kq["noi_dung"]).decode("ascii")}
 
 

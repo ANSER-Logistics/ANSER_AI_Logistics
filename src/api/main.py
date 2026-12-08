@@ -124,7 +124,7 @@ def _dem_dung(request: Request, ma: int, o_dem: dict[str, int]) -> None:
     route = getattr(request.scope.get("route"), "path", "")
     if (request.method == "POST" and (route.startswith("/tools/") or route == "/mcp/tools/call")
             and "x-anser-kiem" not in request.headers):
-        metrics.ghi_su_dung(route, ma, o_dem.get("so_phat_hien"))
+        metrics.ghi_su_dung(route, ma, o_dem)
 
 
 # Middleware: attach request ID

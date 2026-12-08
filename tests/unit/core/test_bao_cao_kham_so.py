@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import json
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +17,7 @@ from fastapi.testclient import TestClient
 from offline_training import lap_bao_cao_kham_so as cli
 from sample_data import make_sample_data as mau
 from src.api.main import app
+from src.core import metrics
 from src.core.bao_cao_kham_so import TOI_DA_PHAT_HIEN, lap_bao_cao
 from src.core.inventory import InventoryLine
 from src.core.inventory_import import ParseResult, parse_inventory_table
@@ -228,3 +231,19 @@ def test_tien_dang_ket_cong_hai_phan_va_khong_bien_thieu_thanh_0():
     tt = ca_hai["tom_tat"]
     assert tt["tien_dang_ket"] == tt["tien_dong_trong_kho"] + 700 and "tien_dang_ket" not in tt["mot_phan"]
     assert "Tiền đang kẹt" in ca_hai["html"]
+
+
+def test_cli_dem_mot_luot_va_co_khong_dem(tmp_path):
+    kho = tmp_path / "nxt.xlsx"
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    for dong in mau.bang():
+        wb.active.append(list(dong))
+    wb.save(kho)
+    nhat_ky = Path(metrics.METRICS_PATH).with_name("su_dung_cong_cu.jsonl")
+    assert cli.main(["--ton-kho", str(kho), "--ra", str(tmp_path / "ra"), "--khong-dem"]) == 0
+    assert not nhat_ky.exists()
+    assert cli.main(["--ton-kho", str(kho), "--ra", str(tmp_path / "ra")]) == 0
+    muc = json.loads(nhat_ky.read_text(encoding="utf-8"))
+    assert muc["duong_dan"] == "/tools/health-report" and muc["so_phat_hien"] > 0 and muc["soat_thieu"] == 1

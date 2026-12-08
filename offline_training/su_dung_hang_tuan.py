@@ -28,7 +28,7 @@ GIO_VN = timezone(timedelta(hours=7))
 
 
 def gom_tuan(dong: Iterable[str]) -> tuple[dict[str, dict], int]:
-    """-> ({"2027-W02": {"dat": n, "loi": n, "phat_hien": n|None, "cong_cu": Counter}}, số dòng hỏng). Công cụ chỉ đếm lượt thành công."""
+    """-> ({"2027-W02": {"dat": n, "loi": n, "phat_hien": n|None, "thieu": bool, "cong_cu": Counter}}, số dòng hỏng). Công cụ chỉ đếm lượt thành công."""
     tuan: dict[str, dict] = {}
     hong = 0
     for d in dong:
@@ -43,7 +43,9 @@ def gom_tuan(dong: Iterable[str]) -> tuple[dict[str, dict], int]:
             hong += 1
             continue
         nam, tuan_so, _ = luc.isocalendar()
-        muc = tuan.setdefault(f"{nam}-W{tuan_so:02d}", {"dat": 0, "loi": 0, "phat_hien": None, "cong_cu": Counter()})
+        muc = tuan.setdefault(f"{nam}-W{tuan_so:02d}", {"dat": 0, "loi": 0, "phat_hien": None, "thieu": False, "cong_cu": Counter()})
+        if ma < 400 and r.get("soat_thieu"):
+            muc["thieu"] = True
         if so is not None and ma < 400:
             muc["phat_hien"] = (muc["phat_hien"] or 0) + so
         if ma < 400:
@@ -65,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     for ten_tuan, m in tuan.items():
         chi_tiet = ", ".join(f"{k} {v}" for k, v in m["cong_cu"].most_common()) or "không có"
-        phat_hien = "chưa biết" if m["phat_hien"] is None else m["phat_hien"]
+        phat_hien = "chưa biết" if m["phat_hien"] is None else f"{m['phat_hien']}{' (chưa đủ)' if m['thieu'] else ''}"
         print(f"{ten_tuan}: {m['dat']} lượt thành công, {m['loi']} lượt lỗi, phát hiện: {phat_hien}. Công cụ: {chi_tiet}")
     if hong:
         print(f"Bỏ qua {hong} dòng hỏng.")

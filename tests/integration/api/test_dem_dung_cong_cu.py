@@ -72,3 +72,21 @@ def test_cong_cu_soat_ghi_so_phat_hien_con_so_khong_duoc_thi_vang():
     assert "so_phat_hien" not in vat
     tuan, _ = sd.gom_tuan([json.dumps(soat), json.dumps(vat)])
     assert [m["phat_hien"] for m in tuan.values()] == [soat["so_phat_hien"]]
+
+
+def test_phep_kiem_khong_chay_thi_khong_ghi_0(capsys, tmp_path):
+    dong = {"code": "A", "name": "A", "opening_qty": 5, "opening_value": 500, "in_qty": 0, "in_value": 0,
+            "out_qty": 0, "out_value": 0, "closing_qty": 5, "closing_value": 500}
+    no = {"code": "K", "invoice": "H1", "remaining": 100, "due_date": "2026-01-01"}
+    with TestClient(app) as client:
+        # Kỳ nhập ngược: phép kiểm hàng chết bị bỏ. Báo cáo chỉ có công nợ: không phép soát nào chạy.
+        assert client.post("/tools/inventory-audit", json={
+            "lines": [dong], "period_start": "2026-02-01", "period_end": "2026-01-01"}).status_code == 200
+        assert client.post("/tools/health-report", json={"invoices": [no]}).status_code == 200
+    ghi = _nhat_ky()
+    assert [(d.get("so_phat_hien"), d.get("soat_thieu")) for d in ghi] == [(None, 1), (None, 1)]
+
+    tep = tmp_path / "tuan.jsonl"
+    tep.write_text("\n".join(json.dumps(d) for d in [*ghi, {**ghi[0], "so_phat_hien": 2}]), encoding="utf-8")
+    assert sd.main([str(tep)]) == 0
+    assert "phát hiện: 2 (chưa đủ)" in capsys.readouterr().out

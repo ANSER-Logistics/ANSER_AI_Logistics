@@ -4,7 +4,7 @@ offline_training/lap_bao_cao_kham_so.py — lập báo cáo khám sổ từ tệ
 Dùng khi chưa có màn hình bên Body: người được phép xem tệp của khách chạy lệnh này trên máy mình, đọc rồi gửi báo cáo.
 
     py -m offline_training.lap_bao_cao_kham_so --ton-kho nxt.xlsx [--ton-kho-truoc nxt_cu.xlsx] \\
-        [--khach kh.xlsx] [--ncc ncc.xlsx] [--hang-hoa hh.xlsx] [--cong-no-chi-tiet hd.xlsx] [--ten "Tên đơn vị"] --ra THU_MUC
+        [--khach kh.xlsx] [--ncc ncc.xlsx] [--hang-hoa hh.xlsx] [--cong-no-chi-tiet hd.xlsx] [--ten "Tên đơn vị"] [--khong-dem] --ra THU_MUC
 
 Tệp nào bị bỏ thì ghi thêm `bo_cuc_tep_khong_doc.txt`: bố cục ĐÃ CHE (`tom_tat_cau_truc.py`), để biết kiểu tệp nào cần
 thêm mà không phải gửi tệp. Người chạy đọc lại trước khi gửi.
@@ -84,6 +84,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         ap.add_argument(co, type=Path)
     ap.add_argument("--ten", default="", help="tên đơn vị in trên báo cáo")
     ap.add_argument("--ra", type=Path, required=True, help="thư mục ghi báo cáo, NGOÀI repo")
+    ap.add_argument("--khong-dem", action="store_true", help="lượt nhóm chạy thử: không tính vào số lần dùng")
     a = ap.parse_args(argv)
 
     ra = a.ra.resolve()
@@ -106,7 +107,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     (ra / f"{kq['ten_tep']}.docx").write_bytes(kq["noi_dung"])
     dem = kq["tom_tat"]["so_phat_hien"]
     # Chưa có màn hình bên Body thì đây là đường khách nhận báo cáo: không đếm thì tuần có báo cáo thành tuần không ai dùng.
-    metrics.ghi_su_dung("/tools/health-report", 200, sum(dem.values()))
+    if not a.khong_dem:
+        metrics.ghi_su_dung("/tools/health-report", 200, metrics.muc_dem(sum(dem.values()), bool(kq["chua_kiem"])))
     print("Phát hiện: " + ", ".join(f"{k}={v}" for k, v in dem.items()))
     print(f"Mục chưa kiểm được: {len(kq['chua_kiem'])}. Tệp không dùng được: {len(bo)}.")
     print(f"Đã ghi {kq['ten_tep']}.html và .docx vào {ra}")

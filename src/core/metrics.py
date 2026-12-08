@@ -186,14 +186,25 @@ def mo_o_dem() -> dict[str, int]:
     return o
 
 
-def dem_phat_hien(so: int) -> None:
-    """Công cụ soát báo số phát hiện của lượt này. Phép kiểm KHÔNG chạy được thì đừng gọi: vắng khác 0."""
+def muc_dem(so: int, thieu: bool = False) -> dict[str, int]:
+    """
+    Các trường đếm của một lượt soát. `thieu` = có phép kiểm không chạy được: khi đó 0 là "chưa biết" nên bỏ số đi,
+    còn số dương chỉ là cận dưới và đi kèm cờ.
+    """
+    muc = {"soat_thieu": 1} if thieu else {}
+    if so or not thieu:
+        muc["so_phat_hien"] = so
+    return muc
+
+
+def dem_phat_hien(so: int, thieu: bool = False) -> None:
+    """Công cụ soát báo kết quả đếm của lượt này."""
     o = _o_dem.get()
     if o is not None:
-        o["so_phat_hien"] = so
+        o.update(muc_dem(so, thieu))
 
 
-def ghi_su_dung(duong_dan: str, ma_trang_thai: int, so_phat_hien: Optional[int] = None) -> None:
+def ghi_su_dung(duong_dan: str, ma_trang_thai: int, dem: Optional[dict[str, int]] = None) -> None:
     """
     Một lượt gọi công cụ `/tools/*`: chỉ giờ, đường dẫn của route, mã trạng thái và số phát hiện (nếu là công cụ soát).
     Tệp RIÊNG: trộn vào nhật ký lượt chat thì p95 của /health bị kéo xuống bởi những lượt không gọi mô hình. Không bao giờ raise.
@@ -203,10 +214,8 @@ def ghi_su_dung(duong_dan: str, ma_trang_thai: int, so_phat_hien: Optional[int] 
     try:
         tep = Path(METRICS_PATH).with_name("su_dung_cong_cu.jsonl")
         tep.parent.mkdir(parents=True, exist_ok=True)
-        muc = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "duong_dan": duong_dan, "ma": ma_trang_thai}
-        if so_phat_hien is not None:
-            muc["so_phat_hien"] = so_phat_hien
-        dong = json.dumps(muc)
+        dong = json.dumps({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                           "duong_dan": duong_dan, "ma": ma_trang_thai, **(dem or {})})
         with _write_lock, open(tep, "a", encoding="utf-8") as f:
             f.write(dong + "\n")
     except Exception:
