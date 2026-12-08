@@ -22,6 +22,7 @@ from typing import Any, Optional
 
 from offline_training.tom_tat_cau_truc import tom_tat_tep
 from src.core import inventory_import as inv_import
+from src.core import metrics
 from src.core import partner_import as pi
 from src.core import vat_catalog as vc
 from src.core.bao_cao_kham_so import lap_bao_cao
@@ -104,6 +105,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     (ra / f"{kq['ten_tep']}.html").write_text(kq["html"], encoding="utf-8")
     (ra / f"{kq['ten_tep']}.docx").write_bytes(kq["noi_dung"])
     dem = kq["tom_tat"]["so_phat_hien"]
+    # Chưa có màn hình bên Body thì đây là đường khách nhận báo cáo: không đếm thì tuần có báo cáo thành tuần không ai dùng.
+    metrics.ghi_su_dung("/tools/health-report", 200, sum(dem.values()))
     print("Phát hiện: " + ", ".join(f"{k}={v}" for k, v in dem.items()))
     print(f"Mục chưa kiểm được: {len(kq['chua_kiem'])}. Tệp không dùng được: {len(bo)}.")
     print(f"Đã ghi {kq['ten_tep']}.html và .docx vào {ra}")

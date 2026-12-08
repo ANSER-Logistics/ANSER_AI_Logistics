@@ -58,3 +58,17 @@ def test_luot_loi_500_va_luot_qua_mcp_van_dem_con_script_kiem_thi_khong():
         app.router.routes.pop()
     assert [d["duong_dan"] for d in _nhat_ky()] == ["/tools/__thu_loi", "/mcp/tools/call"]
     assert _nhat_ky()[0]["ma"] == 500
+
+
+def test_cong_cu_soat_ghi_so_phat_hien_con_so_khong_duoc_thi_vang():
+    dong = {"code": "A", "name": "A", "opening_qty": 0, "opening_value": 0, "in_qty": 0, "in_value": 0,
+            "out_qty": 5, "out_value": 500, "closing_qty": -5, "closing_value": -500}
+    with TestClient(app) as client:
+        kq = client.post("/tools/inventory-audit", json={"lines": [dong]})
+        assert kq.status_code == 200 and kq.json()["findings"]
+        client.post("/tools/vat", json={"amount": 1000, "category": "x"})
+    soat, vat = _nhat_ky()
+    assert soat["so_phat_hien"] == len(kq.json()["findings"])
+    assert "so_phat_hien" not in vat
+    tuan, _ = sd.gom_tuan([json.dumps(soat), json.dumps(vat)])
+    assert [m["phat_hien"] for m in tuan.values()] == [soat["so_phat_hien"]]

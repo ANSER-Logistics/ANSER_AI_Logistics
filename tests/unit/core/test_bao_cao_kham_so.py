@@ -18,7 +18,7 @@ from src.api.main import app
 from src.core.bao_cao_kham_so import TOI_DA_PHAT_HIEN, lap_bao_cao
 from src.core.inventory import InventoryLine
 from src.core.inventory_import import ParseResult, parse_inventory_table
-from src.core.partner_import import KHACH_HANG, NHA_CUNG_CAP, Partner
+from src.core.partner_import import KHACH_HANG, NHA_CUNG_CAP, KhoanNo, Partner
 from src.core.vat_catalog import SanPham
 
 docx = pytest.importorskip("docx")
@@ -218,3 +218,13 @@ def test_cli_tep_khong_doc_duoc_thi_ghi_bo_cuc_da_che(tmp_path, capsys):
     assert "Loại: tồn kho" in van and "mã hàng" in van
     man_hinh = van + capsys.readouterr().out
     assert not any(x in man_hinh for x in ("BIMAT", "Bí Mật", "bí mật", "987654321", "la.xlsx"))
+
+
+def test_tien_dang_ket_cong_hai_phan_va_khong_bien_thieu_thanh_0():
+    chi_kho = lap_bao_cao(ngay=NGAY, ton_kho=parse_inventory_table(mau.bang()))["tom_tat"]
+    assert chi_kho["tien_dang_ket"] == chi_kho["tien_dong_trong_kho"] and "tien_dang_ket" in chi_kho["mot_phan"]
+    khoan = [KhoanNo(code="K", name="K", invoice="1", invoice_date=dt.date(2026, 1, 1), due_date=dt.date(2026, 2, 1), remaining=700)]
+    ca_hai = lap_bao_cao(ngay=NGAY, ton_kho=parse_inventory_table(mau.bang()), hoa_don_no=khoan)
+    tt = ca_hai["tom_tat"]
+    assert tt["tien_dang_ket"] == tt["tien_dong_trong_kho"] + 700 and "tien_dang_ket" not in tt["mot_phan"]
+    assert "Tiền đang kẹt" in ca_hai["html"]

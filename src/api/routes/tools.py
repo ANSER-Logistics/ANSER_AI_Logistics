@@ -43,7 +43,7 @@ from src.core import bao_cao_kham_so as bcks
 from src.core import bieu_mau as bm
 from src.core import carrier_selection as cs
 from src.core import forecasting as fc
-from src.core import han_nghia_vu
+from src.core import han_nghia_vu, metrics
 from src.core import hoa_don_dien_tu as hddt
 from src.core import inventory as inv
 from src.core import inventory_import as inv_import
@@ -542,6 +542,11 @@ async def tool_report(req: ReportRequestIn, x_api_token: Optional[str] = Header(
         raise HTTPException(status_code=422, detail=str(exc))
 
 
+def _dem(kq: dict[str, Any]) -> dict[str, Any]:
+    metrics.dem_phat_hien(len(kq["findings"]))
+    return kq
+
+
 @router.post("/inventory-audit")
 async def tool_inventory_audit(
     req: InventoryAuditRequest, x_api_token: Optional[str] = Header(None)
@@ -556,12 +561,12 @@ async def tool_inventory_audit(
     """
     require_api_token(x_api_token)
     try:
-        return inv.audit_inventory(
+        return _dem(inv.audit_inventory(
             [inv.InventoryLine(**ln.model_dump()) for ln in req.lines],
             warehouse=req.warehouse,
             period_start=req.period_start,
             period_end=req.period_end,
-        )
+        ))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -641,12 +646,12 @@ async def tool_inventory_import(
         if cost is not None
     ]
 
-    payload["audit"] = inv.audit_inventory(
+    payload["audit"] = _dem(inv.audit_inventory(
         res.lines,
         warehouse=res.warehouse,
         period_start=res.period_start,
         period_end=res.period_end,
-    )
+    ))
     return payload
 
 
@@ -675,13 +680,13 @@ async def tool_partner_audit(
         # Không loại ra thì `model_dump()` và tham số `role=` va nhau:
         # "got multiple values for keyword argument 'role'" —
         # `tests/integration/api/test_body_contract.py` bắt được ngay khi thêm trường (04/11/2026).
-        return rcv.audit_partners(
+        return _dem(rcv.audit_partners(
             [pi.Partner(**p.model_dump(exclude={"role"}), role=pi.KHACH_HANG)
              for p in req.customers],
             [pi.Partner(**p.model_dump(exclude={"role"}), role=pi.NHA_CUNG_CAP)
              for p in req.suppliers],
             gia_von_moi_ngay=req.cogs_per_day,
-        )
+        ))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -703,7 +708,7 @@ async def tool_vat_catalog_audit(
     """
     require_api_token(x_api_token)
     try:
-        return vc.audit_vat_catalog([vc.SanPham(**p.model_dump()) for p in req.products])
+        return _dem(vc.audit_vat_catalog([vc.SanPham(**p.model_dump()) for p in req.products]))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -733,7 +738,8 @@ async def tool_period_diff(
         )
 
     try:
-        return pdiff.doi_chieu_hai_lan_xuat(_dung(req.truoc), _dung(req.sau))
+        kq = pdiff.doi_chieu_hai_lan_xuat(_dung(req.truoc), _dung(req.sau))
+        return kq if kq["warnings"] else _dem(kq)      # có cảnh báo = không so được, đừng đếm thành 0
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -1150,6 +1156,7 @@ async def tool_health_report(req: HealthReportRequest, x_api_token: Optional[str
         raise HTTPException(status_code=422, detail="có số tiền quá lớn để cộng")
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+    metrics.dem_phat_hien(sum(kq["tom_tat"]["so_phat_hien"].values()))
     return {**{k: v for k, v in kq.items() if k != "noi_dung"}, "docx_base64": base64.b64encode(kq["noi_dung"]).decode("ascii")}
 
 
