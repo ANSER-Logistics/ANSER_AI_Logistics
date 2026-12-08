@@ -15,8 +15,11 @@ khi không chắc, và phải xét quy tắc loại trừ trước quy tắc gi�
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
+from src.core import vat_catalog as vc
 from src.core.vat_catalog import (
     CHUA_XAC_DINH,
     DUOC_GIAM,
@@ -307,3 +310,13 @@ def test_o_co_thue_rong_cung_la_chua_gan_co():
 def test_thieu_cot_bat_buoc_thi_tu_choi_doc():
     res = parse_product_table([["STT", "Địa chỉ"], [1, "HN"]])
     assert not res.ok and res.products == []
+
+
+def test_sau_ngay_het_hieu_luc_khong_de_xuat_thue_suat_nao():
+    hang = [vc.SanPham(code="A", name="Dầu nhớt động cơ 20W50", vat_flag="")]
+    con = vc.audit_vat_catalog(hang, ngay=date(2026, 12, 31))
+    assert con["summary"]["tra_ra_8%"] == 1 and "vat_reduction_missed" in {f["kind"] for f in con["findings"]}
+    het = vc.audit_vat_catalog(hang, ngay=date(2027, 1, 1))
+    assert [f["kind"] for f in het["findings"]] == ["vat_table_expired"]
+    assert set(het["summary"]) == set(con["summary"])
+    assert (het["summary"]["tra_ra_8%"], het["summary"]["không_tra_được"]) == (0, 1)
