@@ -715,7 +715,9 @@ async def tool_vat_catalog_audit(
     """
     require_api_token(x_api_token)
     try:
-        return _dem(vc.audit_vat_catalog([vc.SanPham(**p.model_dump()) for p in req.products]))
+        kq = vc.audit_vat_catalog([vc.SanPham(**p.model_dump()) for p in req.products])
+        # Không mã nào được đối chiếu, hoặc bảng tra đã hết hiệu lực: 0 không có nghĩa là danh mục sạch.
+        return _dem(kq, not kq["summary"]["số_mã"] or hom_nay_vn() > date.fromisoformat(vc.HIEU_LUC_DEN))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
