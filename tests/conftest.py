@@ -83,6 +83,8 @@ SKIP_DA_KHAI: dict[str, tuple[int, str]] = {
         2, "thiếu `xgrammar` (gói nặng, kéo torch) — xem requirements-dev.txt"),
     "tests/unit/core/test_grammar_gioi_han_chuoi.py": (
         2, "thiếu `xgrammar` (gói nặng, kéo torch): hai test biên dịch thật chỉ chạy ở Colab/vLLM — xem requirements-dev.txt"),
+    "tests/offline_training/test_vlm_hoadon.py": (
+        2, "CI không cài Pillow: hai phép vẽ thật bị bỏ qua; kích thước ảnh và dữ liệu đem vẽ đã có test thuần chạy luôn"),
     "tests/integration/api/test_body_contract.py": (
         1, "CI không có repo Body bên cạnh; test này cần ANSER_BODY_DIR"),
     "tests/contracts/test_deploy_config.py": (
