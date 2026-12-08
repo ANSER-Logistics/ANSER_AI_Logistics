@@ -60,6 +60,7 @@ from src.core.pricing import (
     compute_quote,
     doc_nguong_tuoi_gia_dau,
 )
+from src.core.sanitize import lam_sach_cay
 from src.core.utils import hom_nay_vn, loai_loi
 
 logger = logging.getLogger("projecta.api.tools")
@@ -835,9 +836,13 @@ async def tool_einvoice_import(
     require_api_token(x_api_token)
     data = await _doc_file(request, file)
     try:
-        return await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
+        ket_qua = await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    # Chữ trong XML do người bán soạn (AGENTS §4.1 quy tắc 8, #185): cùng cách làm sạch và gắn cờ như đường `/ocr`.
+    ket_qua, co = lam_sach_cay(ket_qua)
+    ket_qua["content_flags"] = co
+    return ket_qua
 
 
 class DongHoaDonIn(_ToolIn):

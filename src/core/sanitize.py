@@ -30,6 +30,7 @@ văn bản nào của hoá đơn đi vào một prompt mà model dùng để ra 
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from typing import Any
@@ -256,7 +257,50 @@ def lam_sach_raw(s: Any) -> tuple[Any, tuple[str, ...]]:
     return lam_sach_chuoi(s, toi_da=MAX_RAW, nhieu_dong=True)
 
 
+# ---------------------------------------------------------------------------
+# Bản đưa cho MÔ HÌNH (#185). Khác phần trên: ở đây chuỗi giống chỉ dẫn bị THAY, vì đây là bản sao trong ngữ cảnh,
+# dữ liệu lưu và trả cho người dùng không đổi. Đo 09/12 trên 5.480 hằng chuỗi của src/core: 8 bị gắn cờ, trong đó
+# chỉ khoá `is_valid` có mặt trong kết quả công cụ, nên khoá viết dạng định danh được giữ nguyên.
+# ---------------------------------------------------------------------------
+CHUOI_BI_AN = "[chuỗi bị ẩn: giống chỉ dẫn cho mô hình]"
+
+
+def che_chuoi(s: str, *, nhieu_dong: bool = False) -> str:
+    """Bỏ ký tự vô hình và điều khiển; chuỗi giống chỉ dẫn thì thay cả chuỗi. Không cắt độ dài."""
+    sach, co = lam_sach_chuoi(s, toi_da=2 * len(s) + 1, nhieu_dong=nhieu_dong)
+    return CHUOI_BI_AN if CO_CHI_DAN in co else sach
+
+
+def che_cho_model(obj: Any) -> Any:
+    """`che_chuoi` cho mọi chuỗi của một cây JSON. Không sửa `obj` gốc."""
+    if isinstance(obj, str):
+        return che_chuoi(obj, nhieu_dong=True)
+    if isinstance(obj, dict):
+        ra: dict[Any, Any] = {}
+        for i, (k, v) in enumerate(obj.items()):
+            if isinstance(k, str) and not k.isidentifier():
+                k = che_chuoi(k)
+                if k == CHUOI_BI_AN:
+                    k = f"{k} {i}"          # hai khoá bị ẩn không được đè lên nhau
+            ra[k] = che_cho_model(v)
+        return ra
+    if isinstance(obj, (list, tuple)):
+        return [che_cho_model(v) for v in obj]
+    return obj
+
+
+def che_json(s: str) -> str:
+    """Như `che_cho_model` cho một chuỗi JSON. Không phải JSON (câu do mã viết) hoặc không có gì phải che thì trả nguyên."""
+    try:
+        obj = json.loads(s)
+    except ValueError:
+        return s
+    sach = che_cho_model(obj)
+    return s if sach == obj else json.dumps(sach, ensure_ascii=False)
+
+
 __all__ = [
+    "CHUOI_BI_AN", "che_chuoi", "che_cho_model", "che_json",
     "CO_CAT_DO_DAI", "CO_CHI_DAN", "CO_CHU_BI_TACH", "CO_DIEU_KHIEN", "CO_DOI_CHIEU", "CO_QUA_SAU", "CO_TRON_CHU",
     "CO_VO_HINH",
     "MAX_DO_SAU", "MAX_KHOA", "MAX_RAW", "MAX_TRUONG",

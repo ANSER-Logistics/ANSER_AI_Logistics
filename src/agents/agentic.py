@@ -53,6 +53,7 @@ import logging
 from typing import Any, Callable, Optional
 
 from src.core.prompts import Prompts
+from src.core.sanitize import CHUOI_BI_AN, che_cho_model
 from src.core.serving import DemSinh
 from src.core.utils import extract_json_block, loai_loi
 
@@ -539,7 +540,10 @@ class AgenticLoop:
             if plan and name == plan[0]:
                 plan.pop(0)
 
-            obs_text = json.dumps(observation, ensure_ascii=False, default=str)
+            # Tên hàng, tên đối tác, tên nhà xe trong kết quả là chuỗi người ngoài đặt (#185). `observations` và `steps` giữ bản gốc.
+            obs_text = json.dumps(che_cho_model(observation), ensure_ascii=False, default=str)
+            if CHUOI_BI_AN in obs_text:
+                logger.warning("Agentic: kết quả tool %s có chuỗi giống chỉ dẫn, đã ẩn khỏi mô hình", name)
             if len(obs_text) > MAX_OBSERVATION_CHARS:
                 obs_text = obs_text[:MAX_OBSERVATION_CHARS] + " …(đã cắt bớt)"
 

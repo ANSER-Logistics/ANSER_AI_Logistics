@@ -63,6 +63,7 @@ from src.core.config import (
     kb_reranker_max_length,
     kb_reranker_revision,
 )
+from src.core.sanitize import CHUOI_BI_AN, che_chuoi
 from src.core.utils import hom_nay_vn, loai_loi
 
 logger = logging.getLogger("projecta.knowledge")
@@ -101,9 +102,10 @@ class Passage:
 
     def cite(self) -> str:
         """Chuỗi dẫn nguồn ngắn để chèn vào prompt."""
-        phan = f" ({self.heading})" if self.heading else ""
+        # Tên tệp và tiêu đề mục là chuỗi người tải lên đặt (#185): chỉ bản đưa vào prompt bị làm sạch, `source` giữ nguyên.
+        phan = f" ({che_chuoi(self.heading)})" if self.heading else ""
         hieu_luc = f", hiệu lực từ {self.effective_from}" if self.effective_from else ""
-        return f"{self.source}{phan}{hieu_luc}"
+        return f"{che_chuoi(self.source)}{phan}{hieu_luc}"
 
 
 @dataclass
@@ -402,6 +404,8 @@ class KnowledgeBase:
             raise ValueError("Thiếu tên nguồn (source) — không dẫn nguồn được.")
 
         res = IngestResult(source=source)
+        if che_chuoi(source) == CHUOI_BI_AN:
+            res.warnings.append("Tên tệp giống một câu ra lệnh cho mô hình nên được ẩn khỏi mô hình khi trả lời. Đổi tên tệp nếu đó là nhầm lẫn.")
         digest = content_hash(text)
 
         cu = self.collection.get(where={"$and": [
