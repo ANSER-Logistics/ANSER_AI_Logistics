@@ -229,7 +229,20 @@ KET_TS_TOT = {
     "so_hai_ban": {"ok": True, "khong_so_duoc": 0, "hoi_to": True, "phat_hien": dict(k.LOI_HOI_TO)},
     "token_sai": {"ok": True, "kind_nhan_duoc": "unauthorized", "status": 401},
     "chat": {"ok": True, "giay": 3.0, "tra_loi": "Chào bạn, mình giúp được việc kho.", "do_dai": 34},
+    "hoa_don": {"ok": True, "chieu": "mua", "tong": 29_808_000, "co_nhap": True, "khop": "exact_code"},
+    "bang_gia": {"ok": True, "nhom": {"không ghi": [["Nhà xe Mẫu B", 3_300_000]], "thùng kín": [["Nhà xe Mẫu A", 3_500_000], ["Nhà xe Mẫu C", 3_500_000]]}},
+    "doi_tac": {"ok": True, "so_dong": len(__import__("sample_data.make_sample_data", fromlist=["DOI_TAC"]).DOI_TAC["khách hàng"]), "co_soat": True, "so_phat_hien": 3},
+    "hang_hoa": {"ok": True, "so_dong": len(__import__("sample_data.make_sample_data", fromlist=["DANH_MUC"]).DANH_MUC), "so_phat_hien": 2},
+    "bieu_mau": {"ok": True, "so_byte": 30_000},
+    "han_nop": {"ok": True, "so_muc": 4},
+    "van_ban": {"ok": True, "nguon_ok": True, "so_van_ban": 5},
 }
+
+
+def test_brain_ts_man_moi_hong_thi_truot_con_cong_van_ban_chi_canh_bao():
+    assert _trang_thai(_ts({("bang_gia", "nhom"): {}})) == k.TRUOT
+    assert _trang_thai(_ts({("bieu_mau", "ok"): False})) == k.TRUOT
+    assert _trang_thai(_ts({("van_ban", "nguon_ok"): False})) == k.CANH_BAO
 
 
 def _ts(sua=None, can_model=True, co_token=True):
