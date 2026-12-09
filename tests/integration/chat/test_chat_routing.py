@@ -702,3 +702,48 @@ def test_khong_co_tai_lieu_va_khong_tra_web_thi_khong_gan_nguon(moi_truong, monk
     monkeypatch.setattr(deps.runtime, "kb", _KhoGia(passages=[]), raising=False)
 
     assert _hoi("chính sách công nợ bên mình quy định thế nào") == KHONG_CO_TAI_LIEU
+
+
+# ---------------------------------------------------------------------------
+# #261, lượt đo 08/12: server không nạp embedder
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("cau, nhanh", [
+    ("Cho tôi xem tổng tiền bán được trong 14 ngày vừa rồi", "DATA_INTERNAL"),
+    ("hôm nay bán được bao nhiêu", "DATA_INTERNAL"),
+    ("doanh số tuần này", "DATA_INTERNAL"),
+    ("doanh thu quý này", "REPORT"),
+    ("thuế trên doanh thu tháng này", "RETRIEVAL"),
+    ("tự động gửi doanh số mỗi ngày", "TECHNICAL"),
+    ("chính sách bán hàng của công ty", None),
+    ("dự báo doanh số trong 7 ngày tới", None),
+    ("doanh số tuần sau được khoảng bao nhiêu", None),
+    ("doanh số từ đầu tháng tới giờ, tháng này", "DATA_INTERNAL"),
+    ("bán được 5 phuy mỗi ngày, giao hàng mất 7 ngày, tồn 20 phuy thì đặt bao nhiêu", None),
+])
+def test_cau_hoi_doanh_so_khong_roi_vao_nhanh_chung(cau, nhanh):
+    from src.agents.manager import SemanticRouter
+
+    assert SemanticRouter._keyword_route(cau) == nhanh
+
+
+@pytest.mark.parametrize("cau, ve_ket_qua", [
+    ("Giải thích cho tôi thuật toán sắp xếp nổi bọt hoạt động thế nào", False),
+    ("giải thích giúp tôi con số này", True),
+    ("giải thích thêm đi", True),
+    ("vì sao lại chọn hãng đó", True),
+    ("giải thích cho mình sao giá cước cao thế", True),
+    ("giai thich cho toi thuat toan sap xep", True),      # không dấu: không đoán, giữ như cũ
+])
+def test_chi_giai_thich_khi_cau_noi_ve_ket_qua(cau, ve_ket_qua):
+    from src.api.routes.chat import _hoi_ve_ket_qua
+
+    assert _hoi_ve_ket_qua(cau) is ve_ket_qua
+
+
+def test_co_ket_qua_cu_ma_hoi_chuyen_ngoai_thi_model_khong_duoc_goi(moi_truong, monkeypatch):
+    from src.api.routes import chat as chat_mod
+
+    monkeypatch.setattr(chat_mod, "_tim_khoi_giai_thich", lambda *a: '{"tool": "vat"}')
+    moi_truong.category = "EXPLAIN"
+    tra_loi = _hoi("Giải thích cho tôi thuật toán sắp xếp nổi bọt hoạt động thế nào")
+    assert moi_truong.contexts == [] and "không hỏi về kết quả" in tra_loi and "báo giá" in tra_loi

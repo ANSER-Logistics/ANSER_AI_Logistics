@@ -138,7 +138,16 @@ def chay(
     runner: Callable[..., Any] = subprocess.run,
     http_get: Callable[..., tuple[int, str]] = _http_get_that,
     dong_ho: Callable[[], float] = time.monotonic,
+    thu_muc_log: Optional[Path] = None,
 ) -> list[KetQua]:
+    def ghi_log(khoa: str, *manh: Any) -> None:
+        """Đầu ra nguyên của bước con, để biết CA NÀO trượt chứ không chỉ số ca. Token bị che."""
+        if thu_muc_log is None:
+            return
+        chu = "".join(m.decode("utf-8", "replace") if isinstance(m, bytes) else (m or "") for m in manh)
+        thu_muc_log.mkdir(parents=True, exist_ok=True)
+        (thu_muc_log / f"{khoa}.log").write_text(chu.replace(token, "***") if token else chu, encoding="utf-8")
+
     ra: list[KetQua] = []
     brain_len: Optional[bool] = None       # None = chưa thử; False = đã thử và Brain không lên
     for b in buoc_ds:
@@ -167,8 +176,10 @@ def chay(
                 env["BRAIN_API_TOKEN"] = token
             try:
                 p = runner(b.lenh, capture_output=True, text=True, timeout=b.han_giay, env=env, cwd=str(GOC), encoding="utf-8", errors="replace")
+                ghi_log(b.khoa, p.stdout, getattr(p, "stderr", None))
                 dat, chi_tiet = b.phan_tich(p.returncode, p.stdout or "")
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as e:
+                ghi_log(b.khoa, e.stdout, e.stderr)
                 dat, chi_tiet = False, f"quá {b.han_giay}s"
             except OSError as e:
                 dat, chi_tiet = False, f"không chạy được ({type(e).__name__})"
@@ -222,8 +233,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         if ten not in khoa:
             ap.error(f"bước lạ: {ten!r}; có: {', '.join(khoa)}")
     token = os.environ.get("BRAIN_API_TOKEN") or os.environ.get("API_AUTH_TOKEN")
-    kq = chay(buoc_ds, a.url, token, bo, chi)
+    thu_muc_log = Path(a.json).with_suffix("") if a.json else None
+    kq = chay(buoc_ds, a.url, token, bo, chi, thu_muc_log=thu_muc_log)
     print(bang(kq))
+    if thu_muc_log and thu_muc_log.is_dir():
+        print(f"\nĐầu ra từng bước: {thu_muc_log}")
     if a.json:
         Path(a.json).write_text(json.dumps({
             "commit": commit_ngan(), "may_chu": urlparse(a.url).hostname if a.url else None,

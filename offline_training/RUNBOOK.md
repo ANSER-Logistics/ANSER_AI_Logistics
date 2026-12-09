@@ -1,5 +1,7 @@
 # RUNBOOK — chạy fine-tune v3 trên Colab
 
+> **Từ 08/12/2026 không dùng Colab nữa.** Cách chạy trên pod: [RUNBOOK_RUNPOD.md](RUNBOOK_RUNPOD.md). Trang này giữ để tra ý nghĩa các phép đo, ngưỡng và sự cố; chỗ nào nói Colab hay `/content` thì thay bằng bước tương ứng ở trang pod.
+
 Tài liệu tra cứu đi kèm [`ANSER_train_v3_colab.ipynb`](ANSER_train_v3_colab.ipynb).
 Notebook để **chạy**; file này để **tra khi có sự cố** và để **đọc kết quả**.
 

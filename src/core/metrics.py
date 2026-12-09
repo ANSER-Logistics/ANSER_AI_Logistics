@@ -174,6 +174,24 @@ def record(metric: TurnMetric) -> None:
         logger.warning("Không ghi được ai_metrics_log: %s", loai_loi())
 
 
+def ghi_su_dung(duong_dan: str, ma_trang_thai: int) -> None:
+    """
+    Một lượt gọi công cụ `/tools/*`: chỉ giờ, đường dẫn của route và mã trạng thái, để biết tuần nào có người dùng.
+    Tệp RIÊNG: trộn vào nhật ký lượt chat thì p95 của /health bị kéo xuống bởi những lượt không gọi mô hình. Không bao giờ raise.
+    """
+    if not METRICS_PATH:
+        return
+    try:
+        tep = Path(METRICS_PATH).with_name("su_dung_cong_cu.jsonl")
+        tep.parent.mkdir(parents=True, exist_ok=True)
+        dong = json.dumps({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                           "duong_dan": duong_dan, "ma": ma_trang_thai})
+        with _write_lock, open(tep, "a", encoding="utf-8") as f:
+            f.write(dong + "\n")
+    except Exception:
+        logger.warning("Không ghi được nhật ký dùng công cụ: %s", loai_loi())
+
+
 def _ms_moi_token(metric: TurnMetric) -> Optional[float]:
     """model_ms / completion_tokens — chỉ khi BIẾT cả hai. Không biết số token
     (mock, server không trả `usage`) thì None: bỏ khỏi mẫu, không đoán, không

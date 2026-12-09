@@ -39,6 +39,7 @@ from src.api import dependencies as _deps
 from src.api.chay_ngoai_loop import chay_ngoai_loop
 from src.api.dependencies import MAX_UPLOAD_BYTES, require_api_token
 from src.core import bang_gia_van_tai as bgvt
+from src.core import bao_cao_kham_so as bcks
 from src.core import bieu_mau as bm
 from src.core import carrier_selection as cs
 from src.core import forecasting as fc
@@ -1084,6 +1085,72 @@ async def tool_document_render(body: BieuMauIn, x_api_token: Optional[str] = Hea
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {**{k: v for k, v in kq.items() if k != "noi_dung"}, "noi_dung_base64": base64.b64encode(kq["noi_dung"]).decode("ascii")}
+
+
+class OpenInvoiceIn(_ToolIn):
+    """Một hoá đơn trong bảng công nợ chi tiết. Bỏ trống = CHƯA BIẾT, không phải 0."""
+    code: str = Field(..., min_length=1, max_length=100)
+    name: str = Field("", max_length=500)
+    invoice: str = Field("", max_length=100)
+    invoice_date: Optional[_NgayHopLy] = None
+    due_date: Optional[_NgayHopLy] = None
+    term_days: Optional[int] = Field(None, ge=0, le=3650)
+    amount: Optional[float] = Field(None, ge=-1e15, le=1e15)
+    paid: Optional[float] = Field(None, ge=-1e15, le=1e15)
+    remaining: Optional[float] = Field(None, ge=-1e15, le=1e15)
+
+
+class HealthReportRequest(_ToolIn):
+    """POST /tools/health-report — mọi phần đều tuỳ chọn, nhưng phải có ít nhất một. Phần vắng được ghi "chưa kiểm"."""
+    inventory: Optional[PeriodSideIn] = None
+    previous_inventory: Optional[PeriodSideIn] = Field(None, description="Bản xuất SỚM hơn của cùng kỳ, để tìm chứng từ bị sửa")
+    customers: list[PartnerIn] = Field(default_factory=list, max_length=20000)
+    suppliers: list[PartnerIn] = Field(default_factory=list, max_length=20000)
+    products: list[ProductIn] = Field(default_factory=list, max_length=20000)
+    invoices: list[OpenInvoiceIn] = Field(default_factory=list, max_length=20000, description="Công nợ phải thu theo hoá đơn, để tính tuổi nợ")
+    company_name: str = Field("", max_length=200)
+    report_date: Optional[date] = None
+
+
+@router.post("/health-report")
+async def tool_health_report(req: HealthReportRequest, x_api_token: Optional[str] = Header(None)):
+    """
+    Gộp các phép soát (kho, hai bản xuất, công nợ, thuế suất) thành một báo cáo HTML và .docx (base64).
+
+    Ngoài manifest: người dùng bấm lập báo cáo từ dữ liệu đã nạp, mô hình không có việc gì ở đây.
+    """
+    require_api_token(x_api_token)
+
+    def _kho(side: Optional[PeriodSideIn]) -> Optional[inv_import.ParseResult]:
+        if side is None:
+            return None
+        return inv_import.ParseResult(
+            lines=[inv.InventoryLine(**ln.model_dump()) for ln in side.lines],
+            warehouse=side.warehouse, period_start=side.period_start, period_end=side.period_end,
+        )
+
+    # Không ai gửi cờ thuế thì "chưa gắn cờ" cả danh mục là buộc tội oan: không đối chiếu và nói ra.
+    thieu_co = bool(req.products) and all("vat_flag" not in p.model_fields_set for p in req.products)
+    try:
+        kq = await chay_ngoai_loop(
+            bcks.lap_bao_cao,
+            ngay=req.report_date or hom_nay_vn(),
+            ten_cong_ty=req.company_name,
+            ton_kho=_kho(req.inventory),
+            ton_kho_truoc=_kho(req.previous_inventory),
+            khach_hang=[pi.Partner(**p.model_dump(exclude={"role"}), role=pi.KHACH_HANG) for p in req.customers],
+            nha_cung_cap=[pi.Partner(**p.model_dump(exclude={"role"}), role=pi.NHA_CUNG_CAP) for p in req.suppliers],
+            hang_hoa=[] if thieu_co else [vc.SanPham(**p.model_dump()) for p in req.products],
+            chua_kiem_them=["Thuế suất: danh mục gửi lên không có cờ giảm thuế GTGT nên không đối chiếu."] if thieu_co else None,
+            hoa_don_no=[pi.KhoanNo(**x.model_dump()) for x in req.invoices],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except OverflowError:      # tổng hai số hữu hạn vẫn có thể thành vô cực
+        raise HTTPException(status_code=422, detail="có số tiền quá lớn để cộng")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**{k: v for k, v in kq.items() if k != "noi_dung"}, "docx_base64": base64.b64encode(kq["noi_dung"]).decode("ascii")}
 
 
 # ===========================================================================

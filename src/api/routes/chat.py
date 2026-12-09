@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import unicodedata
 import uuid
@@ -445,6 +446,24 @@ def _find_explainable(history: Optional[list]) -> Optional[str]:
             # thì được, nhưng không để nó lọt vào ngữ cảnh nào khác.
             return json.dumps(obj, ensure_ascii=False)
     return None
+
+
+# "Giải thích cho tôi ..." khớp nhánh EXPLAIN dù hỏi chuyện gì. Có kết quả lượt trước trong tay thì model giảng luôn chuyện ngoài việc (#261, ca T6:
+# thuật toán sắp xếp), nên chỉ đưa khối cho nó khi câu nói về kết quả. Câu ngắn và câu "vì sao" là câu nối tiếp; câu gõ không dấu không đoán được.
+_VE_KET_QUA = re.compile(
+    r"^\s*(vì sao|tại sao|sao |lý do)"
+    r"|\b(này|đó|kia|vậy|thế(?! nào)|vừa|trên|kết quả|số|giá|cước|phí|tiền|khoản|thuế|vat|lãi|lỗ|lợi nhuận|doanh thu|chi phí|hãng|nhà xe|xe|chuyến"
+    r"|báo cáo|báo giá|chọn|tính|cao|thấp|đắt|rẻ|biên)\b",
+    re.IGNORECASE)
+_GIAI_THICH_NGOAI_VIEC = (
+    "Câu này không hỏi về kết quả tôi vừa tính. Tôi chỉ giải thích được báo giá, gợi ý hãng xe, thuế hoặc báo cáo tôi đã đưa ra; "
+    "bạn hỏi thẳng vào con số cần hiểu giúp tôi nhé."
+)
+
+
+def _hoi_ve_ket_qua(cau: str) -> bool:
+    cau = unicodedata.normalize("NFC", cau)
+    return len(cau.split()) <= 5 or cau.isascii() or bool(_VE_KET_QUA.search(cau))
 
 
 def _tim_khoi_giai_thich(store_id, user_id, history: Optional[list]) -> Optional[str]:
@@ -926,7 +945,7 @@ async def chat_endpoint(
         # Câu "vì sao" mà đã có kết quả engine để giải thích thì đi nhánh EXPLAIN, KHÔNG chạy lại tool. "Vì sao lãi gộp ra con số đó" khớp luật `report`
         # của `plan_tools`, và vòng agentic không loại EXPLAIN, nên trước đây nó tính lại báo cáo thay vì giải thích kết quả người dùng đang nhìn.
         # Chưa có gì để giải thích mà câu vẫn có kế hoạch tool ("vì sao lợi nhuận quý này thấp") thì vẫn đi vòng agentic: tính rồi trả lời.
-        explain_ctx = _tim_khoi_giai_thich(store_id, user_id, history) if cat == "EXPLAIN" else None
+        explain_ctx = _tim_khoi_giai_thich(store_id, user_id, history) if cat == "EXPLAIN" and _hoi_ve_ket_qua(user_msg) else None
         if cau_noi_thue:
             resp, grounding_ctx = await _run_agentic(
                 cau_noi_thue, ["vat"], store_id, history, request_id, metric, dem
@@ -972,7 +991,10 @@ async def chat_endpoint(
         # Khối `explain` của lần tính gần nhất nằm trong lịch sử hội thoại.
         # Không có gì để giải thích thì nói rõ, không bịa lý do.
         elif cat == "EXPLAIN":
-            if explain_ctx is None:
+            if not _hoi_ve_ket_qua(user_msg):
+                resp = _GIAI_THICH_NGOAI_VIEC
+                metric.asked_back = True
+            elif explain_ctx is None:
                 resp = (
                     "Tôi chưa có kết quả nào gần đây để giải thích. "
                     "Bạn hỏi lại ngay sau khi tôi đưa ra báo giá, gợi ý hãng xe "

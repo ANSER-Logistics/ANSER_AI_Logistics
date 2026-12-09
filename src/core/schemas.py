@@ -5,7 +5,9 @@ from pydantic import BaseModel, Field, field_validator
 
 class InvoiceItem(BaseModel):
     name: str = Field(default="Unknown Product", description="Product name")
-    price: float = Field(..., description="Unit price before tax")
+    # Bắt buộc có khoá nhưng được `null` = KHÔNG ĐỌC ĐƯỢC (#39): cả hoá đơn không rơi vào `schema_invalid` chỉ vì một dòng;
+    # `validate_invoice_total` thấy `null` thì không tính lại và buộc người xem, không coi là 0.
+    price: Optional[float] = Field(..., description="Unit price before tax; null = không đọc được")
     # `float`, KHÔNG phải `int ≥ 1`. `MCPServer.validate_invoice_total` cố ý nhận số lượng
     # lẻ và bằng 0 (xem chú thích ở đó: `int(2.5) = 2` cắt cụt dầu nhờn bán theo lít, tính
     # THIẾU tiền mà không bên nào kêu; qty = 0 là dòng huỷ). Bản `int ≥ 1` này chặn từ
@@ -21,8 +23,8 @@ class InvoiceItem(BaseModel):
 
     @field_validator("price")
     @classmethod
-    def price_non_negative(cls, v: float) -> float:
-        if v < 0:
+    def price_non_negative(cls, v: Optional[float]) -> Optional[float]:
+        if v is not None and v < 0:
             raise ValueError("price must be >= 0")
         return v
 

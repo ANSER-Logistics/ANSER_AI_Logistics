@@ -6,7 +6,8 @@ Hàm thuần, không gọi mạng (tải trang ở `theo_doi_van_ban`). Không k
 
 HAI NGUỒN (đo 30/11/2026)
     - `cong_van_ban` (vanban.chinhphu.vn): nhanh (đã có văn bản ký hôm trước). Là bảng HTML, đổi giao diện là hỏng: phải kêu, không được trả danh sách rỗng
-      như thể "không có gì mới". Trang đầu có 50 dòng xếp theo NGÀY KÝ, nên văn bản đăng muộn mang ngày ký cũ có thể không lọt trang đầu.
+      như thể "không có gì mới". Trang đầu có 50 dòng xếp theo NGÀY KÝ, nên văn bản đăng muộn mang ngày ký cũ rơi xuống trang sau: đọc nhiều trang
+      (đo 07/12/2026: một lượt chỉ đọc trang đầu bỏ sót 6 văn bản mới).
     - `cong_bao` (congbao.chinhphu.vn, RSS "văn bản được ban hành mới nhất"): bản đăng chính thức nhưng CHẬM — trên 47 văn bản đăng Công báo trong
       tháng 11/2026, ngày ký đến ngày lên Công báo: ít nhất 4, trung vị 11, nhiều nhất 23 ngày; có nghị định hiệu lực ngay ngày ký. Dùng làm lưới thứ hai.
 
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Iterable, Optional
-from urllib.parse import urljoin
+from urllib.parse import urlencode, urljoin
 
 from src.core.xml_an_toan import doc_xml
 
@@ -145,6 +146,20 @@ def doc_cong_van_ban(trang: str) -> tuple[list[VanBan], int]:
         else:
             hong += 1
     return ra, hong
+
+
+_NUT_TRANG = re.compile(r"__doPostBack\('([^']*grvDocument)','Page\$\d+'\)")
+_TRUONG_AN = re.compile(r'<input type="hidden" name="([^"]+)"(?: id="[^"]*")? value="([^"]*)"')
+
+
+def du_lieu_trang(trang_1: str, so: int) -> Optional[bytes]:
+    """Thân POST xin trang `so` (phân trang ASP.NET): gửi lại đúng các trường ẩn của trang đầu. None khi trang không có nút phân trang."""
+    m = _NUT_TRANG.search(html.unescape(trang_1))
+    if m is None:
+        return None
+    truong = {k: html.unescape(v) for k, v in _TRUONG_AN.findall(trang_1)}
+    truong["__EVENTTARGET"], truong["__EVENTARGUMENT"] = m.group(1), f"Page${so}"
+    return urlencode(truong).encode("utf-8")
 
 
 def doc_ngay_hieu_luc(trang_chi_tiet: str) -> Optional[dt.date]:

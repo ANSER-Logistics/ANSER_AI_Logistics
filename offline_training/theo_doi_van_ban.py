@@ -6,7 +6,7 @@ offline_training/theo_doi_van_ban.py — hỏi hai nguồn công khai "có văn 
 Mã thoát 0: cả hai nguồn đọc được và đáng tin. Mã thoát 2: ít nhất một nguồn KHÔNG đáng tin (bộ lập lịch phải báo người). Văn bản mới in ra trong cả hai
 trường hợp. Tệp trạng thái giữ các văn bản đã thấy và lần đọc tốt gần nhất của từng nguồn; tệp hỏng thì dừng, không ghi đè.
 
-R2: chỉ GET trang công khai, không gửi gì về khách hay người dùng. Lịch chạy (chốt 30/11/2026): GitHub Actions ở repo tài liệu; chỉ cần thư viện chuẩn.
+R2: chỉ đọc trang công khai (POST duy nhất là bấm phân trang), không gửi gì về khách hay người dùng. Lịch chạy (chốt 30/11/2026): GitHub Actions ở repo tài liệu; chỉ cần thư viện chuẩn.
 Giới hạn của hai nguồn: xem đầu `src/core/nguon_van_ban.py`.
 """
 
@@ -87,8 +87,9 @@ def chay(tep: Path, tai: tdvb.Tai = tdvb.tai_trang, bay_gio: Optional[dt.datetim
     for nguon in (nvb.CONG_VAN_BAN, nvb.CONG_BAO):
         cu = tt["da_thay"].get(nguon, {})
         try:
-            ds, so_hong = tdvb.doc_nguon(nguon, tai)
-            ly_do = nvb.kiem_nguon(nguon, ds, so_hong, cu, bay_gio.date())
+            ds, so_hong, thieu = tdvb.doc_nguon(nguon, tai, da_biet=da_biet, nghi=nghi,
+                                                toi_thieu=tdvb.TRANG_TOI_THIEU if cu else tdvb.TRANG_TOI_DA)
+            ly_do = nvb.kiem_nguon(nguon, ds, so_hong, cu, bay_gio.date()) + thieu
         except tdvb.LOI_TAI as e:
             ds, ly_do = [], [f"Không tải hay đọc được: {type(e).__name__}: {e}"]
         if ly_do:

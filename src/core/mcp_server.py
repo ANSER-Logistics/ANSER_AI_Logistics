@@ -101,6 +101,16 @@ class MCPServer:
                 "lines": [],
             }
 
+        thieu_gia = [i for i, item in enumerate(items, 1) if item.get("price") is None]
+        if thieu_gia:
+            return {
+                "error": f"dòng {', '.join(map(str, thieu_gia))} không có đơn giá: không tính lại được tổng",
+                "is_valid": False,
+                "stated_total": _round_vnd(float(stated_total or 0)),
+                "lines": [],
+                "dong_thieu_gia": thieu_gia,
+            }
+
         # Khai `float` mà gán `0` (KHÔNG phải `0.0`): nhánh `prices_include_vat`
         # cộng vào đây một `float`, nên khai `int` thì bộ kiểm kiểu báo lỗi; còn
         # đổi hằng số thành `0.0` sẽ đẩy `calculated_total` ra JSON thành số thực
@@ -110,7 +120,7 @@ class MCPServer:
         line_breakdown = []
 
         for item in items:
-            price = float(item.get("price", 0) or 0)
+            price = float(item["price"])
             # `int(qty or 1)` có hai lỗi trong một dòng:
             #  - qty = 0 (dòng huỷ trên hoá đơn nhà xe) bị biến thành 1 -> tính
             #    tiền cho một dòng lẽ ra không tính.

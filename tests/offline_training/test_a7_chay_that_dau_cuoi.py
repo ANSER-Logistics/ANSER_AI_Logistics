@@ -255,3 +255,15 @@ def test_thoi_gian_moi_buoc_do_bang_dong_ho_duoc_tiem_vao():
     dh = iter(x * 2.0 for x in range(100))
     kq = ct.chay(ct.cac_buoc(), URL, TOKEN, runner=Gia(), http_get=health_ok, dong_ho=lambda: next(dh))
     assert all(k.giay == 2.0 for k in kq)
+
+
+def test_dau_ra_cua_buoc_con_duoc_ghi_tep_va_che_token(tmp_path):
+    class InToken(Gia):
+        def __call__(self, lenh, **kw):
+            p = super().__call__(lenh, **kw)
+            p.stdout = f"{p.stdout}\nca T6 truot, token={TOKEN}"
+            return p
+
+    chay(InToken(), thu_muc_log=tmp_path / "log")
+    noi = (tmp_path / "log" / "benchmark_tich_hop.log").read_text(encoding="utf-8")
+    assert "ca T6 truot" in noi and TOKEN not in noi
