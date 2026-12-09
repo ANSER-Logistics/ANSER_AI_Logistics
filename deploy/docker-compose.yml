@@ -189,6 +189,7 @@ services:
       FUEL_PRICE_WARN_DAYS: ${FUEL_PRICE_WARN_DAYS:-}
       FUEL_PRICE_MAX_DAYS: ${FUEL_PRICE_MAX_DAYS:-}
       REDIS_URL: redis://redis:6379/0
+      AI_METRICS_PATH: /app/data/metrics/ai_metrics_log.jsonl
       DATABASE_URL: ${DATABASE_URL:-}
       # TÊN BIẾN PHẢI LÀ API_AUTH_TOKEN — đó là tên `dependencies.py` đọc.
       #
@@ -248,6 +249,7 @@ services:
     volumes:
       - ../src/data/docs:/app/src/data/docs:ro
       - vector-db:/app/data/vector_db
+      - brain-metrics:/app/data/metrics      # nhật ký số đo và lượt dùng sống qua các lần dựng lại
       - ./n8n-body:/app/n8n-body:ro
     ports:
       - "127.0.0.1:8000:8000"
@@ -330,6 +332,7 @@ services:
 
 volumes:
   vector-db:
+  brain-metrics:
   redis-data:
   redis-sao-luu:
   hf-cache:

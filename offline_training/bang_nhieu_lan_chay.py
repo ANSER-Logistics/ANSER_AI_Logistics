@@ -162,6 +162,9 @@ def bang(lan_chay: list[LanChay], tham_chieu: set[str], sau_thu_lai: bool = Fals
             out.append(f"  {lc.nhan:<12} {k:>3}/{len(ma_chung):<3} {kt}{vai}{gc}")
 
         kq = {lc.nhan: t for lc, t, _ in co}
+        # Nhiều lần chạy CÙNG một mô hình thì dòng này là pass^k: câu đúng ở cả k lần.
+        moi_lan = sum(all(kq[n][m] for n in kq) for m in ma_chung)
+        out.append(f"\n  Đúng ở MỌI {len(kq)} lần chạy: {moi_lan}/{len(ma_chung)}")
         local = [lc.nhan for lc, _, _ in co if lc.nhan not in tham_chieu]
         ref = [lc.nhan for lc, _, _ in co if lc.nhan in tham_chieu]
 

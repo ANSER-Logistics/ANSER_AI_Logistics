@@ -9,6 +9,8 @@ CÁI NÀY LÀM ĐƯỢC, CÁI KIA KHÔNG
              bán · mã số thuế sai · phải thu quy ra bao nhiêu ngày giá vốn
   KHÔNG làm  tuổi nợ (30/60/90 ngày) · nợ quá hạn · dự báo thu tiền
 
+Tuổi nợ cần đầu vào khác, mỗi dòng một hoá đơn: `tuoi_no()` ở cuối tệp.
+
 Ranh giới này được viết thẳng vào kết quả trả về (`không_phân_tích_được`) để
 không ai đọc báo cáo rồi tưởng đã có phân tích tuổi nợ.
 
@@ -23,10 +25,11 @@ mình, một tỷ lệ phần trăm thì có.
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any, Iterable, Optional
 
 from src.core.findings import finding, sap_xep
-from src.core.partner_import import Partner
+from src.core.partner_import import KhoanNo, Partner
 from src.core.tax_id import chuan_hoa, kiem_ma_so_thue
 
 # --- Ngưỡng nghiệp vụ (đổi được, có lý do) --------------------------------
@@ -365,3 +368,73 @@ def suc_khoe_von_luu_dong(
             (phai_thu + ton_kho - phai_tra) / gia_von_moi_ngay, 1
         )
     return ra
+
+
+# ---------------------------------------------------------------------------
+# Tuổi nợ theo hoá đơn
+# ---------------------------------------------------------------------------
+
+CHUA_DEN_HAN, HOM_NAY, CHUA_RO_HAN = "chưa đến hạn", "đến hạn hôm nay", "chưa xác định hạn"
+NHOM_TUOI = (CHUA_DEN_HAN, HOM_NAY, "quá 1–30 ngày", "quá 31–60 ngày", "quá 61–90 ngày", "quá trên 90 ngày", CHUA_RO_HAN)
+
+
+def _nhom(so_ngay_tre: int) -> str:
+    if so_ngay_tre < 0:
+        return CHUA_DEN_HAN
+    if so_ngay_tre == 0:
+        return HOM_NAY
+    return NHOM_TUOI[2 if so_ngay_tre <= 30 else 3 if so_ngay_tre <= 60 else 4 if so_ngay_tre <= 90 else 5]
+
+
+def tuoi_no(khoan: list[KhoanNo], ngay: dt.date) -> dict[str, Any]:
+    """
+    Còn nợ = cột còn phải thu; không có thì giá trị trừ đã thu. Thiếu một vế là CHƯA RÕ, không cộng 0.
+    Hạn = hạn thanh toán; không có thì ngày hoá đơn cộng số ngày được nợ; thiếu thì "chưa xác định hạn".
+    Trả thừa nằm riêng, không đem trừ nợ của hoá đơn khác (việc cấn trừ là của người).
+    """
+    nhom = {n: {"so_khoan": 0, "tien": 0} for n in NHOM_TUOI}
+    chua_ro = du = lech = 0
+    qua_han: list[dict[str, Any]] = []
+    da_gap: set[tuple[str, str]] = set()
+    lap = 0
+    for k in khoan:
+        if k.invoice.strip():
+            khoa = (k.code.strip().upper(), k.invoice.strip().upper())
+            lap += khoa in da_gap
+            da_gap.add(khoa)
+        tinh = None if k.amount is None or k.paid is None else k.amount - k.paid
+        con = k.remaining if k.remaining is not None else tinh
+        if con is None:
+            chua_ro += 1
+            continue
+        lech += k.remaining is not None and tinh is not None and abs(k.remaining - tinh) > _TIEN_TOL
+        if con < -_TIEN_TOL:
+            du += round(-con)
+            continue
+        if con <= _TIEN_TOL:
+            continue
+        han = k.due_date
+        if han is None and k.invoice_date is not None and k.term_days is not None:
+            han = k.invoice_date + dt.timedelta(days=k.term_days)
+        tre = None if han is None else (ngay - han).days
+        ten_nhom = CHUA_RO_HAN if tre is None else _nhom(tre)
+        nhom[ten_nhom]["so_khoan"] += 1
+        nhom[ten_nhom]["tien"] += round(con)
+        if tre is not None and tre > 0:
+            qua_han.append({"code": k.code, "name": k.name, "invoice": k.invoice, "han": han, "tre": tre, "con": round(con)})
+    con_no = sum(n["tien"] for n in nhom.values())
+    co_han = sum(n["so_khoan"] for ten, n in nhom.items() if ten != CHUA_RO_HAN)
+    biet_het = not (chua_ro or nhom[CHUA_RO_HAN]["so_khoan"])
+    tong_qua_han = sum(q["con"] for q in qua_han)
+    return {
+        "nhom": nhom,
+        "con_no": con_no if len(khoan) > chua_ro else None,
+        # Không khoản nào biết hạn mà ghi "quá hạn 0 đ" là nói dối; chỉ ghi 0 khi mọi khoản đều tính được.
+        "qua_han": tong_qua_han if co_han and (tong_qua_han or biet_het) else (0 if biet_het and khoan else None),
+        "day_du": biet_het and not lap and not lech,
+        "chua_ro_so_tien": chua_ro,
+        "du_chua_can_tru": du,
+        "hoa_don_lap": lap,
+        "lech_so_con_lai": lech,
+        "chi_tiet_qua_han": sorted(qua_han, key=lambda q: (-q["tre"], -q["con"])),
+    }
