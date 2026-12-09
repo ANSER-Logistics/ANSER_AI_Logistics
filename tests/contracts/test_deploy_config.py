@@ -453,6 +453,11 @@ DOI_HANH_VI: dict[str, str] = {
         "vượt trần bị từ chối. Compose không truyền thì đặt trong deploy/.env không "
         "có tác dụng, container vẫn dùng 500 (Minh soát ra ở PR #322)."
     ),
+    "KB_RERANKER_MAX_LENGTH": (
+        "Số token tối đa mỗi cặp (câu hỏi, đoạn) vào reranker (#214). Đổi độ trễ "
+        "search() và có thể đổi recall; compose không truyền thì đặt trong deploy/.env "
+        "không có tác dụng (Thành soát ra ở PR #322)."
+    ),
 }
 
 

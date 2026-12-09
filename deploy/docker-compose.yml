@@ -234,6 +234,7 @@ services:
       # Trần số đoạn mỗi tài liệu nạp vào kho tri thức (#210, src/core/config.py::kb_max_chunks_per_doc).
       # Vượt trần thì /knowledge/* trả 4xx thay vì nhúng hàng giờ trên CPU. RỖNG = mặc định trong mã (500),
       # nên con số chỉ sống ở MỘT nơi (R4). Ngoài 1..20000 hay không phải số nguyên thì dịch vụ không khởi động.
+      # Biến này cũng co giãn trần TỔNG KÝ TỰ nhúng mỗi tài liệu: trần đoạn x 3 x 1.201 (src/core/knowledge.py), 500 -> 1.801.500 ký tự.
       KB_MAX_CHUNKS_PER_DOC: ${KB_MAX_CHUNKS_PER_DOC:-}
       # Số token tối đa mỗi cặp (câu hỏi, đoạn) vào reranker (#214, src/core/config.py::kb_reranker_max_length). RỖNG/0 = mặc
       # định của model, hành vi như cũ. Thành đo 384: p95 search() 12,7 -> 7,3 giây trên CPU, chưa đo recall (#34) nên chưa bật.
