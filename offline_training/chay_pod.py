@@ -63,6 +63,38 @@ CHO_KHOI_LAI_TOI_DA_S = 60.0
 CHAY_ON_DINH_S = 60.0         # chạy lâu hơn ngần này thì coi như khoẻ, đặt lại thời gian chờ bật lại
 BAO_CHUA_KHOE_MOI_S = 60.0
 
+# Mỗi service chạy trong NHÓM TIẾN TRÌNH riêng (review #337 của Thành). vLLM 0.11 tách tiến trình EngineCore, và
+# chính tiến trình đó giữ VRAM; `vllm-text` còn đi qua `/bin/sh -c 'exec …'`. Chỉ `terminate()` tiến trình con trực
+# tiếp thì EngineCore có thể sống sót: vẫn giữ bộ nhớ GPU, lần bật lại thiếu bộ nhớ, chết tiếp, mãi mãi. Nên mọi lệnh
+# tắt gửi cho CẢ nhóm, và service chết thì dọn phần còn lại của nhóm trước khi bật lại. Windows không có nhóm kiểu
+# POSIX: rơi về `terminate()`/`kill()` tiến trình con (chỉ để test trên máy dev; pod là Linux).
+_CO_NHOM = hasattr(os, "killpg")
+
+
+def _gui_nhom(proc: Any, giet: bool) -> None:
+    """SIGTERM (hoặc SIGKILL khi `giet`) cho cả nhóm tiến trình của service. Nhóm đã hết thì thôi."""
+    if not _CO_NHOM:
+        if proc.poll() is None:
+            proc.kill() if giet else proc.terminate()
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL if giet else signal.SIGTERM)  # type: ignore[attr-defined,unused-ignore]
+    except ProcessLookupError:
+        pass
+
+
+def _nhom_con_song(proc: Any) -> bool:
+    """Nhóm của service còn tiến trình nào không, kể cả khi trưởng nhóm đã chết (EngineCore mồ côi)."""
+    if not _CO_NHOM:
+        return proc.poll() is None
+    try:
+        os.killpg(proc.pid, 0)  # type: ignore[attr-defined,unused-ignore]
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
 
 class CauHinhPodSai(Exception):
     """Cấu hình không dựng được: báo to và dừng, không chạy một nửa."""
@@ -369,9 +401,20 @@ def ke_hoach(
             argv = dau + list(lenh or [])
             cwd = cach.cwd
             env_tt = {**nen, **env}
+        gan = _gan(dv, compose.parent, du_lieu)
+        # `vllm serve /models/${TEXT_MODEL_DIR}` với TEXT_MODEL_DIR là đường dẫn TUYỆT ĐỐI thành `/models//workspace/...`
+        # và vLLM báo không thấy model, lúc đã trả tiền giờ GPU (review #337 của Thành). Biến đó là TÊN thư mục dưới
+        # điểm gắn, nên bắt ở đây, trước khi bật gì.
+        lenh_noi = " ".join(str(a) for a in argv)
+        for g in gan:
+            if g.dich.rstrip("/") + "//" in lenh_noi:
+                raise CauHinhPodSai(
+                    f"{t}: lệnh có đường dẫn '{g.dich.rstrip('/')}//...': biến thư mục (ví dụ TEXT_MODEL_DIR) đang là đường "
+                    f"dẫn tuyệt đối, phải là TÊN thư mục nằm trong nơi gắn vào {g.dich} (MODELS_DIR)"
+                )
         ra.append(DichVu(
             ten=t, argv=[str(a) for a in argv], env=env_tt, cwd=cwd, user=user,
-            gan=_gan(dv, compose.parent, du_lieu), kiem_khoe=_kiem_khoe(dv.get("healthcheck")),
+            gan=gan, kiem_khoe=_kiem_khoe(dv.get("healthcheck")),
             phu_thuoc=phu_thuoc[t], khoi_lai=str(dv.get("restart", "no")) != "no", anh=anh,
             bien_khai=sorted(env),
         ))
@@ -515,6 +558,8 @@ class GiamSat:
         kw: dict[str, Any] = {}
         if dv.user and hasattr(os, "geteuid") and os.geteuid() == 0:
             kw["user"] = dv.user
+        if _CO_NHOM:
+            kw["start_new_session"] = True      # nhóm riêng, pgid = pid: tắt cả nhóm bằng `_gui_nhom`
         cwd = dv.cwd if Path(dv.cwd).is_dir() else None
         proc = subprocess.Popen(
             dv.argv, env=dv.env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -543,7 +588,13 @@ class GiamSat:
         return r.returncode == 0
 
     def cho_khoe(self, ten: str) -> bool:
-        dv = self.dang[ten].dv
+        """True khi `ten` khoẻ. False khi bị dừng, HOẶC khi `ten` đã thoát mà không được bật lại (`restart: no`):
+        chờ tiếp là chờ mãi một thứ không bao giờ khoẻ (review #337 của Thành)."""
+        dc = self.dang.get(ten)
+        if dc is None:
+            self._ghi("chay_pod", f"LỖI: {ten} không còn chạy (đã thoát, restart: no), không chờ được nó khoẻ")
+            return False
+        dv = dc.dv
         t0 = self.dong_ho()
         bao_luc = t0 + BAO_CHUA_KHOE_MOI_S
         while not self.dung.is_set():
@@ -551,17 +602,41 @@ class GiamSat:
                 self._ghi("chay_pod", f"{ten} khoẻ sau {self.dong_ho() - t0:.0f} giây")
                 return True
             self.kiem_tien_trinh()
+            if ten not in self.dang:
+                self._ghi("chay_pod", f"LỖI: {ten} thoát trước khi khoẻ và không được bật lại (restart: no); dừng")
+                return False
             if self.dong_ho() >= bao_luc:
                 self._ghi("chay_pod", f"{ten} chưa khoẻ sau {self.dong_ho() - t0:.0f} giây, vẫn chờ")
                 bao_luc += BAO_CHUA_KHOE_MOI_S
             self.ngu(dv.kiem_khoe.moi_s if dv.kiem_khoe else 1.0)
         return False
 
+    def _dung_nhom(self, ten: str, dc: _DangChay) -> None:
+        """SIGTERM cả nhóm, chờ tới DUNG_TOI_DA_S cho trưởng nhóm LẪN tiến trình cháu thoát; quá hạn thì SIGKILL cả nhóm.
+
+        Dùng cả khi trưởng nhóm đã chết: phần còn lại của nhóm (EngineCore giữ VRAM) vẫn phải dọn trước khi bật lại.
+        """
+        _gui_nhom(dc.proc, giet=False)
+        han = time.monotonic() + DUNG_TOI_DA_S
+        try:
+            dc.proc.wait(timeout=DUNG_TOI_DA_S)
+        except subprocess.TimeoutExpired:
+            pass
+        while _nhom_con_song(dc.proc) and time.monotonic() < han:
+            time.sleep(0.1)
+        if _nhom_con_song(dc.proc):
+            self._ghi("chay_pod", f"{ten} không tắt hết sau {DUNG_TOI_DA_S:.0f} giây, giết cả nhóm")
+            _gui_nhom(dc.proc, giet=True)
+            dc.proc.wait()
+
     def kiem_tien_trinh(self) -> None:
         for ten, dc in list(self.dang.items()):
             ma = dc.proc.poll()
             if ma is None or self.dung.is_set():
                 continue
+            if _nhom_con_song(dc.proc):
+                self._ghi("chay_pod", f"{ten} thoát mã {ma} nhưng còn tiến trình con trong nhóm, dọn trước")
+                self._dung_nhom(ten, dc)
             if not dc.dv.khoi_lai:
                 self._ghi("chay_pod", f"{ten} thoát mã {ma}, không bật lại (restart: no)")
                 del self.dang[ten]
@@ -577,8 +652,9 @@ class GiamSat:
         for dv in self.ds:
             for dep, dk in dv.phu_thuoc.items():
                 if dk == "service_healthy" and not self.cho_khoe(dep):
+                    bi_dung = self.dung.is_set()
                     self.tat_het()
-                    return 0
+                    return 0 if bi_dung else 1
             if self.dung.is_set():
                 break
             self._bat(dv)
@@ -594,16 +670,10 @@ class GiamSat:
         self.dung.set()
         for dv in reversed(self.ds):
             dc = self.dang.pop(dv.ten, None)
-            if dc is None or dc.proc.poll() is not None:
+            if dc is None or not _nhom_con_song(dc.proc):
                 continue
             self._ghi("chay_pod", f"tắt {dv.ten}")
-            dc.proc.terminate()
-            try:
-                dc.proc.wait(timeout=DUNG_TOI_DA_S)
-            except subprocess.TimeoutExpired:
-                self._ghi("chay_pod", f"{dv.ten} không tắt sau {DUNG_TOI_DA_S:.0f} giây, giết")
-                dc.proc.kill()
-                dc.proc.wait()
+            self._dung_nhom(dv.ten, dc)
 
 
 # ---------------------------------------------------------------------------

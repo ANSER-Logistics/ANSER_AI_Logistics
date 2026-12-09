@@ -182,8 +182,9 @@ def _tham_so_mac_dinh_cua_anh() -> list[str]:
     van_ban = re.sub(r"\\\n", " ", DOCKERFILE_POD.read_text(encoding="utf-8"))
     entry = json.loads(re.search(r"^ENTRYPOINT (\[.*\])$", van_ban, re.M).group(1))
     cmd = json.loads(re.search(r"^CMD (\[.*\])$", van_ban, re.M).group(1))
-    assert entry[1] == "offline_training/chay_pod.py"
-    return entry[2:] + cmd
+    assert entry[:2] == ["/usr/bin/tini", "--"], "tini là PID 1: dọn tiến trình mồ côi của vLLM (review #337)"
+    assert entry[3] == "offline_training/chay_pod.py"
+    return entry[4:] + cmd
 
 
 def test_dockerfile_pod_lay_ban_vllm_tu_compose():
@@ -349,3 +350,105 @@ def test_ke_hoach_khong_in_gia_tri_bien(tmp_path, capsys):
 def test_loi_cau_hinh_thoat_ma_2(tmp_path, capsys):
     assert cp.main(["ke-hoach", "--du-lieu", str(tmp_path), "--bo", "khong-co"]) == 2
     assert "LỖI CẤU HÌNH" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# Review #337 của Thành: nhóm tiến trình, chờ service restart: no, TEXT_MODEL_DIR tuyệt đối
+# ---------------------------------------------------------------------------
+
+def test_text_model_dir_tuyet_doi_bi_chan_truoc_khi_bat(tmp_path):
+    """`/models/${TEXT_MODEL_DIR}` với đường dẫn tuyệt đối thành `/models//...`: vLLM không thấy model, lúc đã trả tiền GPU."""
+    with pytest.raises(cp.CauHinhPodSai, match="TEXT_MODEL_DIR"):
+        _ke_hoach(tmp_path, env={"TEXT_MODEL_DIR": "/workspace/anser/models/anser-v5"})
+    assert "/models/anser-v5" in " ".join(_ke_hoach(tmp_path)["vllm-text"].argv)
+
+
+def test_service_restart_no_chet_khi_dang_duoc_cho_thi_dung_khong_cho_mai(tmp_path):
+    a = _dv("a", "import sys; sys.exit(3)", khoe="import sys; sys.exit(1)", khoi_lai=False)
+    b = _dv("b", "print('khong duoc bat')", phu_thuoc={"a": "service_healthy"}, khoi_lai=False)
+    nhat_ky: list[str] = []
+    gs = cp.GiamSat([a, b], in_ra=nhat_ky.append, ngu=lambda s: time.sleep(min(s, 0.05)))
+    t0 = time.monotonic()
+    assert gs.chay(vong_lap=2) == 1
+    assert time.monotonic() - t0 < 20
+    assert any("thoát trước khi khoẻ" in d or "không còn chạy" in d for d in nhat_ky), nhat_ky
+    assert not any("bật b" in d for d in nhat_ky)
+
+
+class _ProcKhongChiuTat:
+    pid = 424242
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        if timeout is not None:
+            raise cp.subprocess.TimeoutExpired("x", timeout)
+        return -9
+
+
+def test_nhom_khong_tat_trong_han_thi_giet_ca_nhom(monkeypatch):
+    """Chạy trên mọi hệ: SIGTERM cho cả nhóm trước, quá hạn thì SIGKILL cho cả nhóm (không chỉ tiến trình con trực tiếp)."""
+    goi: list[bool] = []
+    monkeypatch.setattr(cp, "_gui_nhom", lambda proc, giet: goi.append(giet))
+    monkeypatch.setattr(cp, "_nhom_con_song", lambda proc: True)
+    monkeypatch.setattr(cp, "DUNG_TOI_DA_S", 0.2)
+    dv = _dv("vllm-text", "pass")
+    nhat_ky: list[str] = []
+    gs = cp.GiamSat([dv], in_ra=nhat_ky.append)
+    gs.dang["vllm-text"] = cp._DangChay(dv, _ProcKhongChiuTat(), 0.0)
+    gs.tat_het()
+    assert goi == [False, True]
+    assert any("giết cả nhóm" in d for d in nhat_ky)
+
+
+def _con_song(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def _cho_chet(pids: list[int], giay: float = 5.0) -> list[int]:
+    han = time.monotonic() + giay
+    while time.monotonic() < han and any(_con_song(p) for p in pids):
+        time.sleep(0.05)
+    return [p for p in pids if _con_song(p)]
+
+
+def _tach_chau(tep: Path, duoi: str) -> str:
+    """Tiến trình con tự tách một tiến trình cháu (như vLLM tách EngineCore), ghi pid cháu ra tệp."""
+    return ("import subprocess,sys,time; "
+            "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+            f"open(r'{tep}','a').write(str(p.pid)+'\n'); time.sleep(0.2); {duoi}")
+
+
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="nhóm tiến trình POSIX; pod là Linux, CI chạy Linux")
+def test_tat_het_giet_ca_tien_trinh_chau(tmp_path):
+    tep = tmp_path / "chau"
+    gs = cp.GiamSat([_dv("vllm-text", _tach_chau(tep, "time.sleep(60)"))], in_ra=lambda s: None)
+    gs._bat(gs.ds[0])
+    han = time.monotonic() + 5
+    while not tep.exists() and time.monotonic() < han:
+        time.sleep(0.05)
+    chau = [int(x) for x in tep.read_text().split()]
+    assert chau and all(_con_song(p) for p in chau)
+    gs.tat_het()
+    assert _cho_chet(chau) == [], "tiến trình cháu (EngineCore) còn sống sau khi tắt: vẫn giữ VRAM"
+
+
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="nhóm tiến trình POSIX; pod là Linux, CI chạy Linux")
+def test_service_chet_thi_don_chau_truoc_khi_bat_lai(tmp_path):
+    tep = tmp_path / "chau"
+    nhat_ky: list[str] = []
+    gs = cp.GiamSat([_dv("vllm-text", _tach_chau(tep, "sys.exit(1)"))], in_ra=nhat_ky.append,
+                    ngu=lambda s: time.sleep(min(s, 0.3)))
+    gs.chay(vong_lap=6)
+    chau = [int(x) for x in tep.read_text().split()]
+    assert len(chau) >= 2, "phải chết rồi được bật lại ít nhất một lần"
+    assert any("còn tiến trình con trong nhóm" in d for d in nhat_ky), nhat_ky
+    assert _cho_chet(chau) == []

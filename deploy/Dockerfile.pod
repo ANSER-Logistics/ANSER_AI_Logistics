@@ -32,7 +32,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Redis từ apt của Ubuntu (bản 6.x), không phải redis:7 của compose: xem README §9 về chênh lệch.
 # Người dùng `anser` (uid 10001) giống deploy/Dockerfile: Brain nhận traffic từ ngoài, không chạy bằng root.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends redis-server \
+ && apt-get install -y --no-install-recommends redis-server tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 anser
 
@@ -51,7 +51,10 @@ RUN mkdir -p /app/data && chown -R anser:anser /app
 EXPOSE 8000
 
 # Trình khởi động chạy bằng root để tạo liên kết volume (/models, /data...), rồi hạ quyền Brain xuống `anser`.
+# `tini` là PID 1 (RunPod không có `docker run --init`): nó dọn tiến trình mồ côi (ví dụ EngineCore của vLLM khi tiến
+# trình cha chết) thay vì để chúng thành zombie, và chuyển SIGTERM cho chay_pod.py. chay_pod.py tự tắt cả nhóm tiến
+# trình của từng service (review #337).
 # Tham số trong CMD là mặc định cho pod, đổi được trong mẫu pod mà không build lại ảnh.
-ENTRYPOINT ["/opt/brain/bin/python", "offline_training/chay_pod.py", "chay", "--brain-venv", "/opt/brain"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/brain/bin/python", "offline_training/chay_pod.py", "chay", "--brain-venv", "/opt/brain"]
 CMD ["--env-file", "/workspace/anser/.env", "--du-lieu", "/workspace/anser", \
      "--profile", "vision", "--bo", "tunnel", "--bat-buoc-manifest", "vllm-vision"]

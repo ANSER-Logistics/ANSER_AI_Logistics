@@ -276,7 +276,7 @@ Trong `/workspace/anser/.env`, ngoài các biến như khi chạy compose:
 
 ```
 MODELS_DIR=/workspace/models
-TEXT_MODEL_DIR=<thư mục text>
+TEXT_MODEL_DIR=<TÊN thư mục text, không phải đường dẫn: anser-v5-awq, không phải /workspace/models/anser-v5-awq>
 VISION_MODEL_ID=/models/<thư mục vision GPTQ>
 VLLM_VISION_BASE_URL=http://vllm-vision:8002
 ```
@@ -293,7 +293,12 @@ Mẫu pod (template): ảnh vừa đẩy; mở **chỉ cổng HTTP 8000** (Brain
   (băm cả thư mục; thời gian chưa đo), tạo liên kết volume, rồi bật `vllm-text` và `redis` ngay; chờ text
   khoẻ rồi bật `vllm-vision` và `brain`; chờ Redis khoẻ rồi bật `sao-luu-redis`. `brain` không chờ vision:
   trong lúc vision còn nạp, `/health` báo `degraded`. Log của mỗi service có tiền tố `[tên]` trong log của pod.
-- **Tắt:** Stop pod. Trình khởi động nhận SIGTERM và tắt ngược thứ tự, mỗi service tối đa 10 giây rồi giết.
+- **Tắt:** Stop pod. `tini` (PID 1) chuyển SIGTERM cho trình khởi động; nó tắt ngược thứ tự, mỗi service tối đa
+  10 giây rồi giết. Mỗi service chạy trong nhóm tiến trình riêng và lệnh tắt gửi cho **cả nhóm**: vLLM tách tiến
+  trình EngineCore giữ VRAM, chỉ tắt tiến trình cha thì EngineCore có thể sống sót. Service chết rồi được bật lại
+  cũng vậy: phần còn lại của nhóm bị dọn trước khi bật, để lần bật lại không thiếu bộ nhớ GPU.
+- **Service `restart: no` chết trong lúc service khác đang chờ nó khoẻ:** trình khởi động báo lỗi, tắt hết và thoát
+  mã 1, thay vì chờ mãi. (Hiện không service nào như vậy.)
 - **Bật lại:** Start pod lần nữa. Volume và trọng số còn trên ổ mạng. Mục tiêu của #325: `/health` ok trong
   10 phút kể từ lúc bấm Start.
 - **Xem trước kế hoạch mà không bật gì** (trong terminal của pod hay trên máy có Python):
@@ -321,8 +326,10 @@ Lỗi cấu hình (thiếu `API_TOKEN`, manifest lệch, thư mục đích đã 
 | Redis là bản 6 của apt Ubuntu, compose dùng `redis:7-alpine` | Brain chỉ dùng `GET`/`SET EX`, chạy được trên cả hai. Bản RDB của pod kiểm được bằng `sao_luu_redis.py kiem-ban` (Redis 7 đọc được bản 6), nhưng bản chụp từ compose (Redis 7) **không** nạp vào Redis của pod được |
 | `:ro` không ép | Brain về lý thuyết ghi được vào `/models`. Brain không ghi ở đó; vLLM chạy bằng root |
 | Không có healthcheck của Docker | Service sống mà không khoẻ thì không bị bật lại (compose cũng không bật lại), chỉ thấy qua `/health` |
+| `TEXT_MODEL_DIR` đường dẫn tuyệt đối | Thành `/models//...`; trình khởi động báo `LỖI CẤU HÌNH` và không bật gì. Compose cũng hỏng như vậy, chỉ là báo muộn hơn (lúc vLLM nạp) |
 | Chung một máy, chung cổng | Hai service không được nghe cùng cổng. Hiện 8000, 8001, 8002, 6379 |
 
-**Chưa chạy trên pod thật** (07/12/2026): pod chưa thuê (#315). Đã kiểm trên máy dev: kế hoạch dựng đúng từ
-compose, giám sát tiến trình chạy với tiến trình giả (`tests/offline_training/test_chay_pod.py`).
+**Chưa chạy trên pod thật** (10/12/2026): chưa ai chạy ảnh này trên pod (#315). Đã kiểm trên máy dev: kế hoạch dựng đúng từ
+compose, giám sát tiến trình chạy với tiến trình giả (`tests/offline_training/test_chay_pod.py`); việc dọn tiến trình cháu
+có test chạy thật trên Linux (CI), bỏ qua trên Windows.
 `Dockerfile.pod` chưa build lần nào.
