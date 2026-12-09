@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from src.api.main import app  # noqa: E402
 from src.core import config, partner_import, vat_catalog  # noqa: E402
-from src.core.chunking import MAX_CHARS, chunk_document  # noqa: E402
+from src.core.chunking import MAX_CHARS, OVERLAP_LINES, chunk_document  # noqa: E402
 from src.core.knowledge import KnowledgeBase  # noqa: E402
 from tests.unit.core.test_knowledge import FakeCollection, FakeEmbedder, FakeReranker  # noqa: E402
 
@@ -146,6 +146,24 @@ def test_nap_lai_ban_doan_dai_khong_xoa_ban_cu(monkeypatch):
     moi = client.post("/knowledge/documents", files={"file": ("dong_dai.txt", _dong_rat_dai().encode())}, data={"workspace_id": HP})
     assert moi.status_code == 422
     assert kb.collection.rows == truoc
+
+
+@pytest.mark.parametrize("vuot, ma", [(0, 200), (1, 422)])
+def test_tran_ky_tu_bien_dung_tran_nap_them_mot_ky_tu_422(monkeypatch, vuot, ma):
+    """Biên của trần ký tự (review #322 của Thành): tổng đúng bằng trần thì nạp, thêm 1 ký tự thì 422. Đổi `>` thành `>=` là đỏ.
+    Một dòng duy nhất dài hơn MAX_CHARS thành đúng một đoạn dài bằng cả dòng, nên tổng ký tự nhúng = độ dài dòng."""
+    tran = 5
+    kb, emb = _kb(monkeypatch, tran=tran)
+    tran_ky_tu = tran * (1 + OVERLAP_LINES) * (MAX_CHARS + 1)
+    dong = (DAU_HIEU + " ") + "x" * (tran_ky_tu + vuot - len(DAU_HIEU) - 1)
+    doan = chunk_document(dong)
+    assert len(doan) == 1 and sum(len(c.text) for c in doan) == tran_ky_tu + vuot, "dựng sai đầu vào: phải là một đoạn dài đúng trần + vuot"
+    r = client.post("/knowledge/documents", files={"file": ("bien.txt", dong.encode())}, data={"workspace_id": HP})
+    assert r.status_code == ma, r.json()
+    if ma == 200:
+        assert emb.so_doan_da_nhung == 1
+    else:
+        assert "ký tự" in r.json()["detail"] and emb.so_doan_da_nhung == 0 and kb.collection.rows == {}
 
 
 @pytest.mark.parametrize("do_dai", [200, 400, 800, 1_150, MAX_CHARS])
