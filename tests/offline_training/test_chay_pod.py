@@ -424,7 +424,7 @@ def _tach_chau(tep: Path, duoi: str) -> str:
     """Tiến trình con tự tách một tiến trình cháu (như vLLM tách EngineCore), ghi pid cháu ra tệp."""
     return ("import subprocess,sys,time; "
             "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
-            f"open(r'{tep}','a').write(str(p.pid)+'\n'); time.sleep(0.2); {duoi}")
+            f"open(r'{tep}','a').write(str(p.pid)+' '); time.sleep(0.2); {duoi}")
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="nhóm tiến trình POSIX; pod là Linux, CI chạy Linux")
