@@ -29,6 +29,7 @@ from src.api.gioi_han_toc_do import GioiHanTocDoMiddleware
 from src.api.gioi_han_toc_do import kiem_cau_hinh as kiem_gioi_han_toc_do
 from src.api.giu_tep_trong_ram import giu_trong_ram
 from src.core import llm_suc_khoe, metrics, nguong_p95
+from src.core.config import kb_max_chunks_per_doc
 from src.core.engine import TASK_REGISTRY
 from src.core.kiem_nap_model import KhoTriThucKhongChayDuoc
 from src.core.serving import Overloaded
@@ -55,6 +56,7 @@ async def lifespan(app: FastAPI):
     # Startup — nạp model là lười (trừ dựng máy khách vLLM, xem `dung_engine_som`); kiểm cấu hình xác thực.
     hmac_auth.kiem_cau_hinh()     # chế độ lạ, thiếu khoá hay khoá ngắn: từ chối khởi động (không in giá trị khoá)
     kiem_gioi_han_toc_do()        # hạn mức tốc độ hỏng: từ chối khởi động (đặt sai mà chạy tiếp là tưởng đã được bảo vệ)
+    kb_max_chunks_per_doc()       # trần số đoạn mỗi tài liệu (#210) hỏng: từ chối khởi động, cùng lý do
     if thieu_token_o_trien_khai():
         # Cùng sự cố 13/08/2026: compose đặt sai TÊN biến token, Brain chạy mở mà không ai thấy. Trước 20/11/2026 chỉ
         # log CRITICAL và `/health.degraded`; chủ dự án chốt TỪ CHỐI KHỞI ĐỘNG: một dịch vụ mở cho bất kỳ ai tới được địa chỉ
