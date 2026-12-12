@@ -60,6 +60,7 @@ from src.core.pricing import (
     compute_quote,
     doc_nguong_tuoi_gia_dau,
 )
+from src.core.sanitize import lam_sach_cay
 from src.core.utils import hom_nay_vn, loai_loi
 
 logger = logging.getLogger("projecta.api.tools")
@@ -862,11 +863,16 @@ async def tool_einvoice_import(
     require_api_token(x_api_token)
     data = await _doc_file(request, file)
     try:
-        kq = await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
-        # Không rõ mua hay bán thì phép nhắc chứng từ thanh toán (chỉ cho hoá đơn mua) không chạy.
-        return _dem(kq, kq["chieu"] not in ("mua", "ban"))
+        ket_qua = await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    # Chữ trong XML do người bán soạn (#185). Chỉ GẮN CỜ như `/ocr` (có cờ mới thêm khoá), không viết lại dữ liệu: bản nháp
+    # luôn chờ duyệt, còn cắt chuỗi hay gộp khoảng trắng sẽ làm lệch thứ Body đối chiếu.
+    _, co = lam_sach_cay(ket_qua)
+    if co:
+        ket_qua["content_flags"] = co
+    # Không rõ mua hay bán thì phép nhắc chứng từ thanh toán (chỉ cho hoá đơn mua) không chạy.
+    return _dem(ket_qua, ket_qua["chieu"] not in ("mua", "ban"))
 
 
 class DongHoaDonIn(_ToolIn):

@@ -59,6 +59,7 @@ from src.core.retrieval_policy import (
     ghi_chu_nguon,
     tach_nguon_web,
 )
+from src.core.sanitize import che_cho_model, che_json
 from src.core.schemas import RetailChatResponse
 from src.core.serving import DemSinh
 from src.core.tool_planner import plan_tools, vao_vong_agentic
@@ -297,7 +298,8 @@ async def _build_report_context(store_id, request_id: str):
         sales=[rp.SaleLine(**s) for s in sales],
         expenses=[rp.ExpenseLine(**e) for e in expenses],
     ))
-    return json.dumps(report, ensure_ascii=False), None
+    # Tên hàng trong báo cáo do người ngoài đặt và ngữ cảnh này đi vào prompt (#185, review #362).
+    return json.dumps(che_cho_model(report), ensure_ascii=False), None
 
 
 # Tool cần dữ liệu hệ thống mà hiện chưa có nguồn. Câu chữ nói rõ NGƯỜI DÙNG
@@ -472,7 +474,8 @@ def _tim_khoi_giai_thich(store_id, user_id, history: Optional[list]) -> Optional
 
     Kho gần nhất đứng trước vì nó đảm bảo MỚI (ghi đè mỗi lượt, có hạn dùng); khối trong lịch sử có thể là của một lượt xa.
     """
-    return _KET_QUA.lay(_KET_QUA.khoa(store_id, user_id)) or _find_explainable(history)
+    khoi = _KET_QUA.lay(_KET_QUA.khoa(store_id, user_id)) or _find_explainable(history)
+    return che_json(khoi) if khoi else None          # khối này đi vào prompt, tên trong đó do người ngoài đặt (#185)
 
 
 _N8N_LOI_TOI_DA = 500
@@ -1085,9 +1088,9 @@ async def chat_endpoint(
                     )
                     khoi_ban = (
                         f"[DOANH SỐ {ky.nhan.upper()}]\n"
-                        f"{json.dumps(sales, ensure_ascii=False)}"
+                        f"{json.dumps(che_cho_model(sales), ensure_ascii=False)}"
                     )
-                    db_context = f"[SẢN PHẨM KHỚP TRUY VẤN]\n{products}\n\n{khoi_ban}"
+                    db_context = f"[SẢN PHẨM KHỚP TRUY VẤN]\n{che_json(products)}\n\n{khoi_ban}"
                 except Exception:
                     logger.warning(
                         "Truy vấn DB thất bại: %s", loai_loi(),
