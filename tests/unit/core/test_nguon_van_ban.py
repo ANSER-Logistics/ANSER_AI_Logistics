@@ -63,6 +63,7 @@ def test_cung_van_ban_o_hai_nguon_co_cung_khoa():
     assert nghi_dinh.khoa == nvb.doc_rss_cong_bao(rss())[0][1].khoa
     kirin = nvb.VanBan(nvb.CONG_VAN_BAN, "117/2099/VBHN-BNNMТ", d, "x", "u")      # chữ T Kirin, gặp thật
     assert kirin.khoa == nvb.VanBan(nvb.CONG_BAO, "117-2099-VBHN-BNNMT", d, "x", "u").khoa
+    assert kirin.so_hieu == "117/2099/VBHN-BNNMT"      # chữ hiện cho người đọc cũng là Latinh
 
 
 def test_so_hieu_giong_nhau_khac_ngay_la_hai_van_ban():
@@ -72,7 +73,8 @@ def test_so_hieu_giong_nhau_khac_ngay_la_hai_van_ban():
 
 @pytest.mark.parametrize("so, trich, mong", [
     ("1/2099/NĐ-CP", "Sửa đổi quy định về Thuế giá trị gia tăng", True), ("2/2099/TT-BCT", "Hoá đơn điện tử", True),
-    ("3/2099/TT-BTC", "Việc khác", True), ("4/2099/TT-BYT", "Cho thuê phòng khám", False), ("5/2099/QĐ-TTg", "Chỉ số an ninh mạng", False)])
+    ("3/2099/TT-BTC", "Việc khác", True), ("4/2099/TT-BYT", "Cho thuê phòng khám", False), ("5/2099/QĐ-TTg", "Chỉ số an ninh mạng", False),
+    ("6/2099/NĐ-CP", "Sửa đổi quy định về thanh toán không dùng tiền mặt", True)])
 def test_goi_y_lien_quan(so, trich, mong):
     assert nvb.VanBan(nvb.CONG_VAN_BAN, so, HOM_NAY, trich, "u").co_the_lien_quan is mong
 
