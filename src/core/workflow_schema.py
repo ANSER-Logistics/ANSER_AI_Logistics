@@ -718,8 +718,8 @@ _TU_KHOA = re.compile(
     r"(?<![\w$])(?:with|function|class|extends|new|var|let|const|return|yield|await|async|delete|typeof|instanceof|void)(?![\w$])")
 _GOC_DOLLAR = {"json", "input", "node", "now", "today", "env", "workflow", "execution", "itemIndex", "runIndex", "items", "item", "prevNode"}
 _ENV_CAM = re.compile(r"^(?:DB_|POSTGRES|PGPASS|N8N_ENCRYPTION|N8N_USER_MANAGEMENT|N8N_RUNNERS_AUTH|.*ENCRYPTION|.*JWT_SECRET|.*MASTER_KEY|.*PRIVATE_KEY)", re.IGNORECASE)
-# Chủ dự án chốt 21/11/2026 là 2 phút, nhưng mẫu thật `retail_sepay_poll` của Body hỏi SePay MỖI PHÚT (minutesInterval=1); đặt 2 thì mẫu đó
-# bị từ chối và rớt khỏi dữ liệu huấn luyện. Giữ 1 tới khi Body đổi mẫu đó sang 2 phút, rồi đổi hằng này (một chỗ) và test.
+# Chủ dự án chốt 12/12/2026: GIỮ 1 PHÚT (bản 21/11 định 2 phút). Mẫu `retail_sepay_poll` hỏi SePay mỗi phút (minutesInterval=1) và SePay API v2 cho
+# 3 yêu cầu mỗi giây, nên không có lý do chi phí để nâng. Đổi ngưỡng thì đổi hằng này (một chỗ) và `test_lich_toi_thieu_la_hang_so_duy_nhat_va_mau_that_cua_body_qua`.
 LICH_TOI_THIEU_PHUT = 1
 _HEADER_BI_MAT = {"authorization", "cookie", "x-api-key", "x-api-token", "x-auth-token"}
 
