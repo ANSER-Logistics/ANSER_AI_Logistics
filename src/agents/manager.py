@@ -138,7 +138,8 @@ _KEYWORD_RULES = [
     # Hỏi MỘT con số bán hàng: phải có cả cụm doanh số lẫn một kỳ ĐÃ QUA ("chính sách bán hàng", "giao hàng mất 7 ngày" không đủ). Đặt CUỐI để báo cáo, workflow và tra
     # cứu thuế vẫn thắng. Server không nạp embedder nên thiếu luật này thì câu rơi vào GENERAL và model tự bịa lý do thiếu số (#261).
     ("DATA_INTERNAL", re.compile(
-        r"^(?=.*(doanh số|doanh thu|bán được|tiền (hàng )?bán|tổng (tiền )?bán))"
+        r"^(?!.*(dự báo|dự đoán|(tuần|tháng) sau|(ngày|tuần|tháng) tới(?! (giờ|nay|bây|hôm))))"      # kỳ chưa tới thì chưa có số bán
+        r"(?=.*(doanh số|doanh thu|bán được|tiền (hàng )?bán|tổng (tiền )?bán))"
         r"(?=.*(hôm (nay|qua)|(ngày|tuần|tháng) (này|trước|rồi|qua|vừa|nay|gần)|trong \d+\s*(ngày|tuần|tháng)|vừa (rồi|qua)))",
         re.IGNORECASE | re.DOTALL)),
 ]

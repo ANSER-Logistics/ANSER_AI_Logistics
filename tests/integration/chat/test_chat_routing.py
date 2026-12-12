@@ -715,6 +715,9 @@ def test_khong_co_tai_lieu_va_khong_tra_web_thi_khong_gan_nguon(moi_truong, monk
     ("thuế trên doanh thu tháng này", "RETRIEVAL"),
     ("tự động gửi doanh số mỗi ngày", "TECHNICAL"),
     ("chính sách bán hàng của công ty", None),
+    ("dự báo doanh số trong 7 ngày tới", None),
+    ("doanh số tuần sau được khoảng bao nhiêu", None),
+    ("doanh số từ đầu tháng tới giờ, tháng này", "DATA_INTERNAL"),
     ("bán được 5 phuy mỗi ngày, giao hàng mất 7 ngày, tồn 20 phuy thì đặt bao nhiêu", None),
 ])
 def test_cau_hoi_doanh_so_khong_roi_vao_nhanh_chung(cau, nhanh):
