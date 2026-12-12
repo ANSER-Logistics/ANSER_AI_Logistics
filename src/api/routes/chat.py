@@ -441,7 +441,8 @@ def _cau_so_dung(du_lieu_neo: str, tra_loi: str) -> str:
     if not isinstance(kq, dict) or kq.get("is_valid") is not False or "calculated_total" not in kq or not kq.get("stated_total"):
         return ""
     dung = round(kq["calculated_total"])
-    if str(dung) in re.sub(r"(?<=\d)[., ](?=\d{3})", "", tra_loi):
+    # Nguyên một số, không phải chuỗi con của số dài hơn: "136720001" không phải là đã nêu 3.672.000.
+    if re.search(rf"(?<!\d){dung}(?!\d)", re.sub(r"(?<=\d)[., ](?=\d{3})", "", tra_loi)):
         return ""
 
     def tien(x: float) -> str:
