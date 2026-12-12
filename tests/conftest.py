@@ -58,6 +58,16 @@ def _metrics_khong_ghi_file_that(monkeypatch, tmp_path):
     metrics.dat_lai_cua_so_p95()
 
 
+@pytest.fixture(autouse=True)
+def _hom_nay_trong_han_bang_tra_thue(monkeypatch):
+    # `chot_dau_vao` lấy "hôm nay" khi câu không ghi ngày lập: sau hạn của bảng tra thuế (31/12/2026) nó hỏi lại thay vì gợi ý 8% (#350).
+    # Test không được đổi kết quả theo đồng hồ máy chạy, nên cố định ở đây; test về hành vi sau hạn truyền `hom_nay` rõ ràng.
+    from datetime import date
+
+    from src.core import doc_dau_vao
+    monkeypatch.setattr(doc_dau_vao, "hom_nay_vn", lambda: date(2026, 12, 12))
+
+
 # ---------------------------------------------------------------------------
 # Skip phải được KHAI (#29)
 # ---------------------------------------------------------------------------

@@ -558,9 +558,12 @@ def _dem_doi_tac(kq: dict[str, Any]) -> dict[str, Any]:
 
 
 def _dem_thue(kq: dict[str, Any]) -> dict[str, Any]:
-    # Không mã nào được đối chiếu, hoặc bảng tra đã hết hiệu lực: 0 không có nghĩa là danh mục sạch.
+    # Bảng tra hết hiệu lực: phát hiện duy nhất là lời báo bảng cũ, không phải lỗi tìm được trong sổ, nên không đếm.
+    # Không mã nào được đối chiếu thì 0 cũng không có nghĩa là danh mục sạch.
+    het = any(f["kind"] == "vat_table_expired" for f in kq["findings"])
     s = kq["summary"]
-    return _dem(kq, s["không_tra_được"] == s["số_mã"] or hom_nay_vn() > date.fromisoformat(vc.HIEU_LUC_DEN))
+    metrics.dem_phat_hien(0 if het else len(kq["findings"]), het or s["không_tra_được"] == s["số_mã"])
+    return kq
 
 
 @router.post("/inventory-audit")
@@ -726,7 +729,7 @@ async def tool_vat_catalog_audit(
     """
     require_api_token(x_api_token)
     try:
-        kq = vc.audit_vat_catalog([vc.SanPham(**p.model_dump()) for p in req.products])
+        kq = vc.audit_vat_catalog([vc.SanPham(**p.model_dump()) for p in req.products], ngay=hom_nay_vn())
         return _dem_thue(kq)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -844,7 +847,7 @@ async def tool_product_import(
         )
         metrics.dem_phat_hien(0, True)
         return payload
-    payload["audit"] = _dem_thue(vc.audit_vat_catalog(res.products))
+    payload["audit"] = _dem_thue(vc.audit_vat_catalog(res.products, ngay=hom_nay_vn()))
     return payload
 
 

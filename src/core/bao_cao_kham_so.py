@@ -199,10 +199,10 @@ def lap_bao_cao(
     if not hang:
         if not any(x.startswith(("Thuế suất:", "Tệp danh mục hàng:")) for x in chua_kiem):
             chua_kiem.append("Thuế suất: không có danh mục hàng hoá.")
-    elif ngay > dt.date.fromisoformat(vc.HIEU_LUC_DEN):
+    elif not vc.bang_tra_con_hieu_luc(ngay):
         chua_kiem.append(f"Thuế suất: bảng tra trong phần mềm chỉ có hiệu lực đến {vc.HIEU_LUC_DEN}, cần cập nhật trước khi dùng.")
     else:
-        cac_phan.append(("Thuế suất trong danh mục", vc.audit_vat_catalog(hang)["findings"]))
+        cac_phan.append(("Thuế suất trong danh mục", vc.audit_vat_catalog(hang, ngay)["findings"]))
 
     ket = ("tien_dong_trong_kho", "no_qua_han")
     biet = [tom_tat[k] for k in ket if tom_tat[k] is not None]

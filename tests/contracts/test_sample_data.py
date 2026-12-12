@@ -290,7 +290,7 @@ def test_soat_thue_suat_file_mau_ra_dung_dap_an(tmp_path):
     nhan = {"8%": DUOC_GIAM, "10%": KHONG_GIAM, "?": CHUA_XAC_DINH}
     for ma, ten, kl in DANH_MUC:
         assert phan_loai_thue_suat(ten).ket_luan == nhan[kl], (ma, ten)
-    kq = audit_vat_catalog(doc.products)
+    kq = audit_vat_catalog(doc.products, date(2026, 7, 1))
     s = kq["summary"]
     assert (s["số_mã"], s["chưa_gắn_cờ"], s["tra_ra_8%"], s["tra_ra_10%"], s["không_tra_được"]) == (12, 12, 6, 2, 4)
     assert sorted(f["kind"] for f in kq["findings"]) == ["vat_flag_unset_all", "vat_needs_human", "vat_rate_review", "vat_rate_review", "vat_reduction_missed"]
