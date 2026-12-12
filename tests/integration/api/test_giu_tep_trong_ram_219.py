@@ -12,6 +12,7 @@ truyền vào `giu_trong_ram(lop=...)`, không sửa lớp thật.
 
 from __future__ import annotations
 
+import base64
 import inspect
 import os
 import tempfile
@@ -25,6 +26,7 @@ from src.api.gioi_han_than import TRAN_THAN_MAC_DINH
 from src.api.main import app
 from src.api.routes import knowledge
 from src.core.config import MAX_UPLOAD_BYTES
+from src.core.engine import _doc_anh
 
 client = TestClient(app, raise_server_exceptions=False)
 
@@ -153,3 +155,50 @@ def test_lop_gia_khong_co_thuoc_tinh_nao_thi_dung_khong_lang_le():
 def test_lop_gia_thuoc_tinh_sai_kieu_thi_dung(ten, gia_tri):
     with pytest.raises(RuntimeError):
         giu_tep_trong_ram.giu_trong_ram(lop=_lop(**{ten: gia_tri}))
+
+
+# --- Ảnh hoá đơn: /upload, /ocr, /ocr/freight (#320) ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def vision_gia(monkeypatch):
+    """Vision giả ghi lại thứ route đưa cho nó."""
+    nhan: list[str] = []
+
+    class Gia:
+        async def analyze_image(self, anh, **kw):
+            nhan.append(anh)
+            return "mô tả hư cấu"
+
+        async def extract_invoice(self, anh):
+            nhan.append(anh)
+            return {"error": "hư cấu"}
+
+        extract_freight_invoice = extract_invoice
+
+    async def san_sang():
+        return None
+
+    from src.api.dependencies import runtime
+
+    monkeypatch.setattr(runtime, "ensure_vision_runtime", san_sang)
+    monkeypatch.setattr(runtime, "vision", Gia())
+    return nhan
+
+
+@pytest.mark.parametrize("path", ["/upload", "/ocr", "/ocr/freight"])
+@pytest.mark.parametrize("so_byte", [2 * 1024 * 1024, SAT_TRAN], ids=["2MB", "sat-tran"])
+def test_anh_tai_len_di_thang_toi_vision_khong_qua_tep_tam(dem_tep_tam, vision_gia, path, so_byte):
+    goc = os.urandom(so_byte)
+    r = client.post(path, files={"file": ("hoa_don_hu_cau.png", goc)})
+    assert r.status_code == 200, (r.status_code, r.text[:200])
+    assert dem_tep_tam["n"] == 0
+    (anh,) = vision_gia
+    assert _doc_anh(anh) == (goc, "image/png")
+
+
+def test_tep_khong_phai_anh_bao_loi_khong_kem_noi_dung():
+    noi_dung = base64.b64encode(b"noi dung rieng cua khach").decode()
+    with pytest.raises(ValueError) as loi:
+        _doc_anh(f"data:application/pdf;base64,{noi_dung}")
+    assert "không phải ảnh" in str(loi.value) and noi_dung not in str(loi.value)
