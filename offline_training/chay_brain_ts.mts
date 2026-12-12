@@ -8,6 +8,8 @@
 // Dữ liệu dưới đây hoàn toàn hư cấu (R2).
 import * as fs from "node:fs";
 import { askBrain, buildReport, checkBrainHealth, comparePeriods, importInventoryFile, BrainError } from "./brain.ts";
+// Gọi qua `body.` để brain.ts cũ thiếu một hàm chỉ làm trượt bước đó, không làm cả runner không nạp được.
+import * as body from "./brain.ts";
 
 const ket: Record<string, unknown> = {};
 const dinhDanh = { userId: "6f1c2a52-5a0e-4f55-9d0a-1d6f0f0f0f01", warehouseId: "0b1c2a52-5a0e-4f55-9d0a-1d6f0f0f0f02" };
@@ -59,6 +61,59 @@ await buoc("so_hai_ban", async () => {
   const phatHien: Record<string, string> = {};
   for (const f of diff.findings) phatHien[String(f.code)] = f.kind;
   return { khong_so_duoc: diff.warnings.length, hoi_to: diff.summary["có_sửa_hồi_tố"] ?? null, phat_hien: phatHien };
+});
+
+// Các màn Body gộp 08/12 (#47–#57). Tệp mẫu hư cấu do kiem_tich_hop_body.py sinh vào ./mau/.
+const tep = (ten: string) => new File([fs.readFileSync(new URL(`./mau/${ten}`, import.meta.url))], ten);
+const cau_hinh = () => JSON.parse(fs.readFileSync(new URL("./mau/cau_hinh.json", import.meta.url), "utf-8"));
+
+await buoc("hoa_don", async () => {
+  const r = await body.importEinvoice(tep("hoa_don_mua_mau.xml"), cau_hinh().mst);
+  const dong = r.hoa_don.dong.slice(0, 1).map((d: any, i: number) => ({ index: i, code: "SP-MAU", name: "Hàng mẫu", unit: "Cái" }));
+  const m = await body.matchEinvoice({ direction: "mua", lines: dong, products: [{ ref: "1", code: "SP-MAU", name: "Hàng mẫu", unit: "Cái" }] });
+  return { chieu: r.chieu, tong: r.hoa_don.tong_thanh_toan, co_nhap: r.nhap !== null, khop: m.matches[0]?.status ?? null };
+});
+
+await buoc("bang_gia", async () => {
+  const dong: any[] = [];
+  for (const [ten, khai] of Object.entries(cau_hinh().bang_gia as Record<string, Record<string, string>>)) {
+    const r = await body.importFreightRates(tep(ten), khai);
+    if (!r.ok) throw new Error(`khong doc duoc ${ten}: ${r.ly_do}`);
+    dong.push(...r.dong);
+  }
+  const s = await body.compareFreightRates({ dong, diem_di: "Hải Phòng", diem_den: "Hà Nội", tai_trong: "5 tấn", ngay: "2026-12-01" });
+  return { nhom: Object.fromEntries(s.nhom.map((n: any) => [n.loai_thung || "không ghi", n.xep_hang.map((x: any) => [x.nha_xe, x.tong_truoc_thue])])) };
+});
+
+await buoc("doi_tac", async () => {
+  const r = await body.importPartnerFile(tep("khach_hang_mau.xlsx"), { role: cau_hinh().vai_khach });
+  const a = await body.auditPartners({ customers: r.import.partners });
+  return { so_dong: r.import.rows_parsed, co_soat: r.audit !== null, so_phat_hien: a.findings.length };
+});
+
+await buoc("hang_hoa", async () => {
+  const r = await body.importProductFile(tep("danh_muc_hang_hoa_mau.xlsx"));
+  return { so_dong: r.import.rows_parsed, so_phat_hien: r.audit?.findings.length ?? null };
+});
+
+await buoc("bieu_mau", async () => {
+  const r = await body.renderDocument({
+    mau: "bao_gia",
+    ben_lap: { ten: "Công ty Mẫu A" },
+    doi_tac: { ten: "Công ty Mẫu B" },
+    dong: [{ ten: "Dầu AW46", don_vi: "Phuy", so_luong: 2, don_gia: 4300000, thanh_tien: 8600000 }],
+  });
+  return { so_byte: Buffer.from(r.noi_dung_base64, "base64").length, ten_tep: r.ten_tep };
+});
+
+await buoc("han_nop", async () => {
+  const r = await body.getObligations({ ky_khai_thue: "quy" }, 60);
+  return { so_muc: r.muc.length, tinh_den: r.tinh_den };
+});
+
+await buoc("van_ban", async () => {
+  const r = await body.getLegalUpdates(false);
+  return { nguon_ok: r.ok, so_van_ban: r.van_ban.length };
 });
 
 // Token sai: Body PHẢI nhận ra kiểu lỗi "unauthorized" (hiện đúng câu "BRAIN_API_TOKEN sai hoặc thiếu"), không phải "server_error" chung chung.

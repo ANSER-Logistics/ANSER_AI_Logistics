@@ -27,9 +27,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # Lớp phụ thuộc tách riêng để cache: đổi code không phải cài lại thư viện.
-COPY requirements.txt ./
-RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
- && pip install -r requirements.txt
+# `requirements.lock` ghim mọi gói (#197): hai lần dựng ảnh ra cùng một bộ, và bộ đó là thứ CI quét lỗ hổng.
+# torch lấy đúng số trong tệp khoá, nếu không bước sau sẽ thay nó bằng bản CUDA từ PyPI.
+COPY requirements.txt requirements.lock ./
+RUN pip install --index-url https://download.pytorch.org/whl/cpu "$(grep -oE '^torch==[0-9.]+' requirements.lock)" \
+ && pip install -r requirements.txt -c requirements.lock
 
 COPY src/ ./src/
 COPY offline_training/ ./offline_training/
