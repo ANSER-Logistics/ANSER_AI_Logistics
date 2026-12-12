@@ -425,6 +425,35 @@ async def _run_agentic(user_msg, plan, store_id, history, request_id, metric, de
     return out["answer"], neo
 
 
+def _cau_so_dung(du_lieu_neo: str, tra_loi: str) -> str:
+    """
+    Dòng do MÃ viết khi phép tính lại thấy hoá đơn lệch mà câu trả lời không nêu tổng đúng (#261, ca T4: mô hình nói "có sai" rồi dừng).
+
+    Không tính lại được, hoặc không có tổng đang kiểm, thì không viết gì: không có số nào để nêu (R1).
+    """
+    try:
+        quan_sat = json.loads(du_lieu_neo)
+    except ValueError:
+        return ""
+    if not isinstance(quan_sat, list):
+        return ""
+    kq = next((m.get("result") for m in reversed(quan_sat) if isinstance(m, dict) and m.get("tool") == "vat"), None)
+    if not isinstance(kq, dict) or kq.get("is_valid") is not False or "calculated_total" not in kq or not kq.get("stated_total"):
+        return ""
+    dung = round(kq["calculated_total"])
+    # Nguyên một số, không phải chuỗi con của số dài hơn: "136720001" không phải là đã nêu 3.672.000.
+    if re.search(rf"(?<!\d){dung}(?!\d)", re.sub(r"(?<=\d)[., ](?=\d{3})", "", tra_loi)):
+        return ""
+
+    def tien(x: float) -> str:
+        return f"{round(x):,}".replace(",", ".")
+
+    dong = kq.get("lines") or []
+    suat = " và ".join(f"{s * 100:g}%" for s in sorted({d["tax_rate"] for d in dong}))
+    return (f"Tính lại bằng mã từ {len(dong)} dòng hàng (thuế GTGT {suat}): tổng đúng là {tien(dung)} đồng, "
+            f"số đang kiểm là {tien(kq['stated_total'])} đồng, lệch {tien(kq['difference'])} đồng.")
+
+
 # Kết quả engine gần nhất của từng hội thoại, cho nhánh EXPLAIN (xem `ket_qua_gan_nhat.py`: văn xuôi Brain trả về và Body lưu lại
 # không chứa khối JSON của engine, nên lịch sử một mình không đủ để giải thích). Một tiến trình, một worker (Dockerfile `--workers 1`).
 _KET_QUA = KetQuaGanNhat(GIAI_THICH_TTL_GIAY, GIAI_THICH_TOI_DA_MUC, GIAI_THICH_TOI_DA_KY_TU)
@@ -1222,6 +1251,10 @@ async def chat_endpoint(
                     "Không lưu được khối giải thích (quá lớn hoặc không tuần tự hoá được)",
                     extra={"request_id": request_id},
                 )
+
+        so_dung = _cau_so_dung(grounding_ctx, cleaned) if grounding_ctx and cat != "EXPLAIN" else ""
+        if so_dung:
+            cleaned = f"{cleaned}\n\n{so_dung}"
 
         # Gắn SAU hai chốt chặn: câu bị chặn thì người đọc càng cần đường dẫn để tự xem.
         if chu_thich_nguon:

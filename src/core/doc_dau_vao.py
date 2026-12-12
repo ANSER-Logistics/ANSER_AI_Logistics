@@ -475,6 +475,9 @@ _THUE_10 = re.compile(
     rf"(?:{_TU_THUE}[^.\n]{{0,20}}\b10\s*%|\b10\s*%[^.\n]{{0,20}}{_TU_THUE}|thuế\s+suất\s+10\b)",
     re.IGNORECASE,
 )
+# Hoá đơn dán vào ĐÃ GHI thuế suất dưới dạng khoá: {"vat_rate": 8}. Đó là người dùng đưa vào, không phải model tự điền (#261, ca T4).
+# Chỉ nhận khoá tên thuế đứng trong ngoặc kép, số nguyên 8 hoặc 10: chữ "vat" trơ trong câu đã có `_THUE_8`.
+_THUE_KHOA = re.compile(r"""["'](?:vat_rate|tax_rate|thue_suat|vat)["']\s*:\s*(8|10)(?:\.0+)?\s*%?(?![\d.])""", re.IGNORECASE)
 # Cả một dòng chỉ là câu trả lời ngắn: "8%", "giảm 8%", "tính 10%", "thuế suất 8".
 _TRA_LOI_NGAN = re.compile(
     r"\s*(?:(?:thuế\s*suất|thue\s*suat|vat|tính|tinh|áp|ap|theo|giảm|giam|là|la)\s*)*(8|10)\s*(?:%|phần\s*trăm)?\s*[.!]?\s*",
@@ -495,6 +498,9 @@ def noi_thue_suat(cau: str) -> str | None:
     q = unicodedata.normalize("NFC", cau or "")
     co8 = bool(_THUE_8.search(q))
     co10 = bool(_THUE_10.search(q))
+    for khoa in _THUE_KHOA.finditer(q):                  # `khoa`, không phải `m`: vòng dưới dùng `m` cho Match | None
+        co8 = co8 or khoa.group(1) == "8"
+        co10 = co10 or khoa.group(1) == "10"
     for dong in re.split(r"[\n;]", q):
         m = _TRA_LOI_NGAN.fullmatch(dong)
         if m:
