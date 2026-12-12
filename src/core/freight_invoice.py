@@ -24,6 +24,7 @@ sai mà tự tin thì không.
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -87,6 +88,16 @@ class FreightInvoice(BaseModel):
 
 def _close(a: float, b: float) -> bool:
     return abs(a - b) <= max(ABS_TOL_VND, REL_TOL * max(abs(a), abs(b)))
+
+
+def _sau_han_bang_tra(ngay_iso: str | None) -> bool:
+    """Ngày ISO hợp lệ và SAU hạn của bảng tra thuế. Ngày không đọc được thì False: ngày mờ đã có `missing_required`."""
+    if not ngay_iso or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ngay_iso):
+        return False
+    try:
+        return not vat_catalog.bang_tra_con_hieu_luc(date.fromisoformat(ngay_iso))
+    except ValueError:
+        return False
 
 
 def verify(invoice: FreightInvoice) -> dict[str, Any]:
@@ -177,8 +188,7 @@ def verify(invoice: FreightInvoice) -> dict[str, Any]:
 
     # 4) Mức 8% chỉ được áp tới hết `vat_catalog.HIEU_LUC_DEN` (A15, #200). Chỉ bắt trường hợp CHẮC: ngày ISO hợp lệ, SAU hạn, mà hoá đơn vẫn ghi 8%.
     # Trước hạn hay ngày không đọc được thì không nói gì ở đây (nghị quyết trước cũng từng cho 8%; ngày mờ đã có `missing_required`).
-    if (invoice.vat_rate is not None and abs(invoice.vat_rate - 8.0) < 1e-9 and invoice.invoice_date
-            and re.fullmatch(r"\d{4}-\d{2}-\d{2}", invoice.invoice_date) and invoice.invoice_date > vat_catalog.HIEU_LUC_DEN):
+    if (invoice.vat_rate is not None and abs(invoice.vat_rate - 8.0) < 1e-9 and _sau_han_bang_tra(invoice.invoice_date)):
         checks.append("hiệu_lực_thuế_8%")
         issues.append(
             f"Hoá đơn ghi thuế 8% nhưng lập ngày {invoice.invoice_date}, sau {vat_catalog.HIEU_LUC_DEN} "

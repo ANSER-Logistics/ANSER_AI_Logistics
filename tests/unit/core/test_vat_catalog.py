@@ -30,6 +30,8 @@ from src.core.vat_catalog import (
     phan_loai_thue_suat,
 )
 
+NGAY = date(2026, 7, 1)      # trong hạn của bảng tra; test hết hạn truyền ngày riêng
+
 
 def sp(code, name, co="Chưa xác định", nhom="HH") -> SanPham:
     return SanPham(code=code, name=name, vat_flag=co, group=nhom, unit="Lít")
@@ -197,7 +199,7 @@ def test_chua_xac_dinh_la_mac_dinh_chu_khong_phai_loi():
 def test_ca_danh_muc_chua_gan_co_thi_bao_MOT_lan_chu_khong_161_lan():
     """161 phát hiện giống nhau thì không ai đọc — gộp thành một."""
     ds = [sp(f"VT{i:05d}", "Dầu nhớt động cơ") for i in range(161)]
-    kq = audit_vat_catalog(ds)
+    kq = audit_vat_catalog(ds, NGAY)
     assert kinds(kq).count("vat_flag_unset_all") == 1
     assert "vat_flag_unset" not in kinds(kq)
     assert kq["findings"][0]["evidence"]["số_mã"] == 161
@@ -206,13 +208,13 @@ def test_ca_danh_muc_chua_gan_co_thi_bao_MOT_lan_chu_khong_161_lan():
 def test_chi_MOT_SO_ma_chua_gan_co_thi_bao_kieu_khac():
     ds = [sp("A", "Dầu nhớt động cơ", co="Được giảm"),
           sp("B", "Dầu nhớt động cơ")]
-    k = kinds(audit_vat_catalog(ds))
+    k = kinds(audit_vat_catalog(ds, NGAY))
     assert "vat_flag_unset" in k and "vat_flag_unset_all" not in k
 
 
 def test_bao_rieng_nhom_dang_le_duoc_giam_ma_chua_gan_co():
     ds = [sp("A", "Dầu nhớt động cơ"), sp("B", "Mỡ bôi trơn đa năng")]
-    f = next(x for x in audit_vat_catalog(ds)["findings"]
+    f = next(x for x in audit_vat_catalog(ds, NGAY)["findings"]
              if x["kind"] == "vat_reduction_missed")
     assert f["severity"] == "cao"
     assert f["evidence"]["số_mã"] == 2
@@ -222,7 +224,7 @@ def test_bao_rieng_nhom_dang_le_duoc_giam_ma_chua_gan_co():
 def test_ma_co_dau_hieu_KHONG_duoc_giam_thi_bao_rieng_tung_ma():
     """Nhóm này ít nhưng đắt — mỗi mã một phát hiện để không ai lướt qua."""
     ds = [sp("KM00025", "Bia 333"), sp("A", "Dầu nhớt động cơ")]
-    f = [x for x in audit_vat_catalog(ds)["findings"] if x["kind"] == "vat_rate_review"]
+    f = [x for x in audit_vat_catalog(ds, NGAY)["findings"] if x["kind"] == "vat_rate_review"]
     assert len(f) == 1 and f[0]["code"] == "KM00025"
     assert f[0]["severity"] == "cao"
     assert "truy thu" in f[0]["suggestion"]
@@ -230,7 +232,7 @@ def test_ma_co_dau_hieu_KHONG_duoc_giam_thi_bao_rieng_tung_ma():
 
 def test_ma_khong_tra_duoc_thi_noi_thang_la_can_nguoi():
     ds = [sp("A", "Dầu nhớt động cơ"), sp("X", "Vật gì đó không rõ")]
-    f = next(x for x in audit_vat_catalog(ds)["findings"]
+    f = next(x for x in audit_vat_catalog(ds, NGAY)["findings"]
              if x["kind"] == "vat_needs_human")
     assert f["evidence"]["các_mã"] == ["X"]
     assert "đừng suy" in f["suggestion"]
@@ -239,25 +241,25 @@ def test_ma_khong_tra_duoc_thi_noi_thang_la_can_nguoi():
 def test_ma_da_gan_co_roi_thi_khong_bi_de_xuat_lai():
     ds = [sp("A", "Dầu nhớt động cơ", co="Được giảm"),
           sp("B", "Dầu nhớt động cơ", co="Được giảm")]
-    assert audit_vat_catalog(ds)["findings"] == []
+    assert audit_vat_catalog(ds, NGAY)["findings"] == []
 
 
 def test_chi_phi_mua_hang_khong_phai_hang_hoa_nen_bi_loai_khoi_pham_vi():
     """CPMH là khoản phân bổ chi phí, không có thuế suất để bàn."""
     ds = [sp("CPMH", "Chi phí mua hàng"), sp("A", "Dầu nhớt động cơ")]
-    kq = audit_vat_catalog(ds)
+    kq = audit_vat_catalog(ds, NGAY)
     assert kq["summary"]["số_mã"] == 1
     assert "vat_needs_human" not in kinds(kq)
 
 
 def test_tom_tat_luon_nhac_ke_toan_chiu_trach_nhiem_cuoi_cung():
-    kq = audit_vat_catalog([sp("A", "Dầu nhớt động cơ")])
+    kq = audit_vat_catalog([sp("A", "Dầu nhớt động cơ")], NGAY)
     assert "kế toán" in kq["summary"]["lưu_ý"]
     assert kq["summary"]["hiệu_lực_đến"] == "2026-12-31"
 
 
 def test_danh_muc_rong_khong_no_ra_loi():
-    kq = audit_vat_catalog([])
+    kq = audit_vat_catalog([], NGAY)
     assert kq["findings"] == [] and kq["summary"]["số_mã"] == 0
 
 
@@ -320,3 +322,14 @@ def test_sau_ngay_het_hieu_luc_khong_de_xuat_thue_suat_nao():
     assert [f["kind"] for f in het["findings"]] == ["vat_table_expired"]
     assert set(het["summary"]) == set(con["summary"])
     assert (het["summary"]["tra_ra_8%"], het["summary"]["không_tra_được"]) == (0, 1)
+
+
+def test_ngay_la_bat_buoc():
+    """Quên truyền ngày không được lặng lẽ nhận hành vi "bảng tra còn đúng"."""
+    with pytest.raises(TypeError):
+        vc.audit_vat_catalog([])      # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("ngay, con", [(date(2026, 12, 31), True), (date(2027, 1, 1), False), (date(2025, 7, 1), True)])
+def test_mot_ham_quyet_bang_tra_con_hieu_luc(ngay, con):
+    assert vc.bang_tra_con_hieu_luc(ngay) is con

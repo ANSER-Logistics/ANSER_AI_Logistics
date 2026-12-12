@@ -67,6 +67,11 @@ def canh_bao_khong_tien_mat(tong_gom_thue: Optional[float], ngay: Optional[str],
             "được trừ; nhiều lần mua của cùng người bán trong một ngày được cộng dồn.")
 
 
+def bang_tra_con_hieu_luc(ngay: _dt.date) -> bool:
+    """MỘT nơi quyết bảng tra thuế suất (mức 8%) còn dùng được cho `ngay` hay không (R4). Hạn tính hết ngày `HIEU_LUC_DEN`."""
+    return ngay <= _dt.date.fromisoformat(HIEU_LUC_DEN)
+
+
 def kiem_hieu_luc_giam_thue(ngay_hoa_don: Optional[str], co_dong_giam: bool) -> tuple[Optional[str], list[str]]:
     """
     Mức 8% chỉ áp cho hoá đơn LẬP trong [HIEU_LUC_TU, HIEU_LUC_DEN]. Trả `(lỗi, cảnh báo)`.
@@ -84,10 +89,10 @@ def kiem_hieu_luc_giam_thue(ngay_hoa_don: Optional[str], co_dong_giam: bool) -> 
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ngay_hoa_don):
         return "invoice_date phải dạng YYYY-MM-DD", []
     try:
-        _dt.date.fromisoformat(ngay_hoa_don)
+        ngay = _dt.date.fromisoformat(ngay_hoa_don)
     except ValueError:
         return f"invoice_date không phải ngày hợp lệ: {ngay_hoa_don}", []
-    if co_dong_giam and ngay_hoa_don > HIEU_LUC_DEN:
+    if co_dong_giam and not bang_tra_con_hieu_luc(ngay):
         return (f"mức thuế 8% chỉ áp cho hoá đơn lập đến {HIEU_LUC_DEN} ({CAN_CU_CHUNG}); "
                 f"hoá đơn lập ngày {ngay_hoa_don} phải tính mức 10%"), []
     if co_dong_giam and ngay_hoa_don < HIEU_LUC_TU:
@@ -231,7 +236,7 @@ def phan_loai_thue_suat(ten: str, nhom: str = "") -> KetLuanThue:
 # Soi cả danh mục
 # ---------------------------------------------------------------------------
 
-def audit_vat_catalog(san_pham: list[SanPham], ngay: Optional[_dt.date] = None) -> dict[str, Any]:
+def audit_vat_catalog(san_pham: list[SanPham], ngay: _dt.date) -> dict[str, Any]:
     """
     Đối chiếu cờ thuế trong MISA với bảng tra.
 
@@ -242,13 +247,14 @@ def audit_vat_catalog(san_pham: list[SanPham], ngay: Optional[_dt.date] = None) 
     * mã chưa gắn cờ mà tra được  — kèm đề xuất và căn cứ
     * mã tra không ra             — nói thẳng là cần người xác nhận
 
-    `ngay` = ngày soát. Sau `HIEU_LUC_DEN` bảng tra không còn đúng với bất kỳ mã nào, nên không đề xuất 8% hay 10%.
+    `ngay` = ngày soát, BẮT BUỘC: quên truyền thì không có cách nào biết bảng tra còn đúng không. Sau `HIEU_LUC_DEN` bảng tra
+    không còn đúng với bất kỳ mã nào, nên không đề xuất 8% hay 10%.
     """
     fs: list[dict[str, Any]] = []
     bo_qua = [p for p in san_pham if _KHONG_PHAI_HANG_HOA.match(bo_dau(p.name))]
     san_pham = [p for p in san_pham if p not in bo_qua]
     chua_co = [p for p in san_pham if p.chua_gan_co()]
-    if ngay is not None and ngay > _dt.date.fromisoformat(HIEU_LUC_DEN):
+    if not bang_tra_con_hieu_luc(ngay):
         return _het_hieu_luc(len(san_pham), len(chua_co), ngay)
     dem = {DUOC_GIAM: 0, KHONG_GIAM: 0, CHUA_XAC_DINH: 0}
     can_nguoi: list[SanPham] = []
