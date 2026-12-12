@@ -498,9 +498,9 @@ def noi_thue_suat(cau: str) -> str | None:
     q = unicodedata.normalize("NFC", cau or "")
     co8 = bool(_THUE_8.search(q))
     co10 = bool(_THUE_10.search(q))
-    for m in _THUE_KHOA.finditer(q):
-        co8 = co8 or m.group(1) == "8"
-        co10 = co10 or m.group(1) == "10"
+    for khoa in _THUE_KHOA.finditer(q):                  # `khoa`, không phải `m`: vòng dưới dùng `m` cho Match | None
+        co8 = co8 or khoa.group(1) == "8"
+        co10 = co10 or khoa.group(1) == "10"
     for dong in re.split(r"[\n;]", q):
         m = _TRA_LOI_NGAN.fullmatch(dong)
         if m:
