@@ -1,0 +1,60 @@
+# deploy/Dockerfile.pod — MỘT container cho pod RunPod: Brain, hai vLLM, Redis (#325, hướng B của #315).
+#
+# Pod RunPod không chạy `docker compose`, nên mọi thứ chạy trong một container và
+# `offline_training/chay_pod.py` thay compose: nó ĐỌC `deploy/docker-compose.yml` và `deploy/Dockerfile`
+# (hai tệp được chép vào ảnh dưới đây), nên số vLLM và biến của Brain chỉ sống ở compose (R4).
+#
+# HAI môi trường Python, cố ý (#325 mục 2):
+#   - vLLM: Python hệ thống của chính ảnh vLLM chính thức, đúng bản compose dùng. Không cài lại vLLM:
+#     `vllm` ghim torch CUDA của nó, và cài vào cùng môi trường với Brain thì pip phải chọn một trong hai bộ
+#     torch/transformers (Brain ghim `transformers<5`, xem requirements.txt).
+#   - Brain: venv riêng ở /opt/brain, cài `requirements.txt` y như deploy/Dockerfile (torch bản CPU trước).
+# Chọn ảnh vLLM làm nền (thay vì ảnh Brain rồi cài vLLM) vì phần nặng và dễ vỡ nhất là CUDA + vLLM, và ảnh
+# chính thức là thứ compose đã ghim.
+#
+# Bản vLLM không ghi ở đây: truyền từ compose để hai nơi không lệch nhau.
+#     docker build -f deploy/Dockerfile.pod \
+#       --build-arg VLLM_IMAGE=$(python offline_training/chay_pod.py anh-vllm) -t <ảnh>:<thẻ> .
+# Thiếu --build-arg thì `FROM` rỗng và build dừng ngay.
+#
+# KHÔNG có trong ảnh: trọng số (đọc từ ổ mạng của pod, #325 mục 3), `.env` và mọi khoá (R2b). Từ `deploy/`
+# chỉ chép đúng hai tệp ở dưới, nên `deploy/.env` không lọt vào (mẫu `.env*` của .dockerignore chỉ khớp ở gốc
+# repo). Cả hai đặt trên ổ mạng, xem deploy/README.md §9. Build từ một bản clone sạch: `COPY src/` chép cả
+# `src/data/` của máy build (R2).
+
+ARG VLLM_IMAGE
+FROM ${VLLM_IMAGE}
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Redis từ apt của Ubuntu (bản 6.x), không phải redis:7 của compose: xem README §9 về chênh lệch.
+# Người dùng `anser` (uid 10001) giống deploy/Dockerfile: Brain nhận traffic từ ngoài, không chạy bằng root.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends redis-server tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --create-home --uid 10001 anser
+
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN python3 -m venv /opt/brain \
+ && /opt/brain/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch \
+ && /opt/brain/bin/pip install -r requirements.txt
+
+COPY src/ ./src/
+COPY offline_training/ ./offline_training/
+COPY deploy/docker-compose.yml deploy/Dockerfile ./deploy/
+RUN mkdir -p /app/data && chown -R anser:anser /app
+
+EXPOSE 8000
+
+# Trình khởi động chạy bằng root để tạo liên kết volume (/models, /data...), rồi hạ quyền Brain xuống `anser`.
+# `tini` là PID 1 (RunPod không có `docker run --init`): nó dọn tiến trình mồ côi (ví dụ EngineCore của vLLM khi tiến
+# trình cha chết) thay vì để chúng thành zombie, và chuyển SIGTERM cho chay_pod.py. chay_pod.py tự tắt cả nhóm tiến
+# trình của từng service (review #337).
+# Tham số trong CMD là mặc định cho pod, đổi được trong mẫu pod mà không build lại ảnh.
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/brain/bin/python", "offline_training/chay_pod.py", "chay", "--brain-venv", "/opt/brain"]
+CMD ["--env-file", "/workspace/anser/.env", "--du-lieu", "/workspace/anser", \
+     "--profile", "vision", "--bo", "tunnel", "--bat-buoc-manifest", "vllm-vision"]

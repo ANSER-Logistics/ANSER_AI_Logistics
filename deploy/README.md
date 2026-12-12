@@ -227,3 +227,112 @@ Tên volume có tiền tố là tên project compose (mặc định là tên th�
 **Chưa chạy trên máy thuê.** Lần đầu `docker compose up` (#273) phải kiểm
 service này: user `anser` của image đọc được `/redis-data/dump.rdb` (tệp do
 Redis ghi), và sau một giờ có tệp trong `/sao-luu/gio/`.
+
+## 9. Chạy trên pod RunPod, một container (#325)
+
+Pod RunPod không chạy `docker compose` (#315, chốt 05/12/2026: hướng B). Trên pod, Brain, hai server vLLM và
+Redis chạy trong **một container**, dựng từ [`Dockerfile.pod`](Dockerfile.pod). Trình khởi động
+[`offline_training/chay_pod.py`](../offline_training/chay_pod.py) thay compose: nó **đọc chính
+`docker-compose.yml`** (lệnh, biến, volume, healthcheck, thứ tự bật) và `Dockerfile` (lệnh chạy Brain), rồi
+chạy mỗi service thành một tiến trình. Không có bản số thứ hai: sửa `0.43`/`14336` trong compose là pod đổi
+theo; thêm biến cho `brain` trong compose là pod nhận biến đó (R4).
+
+Compose dịch sang một container như sau:
+
+| Compose | Trên pod |
+|---|---|
+| Mạng giữa các container (`http://vllm-text:8001`) | Chung một máy: `://<tên service>:` đổi thành `://127.0.0.1:`, vẫn qua `kiem_url_noi_bo` |
+| Volume có tên (`redis-data`, `vector-db`...) | Thư mục `<--du-lieu>/<tên>` trên ổ mạng, nối vào đích bằng liên kết tượng trưng |
+| Bind (`${MODELS_DIR}:/models:ro`) | Liên kết `/models -> MODELS_DIR`. **`:ro` không được ép** |
+| `depends_on: service_healthy` | Chờ healthcheck đạt rồi mới bật service sau |
+| `restart: unless-stopped` | Tiến trình chết thì bật lại, chờ giãn dần 1, 2, 4... tới 60 giây |
+| `ports`, `shm_size`, `deploy.resources` | Bỏ qua |
+| `tunnel` | Không chạy (`--bo tunnel`): RunPod có proxy HTTP riêng cho cổng 8000 |
+
+### 9.1. Dựng ảnh (một lần mỗi phiên bản mã)
+
+Cần một máy có Docker, **build từ bản clone sạch** (`COPY src/` chép cả `src/data/` của máy build, R2). Bản
+vLLM lấy từ compose, không ghi tay:
+
+```bash
+docker build -f deploy/Dockerfile.pod \
+  --build-arg VLLM_IMAGE=$(python offline_training/chay_pod.py anh-vllm) \
+  -t <registry>/anser-pod:<commit> .
+docker push <registry>/anser-pod:<commit>
+```
+
+Chọn registry (GHCR, Docker Hub...) và chế độ công khai hay riêng tư là việc của chủ dự án. Ảnh không chứa
+khoá hay trọng số; nó chứa mã của repo này (đã công khai).
+
+### 9.2. Chuẩn bị ổ mạng của pod (một lần)
+
+Ổ mạng gắn ở `/workspace` (còn lại sau khi tắt bật pod). Bố cục mặc định, khớp `CMD` của `Dockerfile.pod`:
+
+```
+/workspace/models/<thư mục text anser-v5>/            # trọng số, không nằm trong ảnh
+/workspace/models/<thư mục vision GPTQ>/MANIFEST.sha256  # bắt buộc, #271
+/workspace/anser/.env                                  # chép từ deploy/.env.example rồi điền
+/workspace/anser/<volume>/                             # trình khởi động tự tạo
+```
+
+Trong `/workspace/anser/.env`, ngoài các biến như khi chạy compose:
+
+```
+MODELS_DIR=/workspace/models
+TEXT_MODEL_DIR=<TÊN thư mục text, không phải đường dẫn: anser-v5-awq, không phải /workspace/models/anser-v5-awq>
+VISION_MODEL_ID=/models/<thư mục vision GPTQ>
+VLLM_VISION_BASE_URL=http://vllm-vision:8002
+```
+
+`.env` nằm trên ổ mạng, không trong ảnh và không trong biến môi trường của mẫu pod (R2b). Không thêm biến bí
+mật nào ngoài những biến `.env.example` đã có.
+
+Mẫu pod (template): ảnh vừa đẩy; mở **chỉ cổng HTTP 8000** (Brain kiểm `API_AUTH_TOKEN`). Không mở 8001, 8002,
+6379: vLLM và Redis không có xác thực.
+
+### 9.3. Bật, tắt, bật lại
+
+- **Bật:** Start pod. Trình khởi động là tiến trình chính của container. Nó kiểm `MANIFEST.sha256` của vision
+  (băm cả thư mục; thời gian chưa đo), tạo liên kết volume, rồi bật `vllm-text` và `redis` ngay; chờ text
+  khoẻ rồi bật `vllm-vision` và `brain`; chờ Redis khoẻ rồi bật `sao-luu-redis`. `brain` không chờ vision:
+  trong lúc vision còn nạp, `/health` báo `degraded`. Log của mỗi service có tiền tố `[tên]` trong log của pod.
+- **Tắt:** Stop pod. `tini` (PID 1) chuyển SIGTERM cho trình khởi động; nó tắt ngược thứ tự, mỗi service tối đa
+  10 giây rồi giết. Mỗi service chạy trong nhóm tiến trình riêng và lệnh tắt gửi cho **cả nhóm**: vLLM tách tiến
+  trình EngineCore giữ VRAM, chỉ tắt tiến trình cha thì EngineCore có thể sống sót. Service chết rồi được bật lại
+  cũng vậy: phần còn lại của nhóm bị dọn trước khi bật, để lần bật lại không thiếu bộ nhớ GPU.
+- **Service `restart: no` chết trong lúc service khác đang chờ nó khoẻ:** trình khởi động báo lỗi, tắt hết và thoát
+  mã 1, thay vì chờ mãi. (Hiện không service nào như vậy.)
+- **Bật lại:** Start pod lần nữa. Volume và trọng số còn trên ổ mạng. Mục tiêu của #325: `/health` ok trong
+  10 phút kể từ lúc bấm Start.
+- **Xem trước kế hoạch mà không bật gì** (trong terminal của pod hay trên máy có Python):
+
+  ```bash
+  /opt/brain/bin/python offline_training/chay_pod.py ke-hoach --env-file /workspace/anser/.env \
+    --du-lieu /workspace/anser --profile vision --bo tunnel --brain-venv /opt/brain
+  ```
+
+  Lệnh này in lệnh, thư mục, volume và **tên** biến của từng service, không in giá trị.
+
+Lỗi cấu hình (thiếu `API_TOKEN`, manifest lệch, thư mục đích đã có dữ liệu...) làm trình khởi động thoát mã 2
+**trước khi bật bất kỳ gì**, kèm một dòng `LỖI CẤU HÌNH` nói rõ chỗ hỏng.
+
+### 9.4. Đo khi chạy lần đầu (#325, Thành)
+
+- Thời gian khởi động nguội: từ lúc Start pod tới khi `curl -fsS http://localhost:8000/health` trả `ok`.
+- VRAM đỉnh: `nvidia-smi --query-gpu=memory.used,memory.total --format=csv -l 5` trong lúc chạy
+  `chay_that_dau_cuoi.py`; so với 88,4% đo trên L4 (#124).
+
+### 9.5. Khác compose, đã biết
+
+| Khác | Hệ quả |
+|---|---|
+| Redis là bản 6 của apt Ubuntu, compose dùng `redis:7-alpine` | Brain chỉ dùng `GET`/`SET EX`, chạy được trên cả hai. Bản RDB của pod kiểm được bằng `sao_luu_redis.py kiem-ban` (Redis 7 đọc được bản 6), nhưng bản chụp từ compose (Redis 7) **không** nạp vào Redis của pod được |
+| `:ro` không ép | Brain về lý thuyết ghi được vào `/models`. Brain không ghi ở đó; vLLM chạy bằng root |
+| Không có healthcheck của Docker | Service sống mà không khoẻ thì không bị bật lại (compose cũng không bật lại), chỉ thấy qua `/health` |
+| `TEXT_MODEL_DIR` đường dẫn tuyệt đối | Thành `/models//...`; trình khởi động báo `LỖI CẤU HÌNH` và không bật gì. Compose cũng hỏng như vậy, chỉ là báo muộn hơn (lúc vLLM nạp) |
+| Chung một máy, chung cổng | Hai service không được nghe cùng cổng. Hiện 8000, 8001, 8002, 6379 |
+
+**Chưa chạy trên pod thật** (10/12/2026): chưa ai chạy ảnh này trên pod (#315). Đã kiểm trên máy dev: kế hoạch dựng đúng từ
+compose, giám sát tiến trình chạy với tiến trình giả (`tests/offline_training/test_chay_pod.py`); việc dọn tiến trình cháu
+có test chạy thật trên Linux (CI), bỏ qua trên Windows.
+`Dockerfile.pod` chưa build lần nào.
