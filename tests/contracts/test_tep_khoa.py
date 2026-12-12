@@ -44,3 +44,11 @@ def test_khong_dung_may_chu_chroma():
     tep = [*GOC.glob("src/**/*.py"), *GOC.glob("deploy/**/*.yml"), *GOC.glob("deploy/**/*.sh")]
     dung = [str(p.relative_to(GOC)) for p in tep if re.search(r"HttpClient\(.*chroma|chromadb\.(Async)?HttpClient|chroma run|chromadb/chroma", p.read_text(encoding="utf-8"))]
     assert not dung, f"Có dùng máy chủ Chroma ở {dung}: bỏ `--ignore-vuln` của chromadb trong ci.yml và đánh giá lại."
+
+
+def test_khong_import_orjson_truc_tiep():
+    """CI bỏ qua các lỗ hổng `orjson` vì gói này chỉ tới Brain qua chromadb (máy khách HTTP và máy chủ của nó, đều không dùng). Tự gọi thì phải xét lại."""
+    dung = [str(p.relative_to(GOC)) for p in [*GOC.glob("src/**/*.py"), *GOC.glob("offline_training/**/*.py")]
+            if re.search(r"^\s*(?:import|from)\s+orjson\b|ORJSONResponse", p.read_text(encoding="utf-8"), re.MULTILINE)]
+    assert not dung, f"{dung} dùng orjson: bỏ `--ignore-vuln` của orjson trong ci.yml và đánh giá lại."
+
