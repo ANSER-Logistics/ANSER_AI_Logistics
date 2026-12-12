@@ -298,7 +298,8 @@ async def _build_report_context(store_id, request_id: str):
         sales=[rp.SaleLine(**s) for s in sales],
         expenses=[rp.ExpenseLine(**e) for e in expenses],
     ))
-    return json.dumps(report, ensure_ascii=False), None
+    # Tên hàng trong báo cáo do người ngoài đặt và ngữ cảnh này đi vào prompt (#185, review #362).
+    return json.dumps(che_cho_model(report), ensure_ascii=False), None
 
 
 # Tool cần dữ liệu hệ thống mà hiện chưa có nguồn. Câu chữ nói rõ NGƯỜI DÙNG

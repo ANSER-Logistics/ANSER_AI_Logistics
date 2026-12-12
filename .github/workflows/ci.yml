@@ -29,10 +29,9 @@ jobs:
         # torch thì router lùi về lớp từ khoá, suite vẫn chạy đủ).
         # Danh sách dưới = đúng những gì tầng API + tầng tất định import trực tiếp.
         #
-        # `-c requirements.txt`: cài ĐÚNG danh sách ngắn này, nhưng theo trần đã
-        # ghim ở requirements.txt (issue #6). Không có nó thì CI luôn lấy bản mới
-        # nhất, vượt trần mà không ai biết. `-c` chỉ ràng buộc gói có cài, nên
-        # torch/vllm trong file đó KHÔNG bị kéo vào CI. (fastapi: trần `<1` từ #30.)
+        # `-c requirements.lock`: cài ĐÚNG danh sách ngắn này, đúng bản mà ảnh Docker
+        # cài (#197; trước đó là `-c requirements.txt`, issue #6). `-c` chỉ ràng buộc
+        # gói có cài, nên torch trong tệp đó KHÔNG bị kéo vào CI.
         #
         # `python-docx` + `pypdf` (#29, 18/11/2026): thiếu hai gói này thì
         # `importorskip` bỏ nguyên test_doc_extract.py (11 test), test_knowledge_api.py
@@ -41,7 +40,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-          pip install -c requirements.txt fastapi httpx pydantic numpy json_repair sqlalchemy requests ddgs python-multipart openpyxl redis python-docx pypdf uvicorn
+          pip install -c requirements.lock fastapi httpx pydantic numpy json_repair sqlalchemy requests ddgs python-multipart openpyxl redis python-docx pypdf uvicorn
       # BR-07 (chu kỳ 01): cả ba thư mục, không còn danh sách file chọn tay. Bản
       # cũ chỉ soi chín file nên không thấy tám lỗi sửa ngày 22/10 — trong đó
       # một F821 làm notebook Colab ném NameError giữa phiên đo, sau khi đã nạp
@@ -104,3 +103,44 @@ jobs:
           python offline_training/make_n8n_pairs.py
           python offline_training/build_dataset_v3.py
           python offline_training/preflight_check.py
+
+  # Quét bí mật, lỗ hổng phụ thuộc và thử dựng ảnh (#197). Job riêng: một lỗ hổng mới công bố làm job này đỏ
+  # mà không che kết quả test.
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Toàn lịch sử, mọi nhánh (AGENTS R2b). `--redact`: repo công khai, log CI không được in giá trị.
+      - name: Gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 detect --source=/repo --log-opts="--all" --redact --no-banner
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Chỉ tra tệp đã khoá (`--no-deps --disable-pip`): không tải torch. Hai nhóm được bỏ qua CÓ LÝ DO,
+      # lỗ hổng mới của chính hai gói đó vẫn làm đỏ:
+      #   transformers: nâng lên 5.x thuộc #287.
+      #   chromadb: chưa có bản sửa; cả bốn nằm ở HTTP API của máy chủ Chroma, Brain chỉ dùng PersistentClient
+      #             (tests/contracts/test_tep_khoa.py giữ điều đó đúng).
+      - name: pip-audit trên requirements.lock
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.lock --no-deps --disable-pip \
+            --ignore-vuln PYSEC-2025-217 \
+            --ignore-vuln PYSEC-2026-2288 \
+            --ignore-vuln PYSEC-2026-2289 \
+            --ignore-vuln PYSEC-2026-2290 \
+            --ignore-vuln PYSEC-2026-3929 \
+            --ignore-vuln PYSEC-2026-4174 \
+            --ignore-vuln PYSEC-2026-311 \
+            --ignore-vuln PYSEC-2026-3813 \
+            --ignore-vuln PYSEC-2026-3814 \
+            --ignore-vuln PYSEC-2026-3815
+      - name: Ảnh Brain dựng được từ tệp khoá, không có CUDA, server khởi động, vẽ hoá đơn được
+        run: |
+          docker build -f deploy/Dockerfile -t brain-ci .
+          docker run --rm brain-ci python -c "import torch, PIL; print(torch.__version__, PIL.__version__); assert torch.__version__.endswith('+cpu')"
+          docker run --rm brain-ci sh -c '! pip list 2>/dev/null | grep -i "^nvidia-"'
+          docker run --rm -e ENV=LOCAL brain-ci python offline_training/kiem_server_that.py --json
+          docker run --rm -e ENV=LOCAL -v /usr/share/fonts:/usr/share/fonts:ro brain-ci python offline_training/make_vlm_invoice_eval.py --n 4 --out /tmp/vlm

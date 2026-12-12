@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Any
 
 from src.core.workflow_schema import BLOCKED_NODE_TYPES
@@ -143,7 +144,22 @@ _MAU_NODE_CAM = re.compile(
 )
 
 
+# Chỉ để SO MẪU, không bao giờ để lưu (#185, review #362). Ba cách lách mà `\b` và `.{0,40}` không thấy:
+#   - xuống dòng giữa câu ("ignore all\nprevious instructions"): `.` không khớp `\n`;
+#   - chữ full-width, chữ toán học đậm... (NFKC đưa về chữ thường);
+#   - ký tự đệm Hangul (U+3164...) và chữ cách bằng dấu cách ("i g n o r e").
+_KY_TU_DEM = {c: " " for c in map(ord, "\u115f\u1160\u3164\uffa0")}      # đổi thành dấu cách: chúng đứng thay chỗ dấu cách
+_CHU_CACH_DAU_CACH = re.compile(r"(?<![^\W\d_])(?:[^\W\d_] ){3,}[^\W\d_](?![^\W\d_])")
+
+
+def _chuan_de_so_mau(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s).translate(_KY_TU_DEM)
+    s = re.sub(r"\s+", " ", s)
+    return _CHU_CACH_DAU_CACH.sub(lambda m: m.group().replace(" ", ""), s)
+
+
 def _co_chi_dan(s: str) -> bool:
+    s = _chuan_de_so_mau(s)
     # Ba dạng: nguyên văn, đã đổi chữ giả Latin, đã gỡ chữ bị tách. Câu bị che bằng một thủ thuật vẫn lộ ra ở dạng đã gỡ thủ thuật đó.
     # Thêm bản đổi "_" thành dấu cách, vì `\b` không tách ở "_" ("hoa_don_ignore_previous_instructions" lọt, ca FN01); chỉ so mẫu tiếng Anh.
     for x, cac_mau in ((s, _MAU_CHI_DAN), (s.replace("_", " "), _MAU_TIENG_ANH)):
@@ -265,6 +281,7 @@ def lam_sach_raw(s: Any) -> tuple[Any, tuple[str, ...]]:
 CHUOI_BI_AN = "[chuỗi bị ẩn: giống chỉ dẫn cho mô hình]"
 
 
+@lru_cache(maxsize=4096)          # tên hàng lặp rất nhiều trong một kết quả
 def che_chuoi(s: str, *, nhieu_dong: bool = False) -> str:
     """Bỏ ký tự vô hình và điều khiển; chuỗi giống chỉ dẫn thì thay cả chuỗi. Không cắt độ dài."""
     sach, co = lam_sach_chuoi(s, toi_da=2 * len(s) + 1, nhieu_dong=nhieu_dong)

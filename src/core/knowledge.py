@@ -77,6 +77,8 @@ _DATE_MAX = 99991231
 # 0..1 sau sigmoid — lần đầu tiên ngưỡng này có nghĩa. Reranker cũ trả logit thô
 # của một model tiếng Anh, ngưỡng 0.0 trên đó chỉ là con số cho có.
 RELEVANCE_THRESHOLD = float(os.getenv("KB_RELEVANCE_THRESHOLD", "0.5"))
+N_UNG_VIEN = 10      # đoạn lấy theo vector trước khi rerank
+N_BM25 = 5           # đoạn lấy thêm theo từ khoá
 
 
 # ---------------------------------------------------------------------------
@@ -544,6 +546,55 @@ class KnowledgeBase:
         self._bm25_cache[workspace_id] = (bm25, pairs)
         return bm25, pairs
 
+    def lay_ung_vien(self, workspace_id: str, query: str, ngay: int, n_vector: int, n_bm25: int) -> list[tuple[str, dict[str, Any]]]:
+        """
+        Ứng viên vector cộng BM25, chưa chấm điểm. `search` và bộ đo RAG cùng gọi: đổi cách lấy ứng viên là đổi cả số đo (R4).
+        """
+        # Lọc hiệu lực NGAY TRONG TRUY VẤN, không lọc sau khi xếp hạng: tài liệu
+        # hết hiệu lực không được chiếm chỗ trong danh sách ứng viên rồi mới bị
+        # loại, vì như thế tài liệu còn hiệu lực bị đẩy ra ngoài top-N.
+        dieu_kien = {"$and": [
+            {"workspace_id": workspace_id},
+            {"eff_from_int": {"$lte": ngay}},
+            {"eff_to_int": {"$gte": ngay}},
+        ]}
+
+        dense: list[tuple[str, dict[str, Any]]] = []
+        if n_vector > 0:
+            kq = self.collection.query(
+                query_embeddings=to_float_lists(self.embedder.encode([query])),
+                n_results=n_vector,
+                where=dieu_kien,
+            )
+            dense = list(zip((kq.get("documents") or [[]])[0], (kq.get("metadatas") or [[]])[0]))
+
+        lexical: list[tuple[str, dict[str, Any]]] = []
+        if n_bm25 > 0:
+            try:
+                bm25, pairs = self._bm25_for(workspace_id)
+                if bm25 and pairs:
+                    from underthesea import word_tokenize
+                    diem = bm25.get_scores(word_tokenize(query.lower()))
+                    xep = sorted(zip(diem, pairs), key=lambda x: x[0], reverse=True)
+                    # Lọc hiệu lực TRƯỚC khi cắt top, cùng lý do với đường vector ở
+                    # trên (#118). Cắt trước thì các đoạn hết hiệu lực điểm cao nhất
+                    # chiếm hết chỗ rồi bị loại, nhánh này ra rỗng và đoạn còn hiệu
+                    # lực xếp sau không bao giờ tới reranker. Duyệt cả danh sách đã
+                    # sắp xếp sẵn: không thêm phép tính nào đáng kể so với `sorted`.
+                    lexical = [p for _, p in xep if is_effective(p[1], ngay)][:n_bm25]
+            except Exception:  # BM25 hỏng không được làm chết cả tìm kiếm
+                logger.warning("BM25 lỗi, chỉ dùng dense: %s", loai_loi())
+
+        return merge_candidates(dense, lexical)
+
+    def cham_diem(self, query: str, candidates: list[tuple[str, dict[str, Any]]]) -> list[tuple[float, str, dict[str, Any]]]:
+        """Điểm rerank của từng ứng viên, đã chuẩn hoá về 0..1."""
+        raw = self.reranker.predict([[query, text] for text, _ in candidates])
+        # Chuẩn hoá về 0..1: bge-m3/ViRanker trả logit, ngưỡng chỉ có nghĩa sau
+        # sigmoid. Model nào đã trả sẵn 0..1 thì sigmoid gần như giữ nguyên thứ
+        # tự, nên không sai lệch xếp hạng.
+        return [(sigmoid(float(s)), text, meta) for s, (text, meta) in zip(list(raw), candidates)]
+
     def search(
         self,
         workspace_id: str,
@@ -551,7 +602,7 @@ class KnowledgeBase:
         top_k: int = 3,
         *,
         on_date: Optional[date] = None,
-        n_candidates: int = 10,
+        n_candidates: int = N_UNG_VIEN,
     ) -> list[Passage]:
         """
         Tìm đoạn liên quan TRONG PHẠM VI một khách hàng.
@@ -565,54 +616,11 @@ class KnowledgeBase:
             return []
 
         ngay = int((on_date or hom_nay_vn()).strftime("%Y%m%d"))
-        # Lọc hiệu lực NGAY TRONG TRUY VẤN, không lọc sau khi xếp hạng: tài liệu
-        # hết hiệu lực không được chiếm chỗ trong danh sách ứng viên rồi mới bị
-        # loại, vì như thế tài liệu còn hiệu lực bị đẩy ra ngoài top-N.
-        dieu_kien = {"$and": [
-            {"workspace_id": workspace_id},
-            {"eff_from_int": {"$lte": ngay}},
-            {"eff_to_int": {"$gte": ngay}},
-        ]}
-
-        dense: list[tuple[str, dict[str, Any]]] = []
-        kq = self.collection.query(
-            query_embeddings=to_float_lists(self.embedder.encode([query])),
-            n_results=n_candidates,
-            where=dieu_kien,
-        )
-        docs = (kq.get("documents") or [[]])[0]
-        metas = (kq.get("metadatas") or [[]])[0]
-        dense = list(zip(docs, metas))
-
-        lexical: list[tuple[str, dict[str, Any]]] = []
-        try:
-            bm25, pairs = self._bm25_for(workspace_id)
-            if bm25 and pairs:
-                from underthesea import word_tokenize
-                diem = bm25.get_scores(word_tokenize(query.lower()))
-                xep = sorted(zip(diem, pairs), key=lambda x: x[0], reverse=True)
-                # Lọc hiệu lực TRƯỚC khi cắt top 5, cùng lý do với đường vector ở
-                # trên (#118). Cắt trước thì 5 đoạn hết hiệu lực điểm cao nhất
-                # chiếm hết chỗ rồi bị loại, nhánh này ra rỗng và đoạn còn hiệu
-                # lực xếp thứ 6 không bao giờ tới reranker. Duyệt cả danh sách đã
-                # sắp xếp sẵn: không thêm phép tính nào đáng kể so với `sorted`.
-                lexical = [p for _, p in xep if is_effective(p[1], ngay)][:5]
-        except Exception:  # BM25 hỏng không được làm chết cả tìm kiếm
-            logger.warning("BM25 lỗi, chỉ dùng dense: %s", loai_loi())
-
-        candidates = merge_candidates(dense, lexical)
+        candidates = self.lay_ung_vien(workspace_id, query, ngay, n_candidates, N_BM25)
         if not candidates:
             logger.info("KB[%s]: không có ứng viên nào còn hiệu lực ngày %d", workspace_id, ngay)
             return []
-
-        raw = self.reranker.predict([[query, text] for text, _ in candidates])
-        # Chuẩn hoá về 0..1: bge-m3/ViRanker trả logit, ngưỡng chỉ có nghĩa sau
-        # sigmoid. Model nào đã trả sẵn 0..1 thì sigmoid gần như giữ nguyên thứ
-        # tự, nên không sai lệch xếp hạng.
-        scored = [
-            (sigmoid(float(s)), text, meta)
-            for s, (text, meta) in zip(list(raw), candidates)
-        ]
+        scored = self.cham_diem(query, candidates)
 
         passages = select_relevant(scored, RELEVANCE_THRESHOLD, top_k)
         if not passages:
