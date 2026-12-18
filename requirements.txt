@@ -29,7 +29,7 @@ fastapi<1
 # `fastapi/telemetry/_asgi.py` của 0.165.1 gọi theo chữ ký cũ: MỌI request ném TypeError, CI đỏ 808 ca (PR #322).
 # Tái hiện trong venv sạch: 1.46.0 -> TypeError, 1.45.3 -> 200. Gỡ trần khi fastapi ra bản tương thích.
 # chromadb kéo sdk/exporter cùng họ; pip tự chọn bộ 1.45.3 đồng bộ (đã dry-run).
-opentelemetry-api>=1.45,<1.46   # 1.45.3
+opentelemetry-api>=1.45.2,<1.46   # 1.45.3
 json_repair<0.65
 lunardate<0.3
 nest_asyncio
@@ -39,13 +39,13 @@ numpy>=2.2,<3                   # 2.2.6
 # để sinh dữ liệu trên kịch bản HƯ CẤU (AGENTS R2). Không chỗ nào trỏ vào server
 # nội bộ, nên gói này không phải client của vLLM như cảnh báo cũ ở R2 giả định.
 openai>=2.54,<3                 # 2.54.0
-pillow<13
+pillow>=13,<14
 protobuf<7
 pyngrok
-pypdf<7
+pypdf>=6.21.4,<7
 psycopg2-binary<3
 python-docx<2
-python-multipart<0.1
+python-multipart>=0.0.31,<0.1
 # CỐ Ý KHÔNG GHIM: version là năm.số (2026.2) và gói là bảng dữ liệu múi giờ —
 # bản mới luôn đúng hơn bản cũ. Trần `<2027` chỉ ép nâng mỗi năm mà không bảo
 # vệ gì.

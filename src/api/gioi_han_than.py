@@ -3,7 +3,7 @@ src/api/gioi_han_than.py — trần kích thước THÂN REQUEST ở tầng ASGI
 
 VÌ SAO KHÔNG ĐỦ KIỂM TRONG HANDLER
 ----------------------------------
-Mỗi route nhận tệp đã kiểm `MAX_UPLOAD_BYTES` (`_read_upload_to_tmp`, `_doc_file`, `/knowledge/documents`).
+Mỗi route nhận tệp đã kiểm `MAX_UPLOAD_BYTES` (`_doc_tai_len`, `_doc_file`, `/knowledge/documents`).
 Nhưng FastAPI đọc và phân tích HẾT thân multipart TRƯỚC khi gọi handler, nên các phép kiểm đó chạy sau khi
 toàn bộ tệp đã vào máy. Đo 21/11/2026: gửi tệp 20 MB tới `/ocr` -> 413 đúng, nhưng server đã đọc đủ 20/20 MB,
 kể cả khi `Content-Length` khai sẵn 20 MB. Starlette còn ghi phần tệp vượt 1 MB ra tệp tạm trên đĩa.

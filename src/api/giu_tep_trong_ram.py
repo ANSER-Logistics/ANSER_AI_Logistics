@@ -15,8 +15,8 @@ Nâng ngưỡng đó lên bằng trần thân request (`TRAN_THAN_MAC_DINH`, `gi
 mọi thân vượt trần đó, nên một phần tệp không bao giờ lớn hơn ngưỡng giữ trong RAM: không có gì để tràn ra đĩa. Một con số (R4):
 nâng `MAX_UPLOAD_BYTES` thì trần thân và ngưỡng này nâng theo.
 
-Áp cho MỌI route multipart, kể cả `/upload`, `/ocr`, `/ocr/freight`. Ba route đó vẫn CỐ Ý ghi tệp tạm trong handler
-(`_read_upload_to_tmp`, để đưa đường dẫn cho vision); chỉ khác là bản đệm trước handler giờ ở RAM thay vì một tệp tạm thứ hai.
+Áp cho MỌI route multipart. `/upload`, `/ocr`, `/ocr/freight` cũng không ghi tệp tạm trong handler: ảnh đi tới vision dạng `data:` trong RAM
+(`_doc_tai_len`, #320).
 
 RAM: mỗi request tải tệp giữ tối đa ~6 MiB (bản đệm) cộng bản `await file.read()` (≤ 5 MiB) trong lúc xử lý, tức ~11 MiB đỉnh. Trước
 đây là 1 MiB đệm cộng bản đọc vào RAM: handler vẫn đọc hết tệp vào RAM, chỉ là bản đệm nằm trên đĩa. Tăng thêm ~5 MiB mỗi request

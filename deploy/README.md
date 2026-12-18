@@ -151,6 +151,9 @@ torch CUDA. Nay `requirements.txt` chỉ còn phần CPU, phần GPU tách sang
 `requirements-gpu.txt`; wheel tải về khi build giảm 5,31 GB -> 0,43 GB (đo
 bằng pip dry-run, chưa phải `docker images`).
 
+Từ 09/12/2026 (#197) ảnh cài theo `requirements.lock`. Đổi `requirements.txt` thì
+sinh lại tệp khoá bằng lệnh ghi ở hai dòng đầu của nó.
+
 Đã sửa ngày 26/10/2026 (BR-03), bỏ khỏi bảng: Brain nay gọi `vllm-text` qua
 `VLLMServerClient` khi có `VLLM_BASE_URL`; `max_model_len` mặc định 8192 từ
 15/08; `TEXT_MODEL_ID` không còn mặc định trỏ vào model v2, thiếu biến khi nạp

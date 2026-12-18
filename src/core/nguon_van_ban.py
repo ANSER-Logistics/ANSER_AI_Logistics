@@ -38,7 +38,8 @@ CU_QUA_NGAY = {CONG_VAN_BAN: 4, CONG_BAO: 14}
 # CHỈ là gợi ý sắp lên đầu cho doanh nghiệp thương mại và vận tải nhỏ. Không bao giờ dùng để bỏ văn bản. So có dấu: bỏ dấu thì "thuê" thành "thuế".
 _TU_KHOA = ("thuế", "hoá đơn", "hóa đơn", "kế toán", "kiểm toán", "lệ phí", "bảo hiểm xã hội", "bảo hiểm y tế", "bảo hiểm thất nghiệp", "lao động",
             "tiền lương", "xử phạt", "doanh nghiệp", "hộ kinh doanh", "vận tải", "đường bộ", "hải quan", "xuất khẩu", "nhập khẩu", "thiên tai",
-            "khám sức khỏe", "khám sức khoẻ", "vệ sinh lao động", "phòng cháy", "xăng dầu", "dầu nhờn")
+            "khám sức khỏe", "khám sức khoẻ", "vệ sinh lao động", "phòng cháy", "xăng dầu", "dầu nhờn",
+            "không dùng tiền mặt")      # điều kiện khấu trừ thuế; lượt đo 09/12/2026 bỏ sót nghị định về việc này
 _CO_QUAN_LIEN_QUAN = ("-BTC",)      # văn bản của Bộ Tài chính (thuế, kế toán, phí)
 # Chữ Kirin trông y hệt chữ Latinh, gặp thật trong số hiệu trên cổng văn bản ngày 30/11/2026 ("BNNMТ"): không đổi thì hai nguồn thành hai văn bản.
 _CHU_GIONG = str.maketrans("АВЕКМНОРСТХ", "ABEKMHOPCTX")
@@ -51,6 +52,10 @@ class VanBan:
     ngay_ban_hanh: dt.date
     trich_yeu: str
     url: str
+
+    def __post_init__(self) -> None:
+        # Người đọc chép số hiệu đi tra: còn chữ Kirin thì tra không ra.
+        object.__setattr__(self, "so_hieu", self.so_hieu.translate(_CHU_GIONG))
 
     @property
     def khoa(self) -> str:

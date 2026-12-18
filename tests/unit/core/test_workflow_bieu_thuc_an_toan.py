@@ -228,7 +228,7 @@ def test_khong_mau_that_nao_bi_chan_oan():
 
 
 def test_lich_toi_thieu_la_hang_so_duy_nhat_va_mau_that_cua_body_qua():
-    """Mẫu `retail_sepay_poll` chạy mỗi phút: nâng LICH_TOI_THIEU_PHUT lên 2 thì phải đổi mẫu đó trước (xem ghi chú ở hằng số)."""
+    """Chủ dự án chốt 12/12/2026 giữ 1 phút: mẫu `retail_sepay_poll` chạy mỗi phút, nâng LICH_TOI_THIEU_PHUT lên 2 thì mẫu đó bị từ chối (xem ghi chú ở hằng số)."""
     assert ws.LICH_TOI_THIEU_PHUT == 1
     obj = _wf(_set("x"))
     obj["payload"]["nodes"][0]["parameters"] = {"rule": {"interval": [{"field": "minutes", "minutesInterval": 1}]}}

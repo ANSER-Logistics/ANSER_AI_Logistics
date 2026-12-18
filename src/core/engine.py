@@ -51,25 +51,29 @@ def _bi_cat_cut(token_moi: list[int], toi_da: int, eos: list[int | None]) -> boo
     return token_moi[-1] not in {e for e in eos if e is not None}
 
 
-def _doc_anh(duong_dan: str) -> tuple[bytes, str]:
+def _doc_anh(nguon: str) -> tuple[bytes, str]:
     """
-    (bytes, mime) của ảnh gửi cho vllm-vision (#14). Ảnh đi trong JSON dưới dạng
-    data URI base64 — to thêm ~1/3 — nên giữ đúng trần `MAX_UPLOAD_BYTES` của
-    route nhận file: ảnh nào lọt được tới đây mà vượt trần là lỗi gọi, báo rõ.
+    (bytes, mime) của ảnh cho model thị giác (#14). `nguon` là đường dẫn tệp (script đo) hoặc `data:<mime>;base64,...` (tệp tải lên, giữ trong
+    RAM, #320). Ảnh đi trong JSON dạng base64, to thêm khoảng 1/3, nên giữ đúng trần `MAX_UPLOAD_BYTES` của route.
+
+    Thông báo lỗi KHÔNG được chứa chuỗi base64: đó là nguyên nội dung tệp khách (R2).
     """
+    import base64
     import mimetypes
 
     from src.core.config import MAX_UPLOAD_BYTES
 
-    with open(duong_dan, "rb") as f:
-        du_lieu = f.read(MAX_UPLOAD_BYTES + 1)
+    if nguon.startswith("data:"):
+        dau, _, than = nguon.partition(";base64,")
+        ten, mime, du_lieu = "tải lên", dau[len("data:"):], base64.b64decode(than)
+    else:
+        with open(nguon, "rb") as f:
+            du_lieu = f.read(MAX_UPLOAD_BYTES + 1)
+        ten, mime = nguon, mimetypes.guess_type(nguon)[0] or "image/jpeg"
     if len(du_lieu) > MAX_UPLOAD_BYTES:
-        raise ValueError(
-            f"Ảnh {duong_dan} vượt MAX_UPLOAD_BYTES={MAX_UPLOAD_BYTES} — không gửi cho vllm-vision"
-        )
-    mime = mimetypes.guess_type(duong_dan)[0] or "image/jpeg"
+        raise ValueError(f"Ảnh {ten} vượt MAX_UPLOAD_BYTES={MAX_UPLOAD_BYTES}, không gửi cho model thị giác")
     if not mime.startswith("image/"):
-        raise ValueError(f"{duong_dan} không phải ảnh ({mime}) — vllm-vision chỉ nhận ảnh")
+        raise ValueError(f"Tệp {ten} không phải ảnh ({mime}): model thị giác chỉ nhận ảnh")
     return du_lieu, mime
 
 
@@ -780,6 +784,10 @@ class ModelEngine:
                     anh, mime, prompt, max_tokens=max_new_tokens, json_schema=json_schema,
                     phai_tron_ven=phai_tron_ven,
                 )
+
+        if image_path.startswith("data:"):
+            # `qwen_vl_utils` gặp chuỗi `data:` không phải ảnh thì in NGUYÊN chuỗi vào thông báo lỗi; chặn trước khi nó tới đó.
+            _doc_anh(image_path)
 
         loop = asyncio.get_running_loop()
 

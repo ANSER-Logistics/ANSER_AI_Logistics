@@ -5,10 +5,10 @@ Vision = một model thị giác duy nhất, VISION_MODEL_ID (qua ModelEngine). 
 tham chiếu liên quan. /ocr áp dụng nguyên tắc deterministic-first: số tiền
 do VLM trích xuất PHẢI được MCPServer tính lại bằng code thuần trước khi tin.
 """
+import base64
 import logging
-import os
+import mimetypes
 import re
-import tempfile
 from typing import Optional
 
 from fastapi import APIRouter, File, Header, HTTPException, Request, UploadFile
@@ -97,21 +97,11 @@ def _vision_backend() -> str:
     return Config().vision_model_id
 
 
-def _safe_unlink(path: str) -> None:
-    """Xoá file tạm. Thất bại thì KHÔNG ném, nhưng phải nói ra.
-
-    `except OSError: pass` trần không vi phạm nguyên văn AGENTS §4.1 quy tắc 4
-    (điều luật nêu `except Exception: pass`), nhưng hậu quả thì có thật: file
-    tạm xoá không được sẽ tích lại trên đĩa, và ở bậc T0/T1 — GPU thuê, đĩa
-    nhỏ — đĩa đầy làm cả service chết mà không có dòng log nào dẫn về đây.
+async def _doc_tai_len(request: Request, file: UploadFile) -> str:
     """
-    try:
-        os.unlink(path)
-    except OSError as loi:
-        logger.warning("Không xoá được file tạm %s: %s", path, loi)
-
-
-async def _read_upload_to_tmp(request: Request, file: UploadFile) -> str:
+    Tệp tải lên thành `data:<mime>;base64,...`, KHÔNG ghi ra đĩa (R2, #320): hoá đơn ảnh là dữ liệu nhạy nhất, và tiến trình chết giữa chừng thì
+    tệp tạm ở lại đĩa của máy thuê.
+    """
     content_length = int(request.headers.get("content-length") or "0")
     if content_length > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File too large")
@@ -120,11 +110,8 @@ async def _read_upload_to_tmp(request: Request, file: UploadFile) -> str:
         raise HTTPException(status_code=413, detail="File too large")
     if not data:
         raise HTTPException(status_code=400, detail="Empty file received")
-    suffix = os.path.splitext(file.filename or ".png")[1]
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    tmp.write(data)
-    tmp.close()
-    return tmp.name
+    mime = mimetypes.guess_type(file.filename or "")[0] or "image/jpeg"
+    return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
 @router.post("/upload")
@@ -139,9 +126,9 @@ async def upload_file(
     if not runtime.vision:
         raise HTTPException(status_code=503, detail="Vision runtime unavailable")
 
-    path = await _read_upload_to_tmp(request, file)
+    anh = await _doc_tai_len(request, file)
     try:
-        caption = await runtime.vision.analyze_image(path, task_hint="caption")
+        caption = await runtime.vision.analyze_image(anh, task_hint="caption")
         caption, co = lam_sach_raw(caption)
         flags = [{"field": "vision_analysis", "reasons": list(co)}] if co else []
         return _kem_co(
@@ -152,8 +139,6 @@ async def upload_file(
     except Exception as exc:
         logger.error("Upload endpoint failed: %s", loai_loi())
         return {"status": "error", "error": _loi_an_toan(exc)}
-    finally:
-        _safe_unlink(path)
 
 
 @router.post("/ocr")
@@ -171,9 +156,9 @@ async def ocr_endpoint(
     if not runtime.vision:
         raise HTTPException(status_code=503, detail="Vision runtime unavailable")
 
-    path = await _read_upload_to_tmp(request, file)
+    anh = await _doc_tai_len(request, file)
     try:
-        extracted = await runtime.vision.extract_invoice(path)
+        extracted = await runtime.vision.extract_invoice(anh)
         extracted, raw, flags = _lam_sach_ket_qua_vlm(extracted)
         if "error" in extracted:
             return _kem_co({
@@ -216,8 +201,6 @@ async def ocr_endpoint(
     except Exception as exc:
         logger.error("OCR endpoint failed: %s", loai_loi())
         return {"success": False, "error": _loi_an_toan(exc)}
-    finally:
-        _safe_unlink(path)
 
 
 @router.post("/ocr/freight")
@@ -246,9 +229,9 @@ async def ocr_freight_endpoint(
     if not runtime.vision:
         raise HTTPException(status_code=503, detail="Vision runtime unavailable")
 
-    path = await _read_upload_to_tmp(request, file)
+    anh = await _doc_tai_len(request, file)
     try:
-        extracted = await runtime.vision.extract_freight_invoice(path)
+        extracted = await runtime.vision.extract_freight_invoice(anh)
         extracted, raw, flags = _lam_sach_ket_qua_vlm(extracted)
         if "error" in extracted:
             return _kem_co({"success": False, "backend": _vision_backend(),
@@ -289,5 +272,3 @@ async def ocr_freight_endpoint(
     except Exception as exc:
         logger.error("OCR freight endpoint failed: %s", loai_loi())
         return {"success": False, "error": _loi_an_toan(exc)}
-    finally:
-        _safe_unlink(path)

@@ -117,7 +117,7 @@ def lap_bao_cao(
     dong_dau: list[str] = []
     tom_tat: dict[str, Any] = {
         "ton_kho_cuoi_ky": None, "tien_dong_trong_kho": None,
-        "phai_thu": None, "phai_tra": None, "no_qua_han": None,
+        "phai_thu": None, "phai_tra": None, "no_qua_han": None, "tien_dang_ket": None,
         "mot_phan": [],      # tên các số ở trên đang thiếu dữ liệu hoặc có thể đếm trùng
     }
     mot_phan: list[str] = tom_tat["mot_phan"]
@@ -204,6 +204,14 @@ def lap_bao_cao(
     else:
         cac_phan.append(("Thuế suất trong danh mục", vc.audit_vat_catalog(hang)["findings"]))
 
+    ket = ("tien_dong_trong_kho", "no_qua_han")
+    biet = [tom_tat[k] for k in ket if tom_tat[k] is not None]
+    du = len(biet) == len(ket) and not any(k in mot_phan for k in ket)
+    if biet and (du or any(biet)):       # 0 từ một nửa dữ liệu là "chưa biết", không phải "không kẹt đồng nào"
+        tom_tat["tien_dang_ket"] = sum(biet)
+        if not du:
+            mot_phan.append("tien_dang_ket")
+
     tat_ca = [f for _, fs in cac_phan for f in fs]
     tom_tat["so_phat_hien"] = {m: sum(1 for f in tat_ca if f["severity"] == m) for m in MUC_DO}
 
@@ -219,6 +227,7 @@ def lap_bao_cao(
 
     khoi.append(("bang", ["Mục", "Giá trị"], [
         ["Số phát hiện (cao / trung bình / thấp)", " / ".join(str(dem[m]) for m in MUC_DO)],
+        ["Tiền đang kẹt (hàng đọng cộng nợ quá hạn)", so("tien_dang_ket")],
         ["Giá trị tồn kho cuối kỳ", so("ton_kho_cuoi_ky")],
         ["Tiền đọng ở hàng không xuất và bán chậm", so("tien_dong_trong_kho")],
         ["Khách đang nợ", so("phai_thu")],
