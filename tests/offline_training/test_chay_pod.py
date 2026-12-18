@@ -299,8 +299,9 @@ def test_hai_service_gan_cung_dich_vao_hai_noi_thi_loi(tmp_path):
 # Giám sát: tiến trình Python giả
 # ---------------------------------------------------------------------------
 
-def _dv(ten, ma, *, khoe=None, phu_thuoc=None, khoi_lai=True):
-    kk = cp.KiemKhoe((sys.executable, "-c", khoe), 0.05, 5, 3, 0) if khoe else None
+def _dv(ten, ma, *, khoe=None, phu_thuoc=None, khoi_lai=True, so_lan=1000, cho_dau=0.0):
+    # Chờ khoẻ có hạn (`so_lan` lần hỏng liền sau `cho_dau` giây): mặc định rộng để test cũ không đổi nghĩa.
+    kk = cp.KiemKhoe((sys.executable, "-c", khoe), 0.05, 5, so_lan, cho_dau) if khoe else None
     return cp.DichVu(ten, [sys.executable, "-c", ma], dict(os.environ), str(Path.cwd()), None, [], kk,
                      phu_thuoc or {}, khoi_lai)
 
@@ -372,6 +373,7 @@ def test_service_restart_no_chet_khi_dang_duoc_cho_thi_dung_khong_cho_mai(tmp_pa
     assert gs.chay(vong_lap=2) == 1
     assert time.monotonic() - t0 < 20
     assert any("thoát trước khi khoẻ" in d or "không còn chạy" in d for d in nhat_ky), nhat_ky
+    assert not any("không khoẻ sau" in d for d in nhat_ky), "phải dừng vì a thoát, không phải vì hết hạn chờ"
     assert not any("bật b" in d for d in nhat_ky)
 
 
@@ -452,3 +454,142 @@ def test_service_chet_thi_don_chau_truoc_khi_bat_lai(tmp_path):
     assert len(chau) >= 2, "phải chết rồi được bật lại ít nhất một lần"
     assert any("còn tiến trình con trong nhóm" in d for d in nhat_ky), nhat_ky
     assert _cho_chet(chau) == []
+
+
+# ---------------------------------------------------------------------------
+# Review #337 của Minh (14/12)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("dong, ky_vong", [
+    ("API_TOKEN='s3cr3t' # token cho Brain", "s3cr3t"),
+    ('API_TOKEN="s3cr3t"   # token', "s3cr3t"),
+    ("API_TOKEN='a # khong phai chu thich'", "a # khong phai chu thich"),
+    ("API_TOKEN=s3cr3t # chu thich", "s3cr3t"),
+    ("API_TOKEN=a#b", "a#b"),
+    ("export API_TOKEN='s3cr3t'", "s3cr3t"),
+])
+def test_doc_tep_env_nhay_kem_chu_thich_nhu_compose(tmp_path, dong, ky_vong):
+    """Bản trước: `API_TOKEN='s3cr3t' # ...` ra `'s3cr3t'` còn nguyên nháy (compose ra `s3cr3t`), mọi yêu cầu 401."""
+    p = tmp_path / ".env"
+    p.write_text(dong + "\n", encoding="utf-8")
+    assert cp.doc_tep_env(p) == {"API_TOKEN": ky_vong}
+
+
+@pytest.mark.parametrize("dong", ["API_TOKEN='s3cr3t", "API_TOKEN='a' b"])
+def test_doc_tep_env_nhay_hong_la_loi_cau_hinh(tmp_path, dong):
+    p = tmp_path / ".env"
+    p.write_text(dong + "\n", encoding="utf-8")
+    with pytest.raises(cp.CauHinhPodSai, match="API_TOKEN"):
+        cp.doc_tep_env(p)
+
+
+def test_doi_host_ca_url_co_thong_tin_dang_nhap():
+    assert cp._doi_host_noi_bo("redis://:mk@redis:6379/0", ["redis"]) == "redis://:mk@127.0.0.1:6379/0"
+    assert cp._doi_host_noi_bo("redis://u:mk@redis/0", ["redis"]) == "redis://u:mk@127.0.0.1/0"
+    assert cp._doi_host_noi_bo("http://vllm-text:8001/v1", ["vllm-text"]) == "http://127.0.0.1:8001/v1"
+    assert cp._doi_host_noi_bo("http://redisx:1/", ["redis"]) == "http://redisx:1/", "không đổi tên host chỉ trùng tiền tố"
+
+
+def test_bien_runpod_va_bi_mat_khong_lot_sang_service(tmp_path):
+    """Container của compose không thấy môi trường máy chủ; trên pod RunPod tiêm `RUNPOD_API_KEY`... vào trình khởi động."""
+    them = {"RUNPOD_API_KEY": "rp-bi-mat", "RUNPOD_POD_ID": "x", "PUBLIC_KEY": "ssh-rsa", "JUPYTER_PASSWORD": "p",
+            "MOT_SECRET_KHAC": "s", "LD_LIBRARY_PATH": "/usr/local/cuda/lib64", "VLLM_USAGE_SOURCE": "docker"}
+    ds = _ke_hoach(tmp_path, env=them, profiles=["vision"])
+    for ten in ("brain", "vllm-text", "redis"):
+        env = ds[ten].env
+        for k in ("RUNPOD_API_KEY", "RUNPOD_POD_ID", "PUBLIC_KEY", "JUPYTER_PASSWORD", "MOT_SECRET_KHAC"):
+            assert k not in env, (ten, k)
+        assert env["LD_LIBRARY_PATH"] == "/usr/local/cuda/lib64", "biến của ẢNH (CUDA) vLLM cần, container compose có thấy"
+        assert "rp-bi-mat" not in env.values()
+    assert ds["brain"].env["API_AUTH_TOKEN"] == "token-gia", "biến compose khai cho service vẫn tới, dù tên có TOKEN"
+
+
+def test_ngu_mac_dinh_thuc_day_ngay_khi_co_tin_hieu():
+    """Bản trước ngủ bằng `time.sleep`: SIGTERM đến lúc đang chờ bật lại 60 giây thì 60 giây sau mới thấy, Docker đã SIGKILL."""
+    import threading
+    gs = cp.GiamSat([], in_ra=lambda s: None)
+    threading.Timer(0.2, gs.dung.set).start()
+    t0 = time.monotonic()
+    gs.ngu(30)
+    assert time.monotonic() - t0 < 5
+
+
+def test_cho_khoe_co_han_nhu_compose(tmp_path):
+    """Hỏng trong `start_period` không tính; sau đó hỏng `retries` lần liền là unhealthy: dừng, thoát 1, không chờ mãi."""
+    a = _dv("a", "import time; time.sleep(30)", khoe="import sys; sys.exit(1)", so_lan=3, cho_dau=0.5)
+    b = _dv("b", "print('khong duoc bat')", phu_thuoc={"a": "service_healthy"}, khoi_lai=False)
+    nhat_ky: list[str] = []
+    gs = cp.GiamSat([a, b], in_ra=nhat_ky.append, ngu=lambda s: time.sleep(min(s, 0.05)))
+    t0 = time.monotonic()
+    assert gs.chay(vong_lap=2) == 1
+    assert 0.5 <= time.monotonic() - t0 < 20, "phải chờ hết start_period rồi mới tính lần hỏng"
+    assert any("không khoẻ sau" in d for d in nhat_ky), nhat_ky
+    assert not any("bật b" in d for d in nhat_ky)
+
+
+class _ProcBuong:
+    def __init__(self, pid):
+        self.pid = pid
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        return -9
+
+
+def test_tat_het_gui_sigterm_moi_service_cung_luc_va_chung_mot_han(monkeypatch):
+    """Tắt lần lượt 10 giây mỗi service thì service cuối không bao giờ được tắt sạch trước SIGKILL của Docker."""
+    goi: list[tuple[int, bool]] = []
+    monkeypatch.setattr(cp, "_gui_nhom", lambda proc, giet: goi.append((proc.pid, giet)))
+    monkeypatch.setattr(cp, "_nhom_con_song", lambda proc: True)
+    monkeypatch.setattr(cp, "DUNG_TOI_DA_S", 0.3)
+    a, b = _dv("a", "pass"), _dv("b", "pass")
+    gs = cp.GiamSat([a, b], in_ra=lambda s: None)
+    gs.dang["a"] = cp._DangChay(a, _ProcBuong(1), 0.0)
+    gs.dang["b"] = cp._DangChay(b, _ProcBuong(2), 0.0)
+    t0 = time.monotonic()
+    gs.tat_het()
+    assert time.monotonic() - t0 < 0.55, "hạn chung, không phải 0,3 giây mỗi service"
+    assert goi[:2] == [(2, False), (1, False)], "SIGTERM cho mọi service trước (ngược thứ tự bật)"
+    assert sorted(goi[2:]) == [(1, True), (2, True)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="hạ quyền người chạy (pwd) chỉ có trên Linux")
+def test_ha_quyen_dat_home_gid_va_bo_nhom_phu_nhu_docker_user():
+    """`Popen(user=)` chỉ đổi uid: HOME vẫn /root, gid 0, nên Brain không ghi được ~/.cache/huggingface (Minh, Linux thật)."""
+    import pwd
+    u = pwd.getpwuid(os.getuid())
+    env = {"HOME": "/root"}
+    kw = cp._ha_quyen(u.pw_name, env)
+    assert kw == {"user": u.pw_uid, "group": u.pw_gid, "extra_groups": []}
+    assert env["HOME"] == u.pw_dir and env["USER"] == u.pw_name
+    env2 = {"HOME": "/khai/trong/compose"}
+    cp._ha_quyen(u.pw_name, env2, ["HOME"])
+    assert env2["HOME"] == "/khai/trong/compose", "HOME compose khai cho service thì giữ, như Docker"
+    with pytest.raises(cp.CauHinhPodSai, match="khong-co-nguoi-nay"):
+        cp._ha_quyen("khong-co-nguoi-nay", {})
+
+
+def _manifest(tmp_path: Path, dong: str, them_tep: str | None = None) -> Path:
+    d = tmp_path / "vis"
+    d.mkdir(parents=True)
+    (d / "model.safetensors").write_bytes(b"trong so")
+    if them_tep:
+        (d / them_tep).write_text("{}", encoding="utf-8")
+    (d / "MANIFEST.sha256").write_text(dong.replace("{ma}", sha256(d / "model.safetensors")), encoding="utf-8")
+    return d
+
+
+def test_manifest_nghiem_rong_thua_tep_dong_hong(tmp_path):
+    from offline_training.kiem_manifest import kiem_manifest
+    rong = _manifest(tmp_path / "1", "")
+    assert kiem_manifest(rong) == [], "không nghiêm (demo_colab): hành vi cũ, không kết luận"
+    assert "MANIFEST.sha256 không liệt kê tệp nào" in kiem_manifest(rong, nghiem=True)
+    thua = _manifest(tmp_path / "2", "{ma}  model.safetensors\n", them_tep="config.json")
+    assert kiem_manifest(thua) == []
+    assert kiem_manifest(thua, nghiem=True) == ["config.json không có trong MANIFEST.sha256"]
+    hong = _manifest(tmp_path / "3", "chimotchu\n{ma}  model.safetensors\n")
+    assert kiem_manifest(hong, nghiem=True) == ["dòng 1 của MANIFEST.sha256 hỏng (cần 'mã băm  tên tệp')"]
+    du = _manifest(tmp_path / "4", "{ma}  model.safetensors\n")
+    assert kiem_manifest(du, nghiem=True) == []

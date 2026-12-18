@@ -282,7 +282,11 @@ MODELS_DIR=/workspace/models
 TEXT_MODEL_DIR=<TÊN thư mục text, không phải đường dẫn: anser-v5-awq, không phải /workspace/models/anser-v5-awq>
 VISION_MODEL_ID=/models/<thư mục vision GPTQ>
 VLLM_VISION_BASE_URL=http://vllm-vision:8002
+N8N_TEMPLATES_DIR=/workspace/anser/n8n-body   # chép deploy/n8n-body/ của máy dev lên đây
 ```
+
+`N8N_TEMPLATES_DIR` phải đặt: compose gắn `./n8n-body` (thư mục cạnh compose trên máy dev), còn trên pod thư mục cạnh
+compose nằm trong ảnh và rỗng (`.dockerignore` loại nó), nên Brain lặng lẽ dùng danh mục dựng sẵn.
 
 `.env` nằm trên ổ mạng, không trong ảnh và không trong biến môi trường của mẫu pod (R2b). Không thêm biến bí
 mật nào ngoài những biến `.env.example` đã có.
@@ -296,8 +300,12 @@ Mẫu pod (template): ảnh vừa đẩy; mở **chỉ cổng HTTP 8000** (Brain
   (băm cả thư mục; thời gian chưa đo), tạo liên kết volume, rồi bật `vllm-text` và `redis` ngay; chờ text
   khoẻ rồi bật `vllm-vision` và `brain`; chờ Redis khoẻ rồi bật `sao-luu-redis`. `brain` không chờ vision:
   trong lúc vision còn nạp, `/health` báo `degraded`. Log của mỗi service có tiền tố `[tên]` trong log của pod.
-- **Tắt:** Stop pod. `tini` (PID 1) chuyển SIGTERM cho trình khởi động; nó tắt ngược thứ tự, mỗi service tối đa
-  10 giây rồi giết. Mỗi service chạy trong nhóm tiến trình riêng và lệnh tắt gửi cho **cả nhóm**: vLLM tách tiến
+  Chờ khoẻ có hạn như compose: hỏng trong `start_period` không tính, sau đó hỏng `retries` lần liền là
+  unhealthy; trình khởi động báo `LỖI`, tắt hết và thoát mã 1 (với `vllm-text`: khoảng 300 + 5 × 15 giây).
+  `brain` chạy bằng `anser` với `HOME=/home/anser`, gid của `anser`, không nhóm phụ, như `USER` của Docker.
+- **Tắt:** Stop pod. `tini` (PID 1) chuyển SIGTERM cho trình khởi động; nó thức dậy ngay (kể cả khi đang chờ khoẻ
+  hay chờ bật lại), gửi SIGTERM cho **mọi** service cùng lúc, chờ chung tối đa 8 giây rồi giết phần còn lại: Docker
+  chỉ chờ container 10 giây. Mỗi service chạy trong nhóm tiến trình riêng và lệnh tắt gửi cho **cả nhóm**: vLLM tách tiến
   trình EngineCore giữ VRAM, chỉ tắt tiến trình cha thì EngineCore có thể sống sót. Service chết rồi được bật lại
   cũng vậy: phần còn lại của nhóm bị dọn trước khi bật, để lần bật lại không thiếu bộ nhớ GPU.
 - **Service `restart: no` chết trong lúc service khác đang chờ nó khoẻ:** trình khởi động báo lỗi, tắt hết và thoát
@@ -311,7 +319,9 @@ Mẫu pod (template): ảnh vừa đẩy; mở **chỉ cổng HTTP 8000** (Brain
     --du-lieu /workspace/anser --profile vision --bo tunnel --brain-venv /opt/brain
   ```
 
-  Lệnh này in lệnh, thư mục, volume và **tên** biến của từng service, không in giá trị.
+  Lệnh này in lệnh, thư mục, volume và **tên** biến của từng service, không in giá trị biến. Lệnh và đường dẫn volume
+  thì in **sau khi đã thay biến** (ví dụ `/models/anser-v5-awq`): hiện không giá trị nào trong đó là bí mật, nhưng đừng
+  đưa bí mật vào `command:` hay đường dẫn volume của compose.
 
 Lỗi cấu hình (thiếu `API_TOKEN`, manifest lệch, thư mục đích đã có dữ liệu...) làm trình khởi động thoát mã 2
 **trước khi bật bất kỳ gì**, kèm một dòng `LỖI CẤU HÌNH` nói rõ chỗ hỏng.
@@ -330,9 +340,11 @@ Lỗi cấu hình (thiếu `API_TOKEN`, manifest lệch, thư mục đích đã 
 | `:ro` không ép | Brain về lý thuyết ghi được vào `/models`. Brain không ghi ở đó; vLLM chạy bằng root |
 | Không có healthcheck của Docker | Service sống mà không khoẻ thì không bị bật lại (compose cũng không bật lại), chỉ thấy qua `/health` |
 | `TEXT_MODEL_DIR` đường dẫn tuyệt đối | Thành `/models//...`; trình khởi động báo `LỖI CẤU HÌNH` và không bật gì. Compose cũng hỏng như vậy, chỉ là báo muộn hơn (lúc vLLM nạp) |
+| Môi trường của máy chủ | Container của compose không thấy biến của máy chủ. Trên pod, trình khởi động truyền biến của ảnh (CUDA, `VLLM_*`...) nhưng chặn `RUNPOD_*`, `PUBLIC_KEY`, `JUPYTER_*` và mọi tên chứa KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL, trừ khi compose khai cho service đó |
+| `.env` | Đọc như dotenv của compose cho các dạng thường gặp (`K=v`, `K='v' # chú thích`, `export K=v`). Chuỗi thoát trong nháy kép (`\n`) chưa được dịch |
 | Chung một máy, chung cổng | Hai service không được nghe cùng cổng. Hiện 8000, 8001, 8002, 6379 |
 
-**Chưa chạy trên pod thật** (10/12/2026): chưa ai chạy ảnh này trên pod (#315). Đã kiểm trên máy dev: kế hoạch dựng đúng từ
+**Chưa chạy trên pod thật** (19/12/2026): chưa ai chạy ảnh này trên pod (#315). Đã kiểm trên máy dev: kế hoạch dựng đúng từ
 compose, giám sát tiến trình chạy với tiến trình giả (`tests/offline_training/test_chay_pod.py`); việc dọn tiến trình cháu
 có test chạy thật trên Linux (CI), bỏ qua trên Windows.
 `Dockerfile.pod` chưa build lần nào.

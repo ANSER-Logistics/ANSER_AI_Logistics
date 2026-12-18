@@ -58,7 +58,10 @@ from offline_training.kiem_manifest import TEN_MANIFEST, kiem_manifest  # noqa: 
 COMPOSE = GOC / "deploy" / "docker-compose.yml"
 DOCKERFILE_BRAIN = GOC / "deploy" / "Dockerfile"
 
-DUNG_TOI_DA_S = 10.0          # như stop_grace_period mặc định của compose
+# Hạn TỔNG để tắt mọi service, gửi SIGTERM cho tất cả CÙNG LÚC. Compose cho mỗi container 10 giây riêng; trên pod chỉ
+# có một container, Docker chờ nó 10 giây (mặc định) rồi SIGKILL tất cả. Tắt lần lượt 10 giây mỗi service thì service
+# cuối không bao giờ được tắt sạch (Redis mất lần lưu cuối). 8 giây chừa 2 giây cho tini và việc reap (review #337).
+DUNG_TOI_DA_S = 8.0
 CHO_KHOI_LAI_TOI_DA_S = 60.0
 CHAY_ON_DINH_S = 60.0         # chạy lâu hơn ngần này thì coi như khoẻ, đặt lại thời gian chờ bật lại
 BAO_CHUA_KHOE_MOI_S = 60.0
@@ -173,8 +176,17 @@ def doc_tep_env(p: Path) -> dict[str, str]:
             raise CauHinhPodSai(f"{p.name} dòng {so}: thiếu dấu '=' ")
         k, v = s.split("=", 1)
         k, v = k.strip(), v.strip()
-        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
-            v = v[1:-1]
+        if v[:1] in ("'", '"'):
+            # Có nháy: giá trị là phần TRONG cặp nháy, phần sau nháy đóng (chú thích) bỏ đi, như dotenv của compose.
+            # Bản trước so ký tự đầu với ký tự CUỐI dòng, nên `API_TOKEN='x' # ghi chú` giữ nguyên `'x'`: mọi yêu cầu 401
+            # (review #337 của Minh).
+            dong_nhay = v.find(v[0], 1)
+            if dong_nhay < 0:
+                raise CauHinhPodSai(f"{p.name} dòng {so}: thiếu nháy đóng cho {k}")
+            sau = v[dong_nhay + 1:].strip()
+            if sau and not sau.startswith("#"):
+                raise CauHinhPodSai(f"{p.name} dòng {so}: có chữ sau nháy đóng của {k}")
+            v = v[1:dong_nhay]
         elif " #" in v:
             v = v.split(" #", 1)[0].rstrip()
         ra[k] = v
@@ -301,9 +313,31 @@ def _gan(dv: Mapping[str, Any], thu_muc_compose: Path, du_lieu: Path) -> list[Ga
     return ra
 
 
+# Biến môi trường của trình khởi động KHÔNG truyền sang service (review #337 của Minh). Container của compose không bao
+# giờ thấy môi trường của máy chủ; trên pod thì RunPod tiêm vào `RUNPOD_API_KEY`, `RUNPOD_POD_ID`, `PUBLIC_KEY`,
+# `JUPYTER_PASSWORD` và biến khai trong mẫu pod, và chúng sẽ tới cả `brain` (service nhận traffic từ ngoài).
+#
+# Không dùng danh sách TRẮNG: biến do ẢNH đặt (`ENV` của ảnh vLLM: đường dẫn CUDA, `LD_LIBRARY_PATH`, `VLLM_*`...) là thứ
+# container của compose CÓ thấy, và vLLM cần chúng. Nên chặn theo danh sách đen: tiền tố của RunPod, và mọi tên trông như
+# bí mật. Biến nào service cần thì compose khai cho service đó (`environment:`), chúng vẫn tới như thường.
+_TIEN_TO_CHAN = ("RUNPOD_",)
+_TEN_CHAN = frozenset({"PUBLIC_KEY", "JUPYTER_PASSWORD", "JUPYTER_TOKEN"})
+_MAU_TEN_BI_MAT = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)", re.I)
+
+
+def _bien_nen(moi_truong: Mapping[str, str], khong_gian_env: set[str]) -> dict[str, str]:
+    """Môi trường nền cho mọi service: bỏ không gian tên `.env` của compose, bỏ biến RunPod và mọi tên trông như bí mật."""
+    return {
+        k: v for k, v in moi_truong.items()
+        if k not in khong_gian_env and k not in _TEN_CHAN and not k.startswith(_TIEN_TO_CHAN)
+        and not _MAU_TEN_BI_MAT.search(k)
+    }
+
+
 def _doi_host_noi_bo(gia_tri: str, ten_dich_vu: Sequence[str]) -> str:
     for t in ten_dich_vu:
-        gia_tri = re.sub(rf"://{re.escape(t)}(?=[:/]|$)", "://127.0.0.1", gia_tri)
+        # Kể cả URL có thông tin đăng nhập: `redis://:mk@redis:6379/0` (review #337 của Minh).
+        gia_tri = re.sub(rf"(://(?:[^/@\s]*@)?){re.escape(t)}(?=[:/]|$)", r"\g<1>127.0.0.1", gia_tri)
     return gia_tri
 
 
@@ -373,7 +407,7 @@ def ke_hoach(
                 raise CauHinhPodSai(f"{t} cần {d}, nhưng {d} bị bỏ (--bo hoặc thiếu --profile)")
 
     dockerfile = doc_dockerfile(dockerfile_brain)
-    nen = {k: v for k, v in moi_truong.items() if k not in khong_gian_env}
+    nen = _bien_nen(moi_truong, khong_gian_env)
     ra = []
     for t in _thu_tu(chon, phu_thuoc):
         dv = _noi_suy_sau(dich_vu[t], nguon)
@@ -469,7 +503,7 @@ def kiem_manifest_bat_buoc(ds: Sequence[DichVu], bat_buoc: Sequence[str]) -> Non
         for p in thu_muc:
             if not (p / TEN_MANIFEST).is_file():
                 raise CauHinhPodSai(f"{t}: {p} thiếu {TEN_MANIFEST} (#271)")
-            loi = kiem_manifest(p)
+            loi = kiem_manifest(p, nghiem=True)
             if loi:
                 raise CauHinhPodSai(f"{t}: trọng số lệch {TEN_MANIFEST}: {', '.join(loi)}")
 
@@ -522,6 +556,28 @@ def _doi_chu(p: Path, user: str) -> None:
 # Giám sát tiến trình
 # ---------------------------------------------------------------------------
 
+def _ha_quyen(user: str, env: dict[str, str], khai: Sequence[str] = ()) -> dict[str, Any]:
+    """Hạ quyền như `USER` của Docker: uid, gid chính, KHÔNG nhóm phụ, và `HOME` của người đó.
+
+    `Popen(user=...)` chỉ đổi uid: gid và nhóm phụ vẫn là 0 (root), `HOME` vẫn `/root` (quyền 0700). Brain tải model của
+    kho tri thức vào `~/.cache/huggingface`, nên chạy bằng `anser` mà `HOME=/root` là `PermissionError` và kho tri thức
+    xuống cấp (review #337 của Minh, tái hiện trên Linux). Compose không gặp vì Docker đặt `HOME=/home/anser`.
+    `HOME` mà compose khai cho service (`khai`) thì giữ, như Docker.
+    """
+    if sys.platform == "win32":
+        raise CauHinhPodSai("hạ quyền người chạy chỉ có trên Linux")
+    import pwd
+
+    try:
+        u = pwd.getpwnam(user)
+    except KeyError:
+        raise CauHinhPodSai(f"người chạy {user!r} (USER của Dockerfile) không có trong ảnh") from None
+    if "HOME" not in khai:
+        env["HOME"] = u.pw_dir
+    env["USER"] = env["LOGNAME"] = user
+    return {"user": u.pw_uid, "group": u.pw_gid, "extra_groups": []}
+
+
 @dataclass
 class _DangChay:
     dv: DichVu
@@ -538,15 +594,17 @@ class GiamSat:
         *,
         in_ra: Callable[[str], None] = print,
         dong_ho: Callable[[], float] = time.monotonic,
-        ngu: Callable[[float], None] = time.sleep,
+        ngu: Optional[Callable[[float], Any]] = None,
         chay_lenh: Callable[..., Any] = subprocess.run,
     ) -> None:
         self.ds = list(ds)
         self.in_ra = in_ra
         self.dong_ho = dong_ho
-        self.ngu = ngu
-        self.chay_lenh = chay_lenh
         self.dung = threading.Event()
+        # Mặc định ngủ bằng `dung.wait`: SIGTERM đặt `dung` là thức dậy ngay. `time.sleep` thì không, nên trình khởi động
+        # ngủ hết 20 giây (chờ khoẻ) hay 60 giây (chờ bật lại) rồi mới thấy tín hiệu, lúc Docker đã SIGKILL (review #337).
+        self.ngu: Callable[[float], Any] = ngu or self.dung.wait
+        self.chay_lenh = chay_lenh
         self.dang: dict[str, _DangChay] = {}
         self._khoa_in = threading.Lock()
 
@@ -556,13 +614,14 @@ class GiamSat:
 
     def _bat(self, dv: DichVu, lan_hong: int = 0) -> None:
         kw: dict[str, Any] = {}
+        env = dict(dv.env)
         if dv.user and hasattr(os, "geteuid") and os.geteuid() == 0:
-            kw["user"] = dv.user
+            kw.update(_ha_quyen(dv.user, env, dv.bien_khai))
         if _CO_NHOM:
             kw["start_new_session"] = True      # nhóm riêng, pgid = pid: tắt cả nhóm bằng `_gui_nhom`
         cwd = dv.cwd if Path(dv.cwd).is_dir() else None
         proc = subprocess.Popen(
-            dv.argv, env=dv.env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            dv.argv, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", bufsize=1, **kw,
         )
         dc = _DangChay(dv, proc, self.dong_ho(), lan_hong)
@@ -597,10 +656,20 @@ class GiamSat:
         dv = dc.dv
         t0 = self.dong_ho()
         bao_luc = t0 + BAO_CHUA_KHOE_MOI_S
+        hong_lien = 0
         while not self.dung.is_set():
             if self._khoe(dv):
                 self._ghi("chay_pod", f"{ten} khoẻ sau {self.dong_ho() - t0:.0f} giây")
                 return True
+            # Như compose: hỏng trong `start_period` không tính; sau đó hỏng `retries` lần liền là unhealthy, và service
+            # chờ nó không được bật. Bản trước đọc hai số này mà không dùng, nên vLLM cứ chết thì pod chờ mãi trong khi GPU
+            # vẫn tính tiền (review #337 của Minh).
+            if dv.kiem_khoe and self.dong_ho() - t0 >= dv.kiem_khoe.cho_dau_s:
+                hong_lien += 1
+                if hong_lien >= dv.kiem_khoe.so_lan:
+                    self._ghi("chay_pod", f"LỖI: {ten} không khoẻ sau {self.dong_ho() - t0:.0f} giây "
+                                          f"({hong_lien} lần kiểm hỏng liền sau start_period); dừng")
+                    return False
             self.kiem_tien_trinh()
             if ten not in self.dang:
                 self._ghi("chay_pod", f"LỖI: {ten} thoát trước khi khoẻ và không được bật lại (restart: no); dừng")
@@ -628,6 +697,10 @@ class GiamSat:
             self._ghi("chay_pod", f"{ten} không tắt hết sau {DUNG_TOI_DA_S:.0f} giây, giết cả nhóm")
             _gui_nhom(dc.proc, giet=True)
             dc.proc.wait()
+            # Trưởng nhóm chết từ trước thì `wait()` trả về ngay; chờ cháu (EngineCore) thoát hẳn trước khi bật lại (Thành).
+            han = time.monotonic() + 2.0
+            while _nhom_con_song(dc.proc) and time.monotonic() < han:
+                time.sleep(0.05)
 
     def kiem_tien_trinh(self) -> None:
         for ten, dc in list(self.dang.items()):
@@ -667,13 +740,27 @@ class GiamSat:
         return 0
 
     def tat_het(self) -> None:
+        """SIGTERM mọi nhóm CÙNG LÚC, chờ chung tới DUNG_TOI_DA_S, rồi SIGKILL nhóm nào còn sống."""
         self.dung.set()
+        con: list[tuple[str, _DangChay]] = []
         for dv in reversed(self.ds):
             dc = self.dang.pop(dv.ten, None)
-            if dc is None or not _nhom_con_song(dc.proc):
-                continue
-            self._ghi("chay_pod", f"tắt {dv.ten}")
-            self._dung_nhom(dv.ten, dc)
+            if dc is not None and _nhom_con_song(dc.proc):
+                self._ghi("chay_pod", f"tắt {dv.ten}")
+                _gui_nhom(dc.proc, giet=False)
+                con.append((dv.ten, dc))
+        han = time.monotonic() + DUNG_TOI_DA_S
+        while time.monotonic() < han:
+            for _, dc in con:
+                dc.proc.poll()          # reap trưởng nhóm đã thoát, để nhóm của nó hết hẳn
+            if not any(_nhom_con_song(dc.proc) for _, dc in con):
+                break
+            time.sleep(0.1)
+        for ten, dc in con:
+            if _nhom_con_song(dc.proc):
+                self._ghi("chay_pod", f"{ten} không tắt hết sau {DUNG_TOI_DA_S:.0f} giây, giết cả nhóm")
+                _gui_nhom(dc.proc, giet=True)
+            dc.proc.wait()
 
 
 # ---------------------------------------------------------------------------
@@ -712,6 +799,10 @@ def _tham_so(argv: Optional[Sequence[str]]) -> argparse.Namespace:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    for luong in (sys.stdout, sys.stderr):
+        # Console Windows cp1252 văng UnicodeEncodeError khi in tiếng Việt (review #337 của Minh).
+        if hasattr(luong, "reconfigure"):
+            luong.reconfigure(encoding="utf-8", errors="replace")
     a = _tham_so(argv)
     try:
         if a.lenh == "anh-vllm":
@@ -722,6 +813,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(in_ke_hoach(ds))
             return 0
         kiem_manifest_bat_buoc(ds, a.bat_buoc_manifest)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            for dv in ds:
+                if dv.user:
+                    _ha_quyen(dv.user, {}, dv.bien_khai)     # người chạy không có trong ảnh: LỖI CẤU HÌNH trước khi bật gì
         for d in dung_gan(ds):
             print(f"[chay_pod] {d}")
     except CauHinhPodSai as e:
