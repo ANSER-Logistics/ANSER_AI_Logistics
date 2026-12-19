@@ -1,0 +1,65 @@
+name: CodeQL
+
+# Quét bảo mật tĩnh (SAST) và đẩy kết quả SARIF lên tab Security -> Code scanning.
+# Phủ cả mã nguồn Python (`python`) lẫn chính các workflow GitHub Actions (`actions`),
+# dùng bộ luật `security-extended` để bắt lỗ hổng luồng dữ liệu (SSRF, path traversal,
+# XXE/XML, command/SQL injection, unsafe deserialization, workflow injection...).
+# Dùng `build-mode: none` nên không cần GPU, Docker hay cài torch.
+
+on:
+  push:
+    branches:
+      - main
+      - feat/workflow-format-and-deterministic-core
+  pull_request:
+    branches:
+      - main
+      - feat/workflow-format-and-deterministic-core
+  schedule:
+    # 02:25 UTC thứ Hai = 09:25 giờ Việt Nam — tự quét lại mỗi tuần khi có luật CodeQL mới.
+    - cron: "25 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat/workflow-format-and-deterministic-core' }}
+
+jobs:
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: python
+            build-mode: none
+            queries: security-extended
+          - language: actions
+            build-mode: none
+            queries: security-extended
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: ${{ matrix.queries }}
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
