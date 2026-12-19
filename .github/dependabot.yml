@@ -47,6 +47,9 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
     directory: "/deploy"                 # deploy/Dockerfile: chỉ cập nhật minor/patch, tránh nhảy bản lớn
