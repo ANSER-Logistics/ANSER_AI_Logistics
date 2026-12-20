@@ -1,0 +1,191 @@
+# Playbook thực thi ANSER, 21/12/2026 đến 03/01/2027
+
+> Bản đề xuất để chủ dự án duyệt. Soạn 21/12/2026 theo cách làm của dự án PE (Pilot 2W Execution Playbook v2 và Kế hoạch 2 tuần pilot PE), áp vào ANSER Brain và chỗ nối với Body.
+> Luật gốc vẫn là [AGENTS.md](../../AGENTS.md) (R1 đến R5, §5, §6.0, §7). Chỗ nào file này nói khác AGENTS.md thì AGENTS.md thắng.
+> Quy ước nhãn như PE: **ĐÃ ĐO** là số đọc từ GitHub hay chạy lệnh ngày 21/12; **ƯỚC LƯỢNG** là con số agent đoán; **ĐỀ XUẤT** là việc chờ chủ dự án chốt.
+
+## 1. Tóm tắt trong một đoạn
+
+Mười ngày tới không đủ để "làm hết". Đích tháng 12 có ba vế: bảng điểm Brain từ 20/22 trở lên, pilot chạy trên một GPU, và một lần chạy thật trên GPU. Hôm nay bảng điểm ghi **14,5/22**, cập nhật lần cuối 07/12 (ĐÃ ĐO, `TIEN_DO_BRAIN.md` ở repo tài liệu); mốc 14/12 và 21/12 chưa ai điền. Pod RunPod mới chạy **khoảng 1 giờ** trong cả tháng (08/12, 0,29 USD, ĐÃ ĐO ở #315). Nhánh tích hợp **không gộp PR nào từ 12/12** trong khi **12 PR đang mở** chờ (ĐÃ ĐO). Vì vậy cách làm của PE áp vào đây là: **cắt phạm vi xuống P0, gộp hàng đợi PR trước khi viết thêm, dồn mọi việc cần GPU vào hai buổi thuê máy có lịch, và chỉ tuyên bố "đạt" khi có bằng chứng chạy lệnh**. Nếu đến 27/12 cổng G2 không xanh thì ghi NO-GO có lý do, không nới tiêu chí.
+
+## 2. Học gì từ PE, và đổi gì cho ANSER
+
+| Cách làm của PE | Áp vào ANSER thế nào |
+|---|---|
+| Phần cắt P0 "phải sống trước 27/12", phần còn lại dời có ngày | §4: tám thẻ P0, mọi thứ khác dời sang tháng 1 với ngày cụ thể |
+| Cổng G0 đến G3, không xanh thì không mời người thật | §5: G0 hàng đợi sạch, G1 buổi GPU sẵn sàng, G2 chạy thật đạt, G3 RC hoặc NO-GO |
+| Mỗi thẻ có XONG LÀ GÌ, ĐÃ ĐO, VÙNG, BẬC THANG, KHÔNG LÀM, DỪNG KHI | §6: mẫu thẻ, cộng bốn câu hỏi R1 đến R4 và chi phí VNĐ |
+| Chia vùng: mỗi đường dẫn một chủ, tệp nóng chỉ founder sửa | §7: vùng agent, vùng người, tệp nóng |
+| Mỗi việc một worktree, một nhánh, một PR dưới khoảng 400 dòng | §7.2 |
+| Bậc thang kiểm chạy từng lệnh một | §8: tám bậc, bậc nào cũng có lệnh có thật trong repo |
+| Danh sách quyết định chỉ founder đưa ra | §10 |
+| Thông lượng bị giới hạn bởi tốc độ review | §9: trần 3 PR agent đang chờ duyệt; dồn duyệt mỗi tối |
+| Không báo Done chỉ vì agent nói xong | Xong là khi bậc thang xanh và có số đo dán trong PR |
+
+Hai điểm PE làm mà ANSER **không** chép: (1) PE dựng vòng lặp chạy không người trông bằng Task Scheduler; ANSER giữ AGENTS.md §5.5 mục 2 "có người trong phiên", nên vòng lặp ở đây chạy khi chủ dự án mở phiên. (2) PE cho agent mở PR vào mọi vùng của repo; ANSER không mở PR hay nhánh mới ở Body, chỉ soạn issue theo `.github/ISSUE_TEMPLATE/task.yml` của Body.
+
+## 3. Hiện trạng ngày 21/12 (ĐÃ ĐO)
+
+**Brain** (`ANSER-Logistics/ANSER_AI_Logistics`)
+
+- Nhánh tích hợp `feat/workflow-format-and-deterministic-core`, đầu `4cc96eb` (gộp #365 ngày 12/12). `main` chậm 504 commit; kế hoạch gộp vào `main` nằm ở [#321](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/issues/321).
+- 12 PR mở: [#368](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/368) CodeQL (Minh), [#363](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/363), [#362](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/362), [#356](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/356), [#353](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/353), [#350](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/350), [#334](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/334), [#328](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/328) (PCBoiz), [#337](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/337) container trên pod và [#322](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/pull/322) guardrail đầu vào (Sơn), hai bản nháp #318 và #283.
+- 48 issue mở. Có một lỗ hổng chưa ai nhận: [#367](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/issues/367), `workspace_id` do client gửi không ràng buộc với khoá xác thực, nên một caller hợp lệ đọc được kho tri thức của khách khác. Với pilot có dữ liệu thật, đây là việc P0.
+- GPU: [#315](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/issues/315) có pod RunPod A5000 0,27 USD/giờ, số dư khoảng 9,7 USD; một buổi đo 1 giờ ngày 08/12 cho #184, #271, #272, #261.
+
+**Body** (`ANSER-Logistics/ANSER-logistics-body`, đã clone về `D:\ANSER-logistics-body`, `master` tại `3b868de`)
+
+- 22 PR mở. Hai PR chạm chỗ nối với Brain: [Body#90](https://github.com/ANSER-Logistics/ANSER-logistics-body/pull/90) ký HMAC từng yêu cầu (Minh) và [Body#91](https://github.com/ANSER-Logistics/ANSER-logistics-body/pull/91) bảng chi phí vận hành cho báo cáo lãi ròng (Sơn). Ngày 20/12 có một đợt rà mới mở khoảng 15 issue P1/P2 kèm PR sửa (tác giả `hongnam207`).
+- Quy tắc ghi lên Body: chỉ issue theo `task.yml`, không PR, không nhánh mới (chủ dự án chốt 08/12).
+
+**Sheet việc** ("Danh sách việc cần làm ANSER, V2"): 10 mục đều thuộc thời Body còn là Flask (`dl_service`, `core/database.py`, `templates/`). Body nay là Next.js 16 + Drizzle, nên các mục này **đã lỗi thời**; đề xuất đánh dấu lưu trữ và lấy Project 6 làm nơi giao việc duy nhất (AGENTS.md §5.0).
+
+## 4. Phần cắt P0: phải xong trước 27/12
+
+Thứ tự theo phụ thuộc. Giờ công là ƯỚC LƯỢNG cho người khi agent viết phần lớn mã.
+
+| ID | Việc | Chủ | Hạn | Giờ | Đóng bằng |
+|---|---|---|---|---|---|
+| **P0-01** | Đóng băng phạm vi và gộp hàng đợi: duyệt và gộp 10 PR không nháp vào nhánh tích hợp, theo thứ tự ở §9 | Chủ dự án duyệt; agent sửa theo review | 22/12 | 4–6 | 0 PR agent quá 3 ngày chưa duyệt; CI nhánh tích hợp xanh |
+| **P0-02** | Cập nhật bảng điểm trung thực: đếm lại 22 mục trên mã hiện tại, điền mốc 14/12 và 21/12, bình luận #213 | agent | 22/12 | 2 | `TIEN_DO_BRAIN.md` có ngày 21/12; mỗi điểm cộng có link bằng chứng |
+| **P0-03** | Vá #367: ràng buộc `workspace_id` với danh tính của khoá, từ chối 403 khi lệch | agent | 23/12 | 4–8 | Test âm: khoá A không đọc được KB của B; ablate gỡ bản vá thì test đỏ |
+| **P0-04** | Chuẩn bị buổi GPU 1: ảnh một container (#337 gộp), trọng số vision (#271), `preflight_check.py` qua, danh sách lệnh chạy theo thứ tự | Sơn, Thành; agent soạn lệnh | 23/12 | 6–10 | Cổng G1 (§5) |
+| **P0-05** | Buổi GPU 1 (khoảng 3 giờ): `chay_that_dau_cuoi.py`, số đo #184, #272 (giới hạn tốc độ), #199 (cổng đo bốn tập) | Thành chạy; agent đọc kết quả | 24/12 | 3 GPU + 3 người | JSON kết quả dán vào #315 và từng issue; mã thoát ghi rõ |
+| **P0-06** | Chỗ nối Body: chạy `kiem_tich_hop_body.py --voi-brain-ts` trên Body `master` và trên nhánh của Body#90, Body#91; ghi lệch vào issue Body nếu có | agent | 24/12 | 3 | Bảng đạt/trượt; lệch nào cũng thành issue Body theo `task.yml` |
+| **P0-07** | Buổi GPU 2 (khoảng 3 giờ): chạy lại sau sửa của buổi 1, cộng `kiem_tich_hop_body.py --can-model` qua Body thật | Thành, Sơn | 26/12 | 3 GPU + 3 người | Cổng G2 (§5) |
+| **P0-08** | Gói RC: bảng điểm cuối, SHA đã chạy, danh sách lỗi biết, quyết định GO hay NO-GO cho pilot một GPU | agent soạn; chủ dự án quyết | 27/12 | 3 | Cổng G3 (§5) |
+
+Chi phí GPU của P0 (R3): hai buổi 3 giờ ở 0,28 USD/giờ là khoảng 1,7 USD, tức khoảng 45.000đ, cộng thời gian dựng pod. Số dư hiện có đủ; không cần nạp thêm nếu không vượt sáu giờ.
+
+**Việc chỉ người làm được, chạy song song:** #316 tìm một kế toán soát bảng thuế; #290 và #292 xin tệp thật của khách và chọn người được xem tệp cho chế độ bóng #208. Agent không mở tệp khách (R2). Nếu đến 24/12 chưa có người, hai mục này ghi "trượt có lý do" trên bảng điểm, không ép.
+
+### Dời sang tháng 1, có ngày
+
+| Khi nào | Việc |
+|---|---|
+| 28–31/12 (P1, chỉ khi P0 xong) | #203 sổ tay mất GPU và diễn tập; #34 + #327 đo RAG trên GPU; #218 giới hạn tốc độ theo khách; #289 |
+| Tuần 05/01 | #321 gộp nhánh tích hợp vào `main` (chủ dự án quyết ngày); #369 bảng giá nhiều mức sau Body#65 |
+| Tháng 1 | #177 huấn luyện v6; #113, #114 VLM; #186 bộ eval theo lớp đầy đủ; #302 tra web luật |
+| Không làm trong đợt này | Mọi tính năng mới chưa có issue; đổi kiến trúc; nâng model to hơn (R3) |
+
+## 5. Cổng
+
+| Cổng | Điều kiện | Không đạt thì |
+|---|---|---|
+| **G0** hàng đợi sạch (22/12) | SHA đầu nhánh tích hợp ghi lại; CI xanh; không còn PR agent nào chờ quá 3 ngày; bảng điểm đã đếm lại | Không mở PR tính năng mới; chỉ sửa theo review |
+| **G1** buổi GPU sẵn sàng (23/12) | #337 đã gộp; trọng số vision có manifest (#271); `preflight_check.py` thoát 0; lệnh của buổi viết sẵn theo thứ tự; người chạy và giờ đã chốt | Không thuê pod; dời buổi, không chạy thử mò trên pod tính tiền |
+| **G2** chạy thật đạt (26/12) | `chay_that_dau_cuoi.py` thoát 0 (năm bước ĐẠT); `kiem_tich_hop_body.py --can-model` đạt qua Body; #367 đã gộp; không lỗi P0 mở | Không gọi là "pilot sẵn sàng"; ghi bước trượt và lý do |
+| **G3** RC hoặc NO-GO (27/12) | Gói bằng chứng: SHA Brain và Body, cấu hình pod, kết quả JSON, bảng điểm, lỗi biết, cách quay lại | NO-GO có lý do vẫn là kết quả hợp lệ; không tuyên bố đạt 90% bằng điểm chưa có bằng chứng |
+
+"KHÔNG CHẠY" không phải "ĐẠT". Đây đã là quy tắc của `chay_that_dau_cuoi.py` (mã thoát 2) và `bang_diem.py` ("chưa đo" thay vì 0); cổng dùng đúng quy tắc đó.
+
+## 6. Mẫu thẻ việc
+
+Mỗi việc trong §4 là một thẻ trên [Project 6](https://github.com/orgs/ANSER-Logistics/projects/6) (issue Brain) và một thẻ kanzo của agent. Thân issue hoặc thẻ viết theo mẫu:
+
+```text
+Tiêu đề: [P0-xx | #issue] <động từ> <vật> — <con số đích>
+Nhãn: đúng một (bug | enhancement | documentation); Priority; Effort; Status theo AGENTS §5.4
+
+XONG LÀ GÌ. Một lệnh hoặc con số nói đúng/sai. Ví dụ: "pytest tests/x -q xanh, test mới 4 ca; gỡ bản vá thì ≥1 ca đỏ".
+AI ĐI QUA. Route nào, từ Body gọi thế nào (brain.ts), ai KHÔNG đi qua.
+ĐÃ ĐO. Số đã đo + lệnh + SHA. Chưa có số thì bước đầu tiên là đo.
+VÙNG. Được sửa: <glob>. CẤM: tệp nóng §7, repo Body.
+BẬC THANG. Bậc ở §8 phải chạy, từng lệnh một (ví dụ 1·2·3·4).
+R1–R4. Model trả rác thì sổ sách có sai không? Có dữ liệu khách đi đâu không? Thêm bao nhiêu VNĐ/tháng? Định nghĩa này có ở chỗ khác chưa?
+KHÔNG LÀM. Phạm vi cắt có chủ ý + lý do.
+DỪNG KHI. Ràng buộc thật (thiếu GPU, thiếu tệp khách, cần đổi Body) ⇒ bình luận lý do, chuyển "Cho quyet", không đi vòng.
+Nguồn: issue, tệp:dòng.
+```
+
+## 7. Chia vùng và cách làm trên máy
+
+### 7.1 Ai sửa gì
+
+| Vùng | Chủ | Đường dẫn |
+|---|---|---|
+| Mã Brain theo thẻ | **Agent** (Claude Code), mỗi thẻ một nhánh | `src/**`, `tests/**`, `offline_training/**` theo VÙNG của thẻ |
+| Tệp nóng: chỉ chủ dự án gộp, agent chỉ đề xuất trong PR riêng | **Chủ dự án** | `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.agents/**`, `.github/**`, `requirements*.txt`, `pyproject.toml`, `deploy/**`, `src/core/workflow_schema.py`, `src/api/routes/tools.py` (hợp đồng với Body) |
+| Chạy trên GPU thuê | **Thành, Sơn** | pod RunPod; agent không bấm thuê, không nạp tiền |
+| Repo Body | **Đội Body** | agent chỉ soạn issue theo `task.yml`, chủ dự án dán; không PR, không nhánh |
+| Tệp khách, `src/data/` | **Người được chỉ định** | agent không đọc (R2, `.claude/settings.json` chặn) |
+
+### 7.2 Nhánh và worktree
+
+- Checkout chính `D:\AI_ANSER` để chủ dự án đọc và gộp. Khi có hai việc chạy cùng lúc, mỗi việc một worktree trong thư mục `D:\anser-wt\<id>` tạo từ `origin/feat/workflow-format-and-deterministic-core`.
+- Tên nhánh: `fix/<issue>-<slug>`, `feat/<issue>-<slug>`, `docs/<slug>`. Base của PR luôn là nhánh tích hợp, không phải `main` (§6.0).
+- Một thẻ, một nhánh, một PR, khoảng 400 dòng trở xuống. PR lớn hơn thì tách.
+- Máy dev 16 GB: chạy một bộ kiểm nặng mỗi lần; dưới 3 GB trống thì chờ. Không chạy model trên máy dev.
+
+## 8. Bậc thang kiểm (chạy từ gốc repo, `ENV=LOCAL`, từng lệnh một)
+
+| Bậc | Lệnh | Khi nào |
+|---|---|---|
+| 1 | `ruff check src tests offline_training launch_demo.py execute_backup_and_push.py` | Mọi PR |
+| 2 | `pytest tests/contracts -q` | Mọi PR (hợp đồng, R2, R4, tài liệu khớp mã) |
+| 3 | `pytest -q -rs` | Mọi PR chạm `src/` |
+| 4 | `python offline_training/kiem_server_that.py --json` | Mọi PR chạm route, cấu hình, phụ thuộc |
+| 5 | `python offline_training/doi_chieu_hop_dong_body.py` | PR chạm schema đầu vào, và trước khi gộp vào `main` |
+| 6 | `python offline_training/kiem_tich_hop_body.py --tu-bat --voi-brain-ts` | PR chạm chỗ nối với Body |
+| 7 | `python offline_training/chay_that_dau_cuoi.py --json ket_qua.json` | Chỉ trên GPU thuê (cổng G2) |
+| 8 | `python offline_training/bang_diem.py --khong-pytest` | Khi cập nhật bảng điểm |
+
+Bậc 1 đến 4 là đúng các bước CI đang chạy (`.github/workflows/ci.yml`). Trước khi báo xong, chạy thêm skill `/anser-verify`.
+
+**Smoke test cho buổi GPU** (đã có trong repo, không viết mới): bước 1 của `chay_that_dau_cuoi.py` là `kiem_server_that` (uvicorn thật, HMAC, VAT và báo giá ra số tính tay); bước 2 và 5 là `/health` trước và sau tải. Chạy riêng bước nhanh trước khi tốn giờ GPU: `python offline_training/kiem_server_that.py --json --hmac`.
+
+## 9. Nhịp làm việc
+
+**Hàng đợi duyệt (P0-01), thứ tự đề xuất:** #362 (làm sạch chuỗi người ngoài, an toàn) → #363 (#261 hoá đơn lệch) → #350, #334, #353 (thuế, kho; #353 gộp sau #334) → #356 (bộ ca theo lớp, cần cho #199) → #328 (VLM) → #322 (guardrail, Sơn) → #337 (pod, Sơn; chặn G1) → #368 (CI, tệp nóng `.github/**`, chủ dự án quyết). #318 và #283 là nháp quy trình, đề xuất đóng hoặc để sang tháng 1.
+
+**Trần:** không quá 3 PR của agent cùng chờ duyệt. Đủ 3 thì agent dừng mở PR mới và chuyển sang sửa theo review hoặc soạn việc của người.
+
+**Mỗi ngày:**
+
+| Giờ | Việc | Ai |
+|---|---|---|
+| Sáng | Prompt A cho thẻ P0 kế tiếp | chủ dự án mở phiên, agent làm |
+| Chiều | Prompt B cho từng PR mới | agent hoặc người duyệt thứ hai |
+| Tối (khoảng 22:00) | Prompt C: tóm tắt ngày, cập nhật bảng điểm và danh sách chờ quyết | agent |
+
+Ba quy tắc thất bại lấy từ PE: không tự thử lại một thẻ quá một lần (lần hai trượt thì chuyển "Cho quyet"); thẻ ở "In Progress" quá 24 giờ không có bình luận mới thì báo chủ dự án; lệnh bị chặn quyền thì dừng và hỏi, không đi đường vòng.
+
+## 10. Lịch 21/12 đến 03/01
+
+| Ngày | Kỹ thuật | Người ngoài mã |
+|---|---|---|
+| T2 21/12 | Duyệt playbook; G0 bắt đầu: duyệt và gộp hàng đợi | Chủ dự án chốt 6 quyết định ở §11 |
+| T3 22/12 | Gộp xong hàng đợi; P0-02 bảng điểm; P0-03 #367 mở PR | Hỏi kế toán (#316); hỏi khách tệp (#290) |
+| T4 23/12 | #337, #271 xong; G1 | Chốt người chạy và giờ buổi GPU 1 |
+| T5 24/12 | **Buổi GPU 1**; P0-06 chỗ nối Body | Body duyệt #90, #91 |
+| T6 25/12 | Sửa theo kết quả buổi 1 | |
+| T7 26/12 | **Buổi GPU 2**; G2 | |
+| CN 27/12 | P0-08 gói RC; **G3: GO hoặc NO-GO** | Chủ dự án quyết |
+| 28–31/12 | P1 nếu P0 xong; nếu NO-GO thì chỉ sửa lỗi chặn | |
+| 01/01 | Nghỉ; chỉ xử lý sự cố | |
+| 02–03/01 | Retro; kế hoạch tháng 1; ngày gộp `main` (#321) | |
+
+## 11. Quyết định chỉ chủ dự án đưa ra
+
+1. Duyệt phần cắt P0 ở §4 và việc dời ở bảng "Dời sang tháng 1".
+2. Ai duyệt hàng đợi PR, và cho agent gộp PR đã duyệt vào nhánh tích hợp hay chủ dự án tự gộp từng cái.
+3. Người chạy và giờ của hai buổi GPU (24/12, 26/12), và trần số giờ GPU cho đợt này.
+4. Có giao #367 cho agent làm ngay không (vá cách ly đa khách hàng).
+5. Ai được xem tệp khách cho chế độ bóng (#208); nếu không có ai thì chấp nhận trượt mục này.
+6. Tiêu chí GO của pilot một GPU: cần G2 đủ năm bước, hay chấp nhận thiếu bước nào.
+7. Sheet "Việc cần làm V2" lưu trữ hay chuyển các mục còn đúng thành issue Body.
+8. Playbook này ở repo mã (thư mục `docs/thuc-thi/`) hay chuyển sang `anser-brain-docs`.
+
+## 12. Rủi ro và cách giảm
+
+| Rủi ro | Dấu hiệu | Giảm |
+|---|---|---|
+| Hàng đợi PR không ai duyệt, việc mới chồng lên | 12 PR mở, 0 gộp từ 12/12 | Trần 3 PR agent; P0-01 trước mọi việc khác |
+| Không có buổi GPU nào trước 27/12 | 1 giờ GPU cả tháng | G1 bắt buộc có người và giờ chốt từ 23/12 |
+| Lỗ hổng #367 lọt vào pilot | Chưa ai nhận | P0-03, cổng G2 chặn |
+| Chỗ nối Body đổi (HMAC, chi phí) mà Brain không biết | Body#90, #91 mở | P0-06 chạy bậc 5 và 6 trên nhánh của hai PR đó |
+| Bảng điểm ghi điểm không có bằng chứng | Mốc 14/12 và 21/12 trống | Mỗi điểm cộng kèm link lệnh hoặc PR; "chưa đo" không phải 0 cũng không phải 1 |
+
+## 13. Prompt dùng hằng ngày
+
+Xem [PROMPTS.md](PROMPTS.md): A làm một thẻ, B duyệt một PR, C tổng kết cuối ngày.
