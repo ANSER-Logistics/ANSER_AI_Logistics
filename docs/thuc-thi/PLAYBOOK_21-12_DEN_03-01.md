@@ -2,8 +2,69 @@
 
 > Bản đề xuất để chủ dự án duyệt. Soạn 21/12/2026 theo cách làm của dự án PE (Pilot 2W Execution Playbook v2 và Kế hoạch 2 tuần pilot PE), áp vào ANSER Brain và chỗ nối với Body.
 > Luật gốc vẫn là [AGENTS.md](../../AGENTS.md) (R1 đến R5, §5, §6.0, §7). Chỗ nào file này nói khác AGENTS.md thì AGENTS.md thắng.
-> **Sửa 21/12 theo hướng của chủ dự án:** ưu tiên mở và duyệt PR cho các thành viên Brain; chỉ giao việc cho người bên Brain. Đội Body do Sĩ và Dương Sơn quản lý; mọi yêu cầu mở rộng, tích hợp hay nhờ việc gửi sang đội đó đều bằng issue theo mẫu "Việc cần làm" của Thế Minh (§3b). Đây cũng là Sprint 01 "Project Audit & Pilot Readiness" trong khung quản trị chủ dự án đề xuất (§4b).
+> **Sửa 21/12, lượt hai:** ưu tiên mới là pilot Hoàng Phát, xem §0 trước. **Lượt một:** ưu tiên mở và duyệt PR cho các thành viên Brain; chỉ giao việc cho người bên Brain. Đội Body do Sĩ và Dương Sơn quản lý; mọi yêu cầu mở rộng, tích hợp hay nhờ việc gửi sang đội đó đều bằng issue theo mẫu "Việc cần làm" của Thế Minh (§3b). Đây cũng là Sprint 01 "Project Audit & Pilot Readiness" trong khung quản trị chủ dự án đề xuất (§4b).
 > Quy ước nhãn như PE: **ĐÃ ĐO** là số đọc từ GitHub hay chạy lệnh ngày 21/12; **ƯỚC LƯỢNG** là con số agent đoán; **ĐỀ XUẤT** là việc chờ chủ dự án chốt.
+
+## 0. Hướng mới 21/12: chuẩn bị pilot Hoàng Phát (thay thứ tự ưu tiên ở §4)
+
+> Chủ dự án chốt 21/12: khách đầu tiên là **Hoàng Phát**, đã sẵn sàng thử. Mục tiêu sprint không còn là "nâng điểm Brain" mà là **Hoàng Phát dùng được và muốn dùng tiếp sau pilot**. Bảng điểm và hai buổi GPU vẫn chạy, nhưng chỉ phần phục vụ pilot.
+
+### 0.1 Thứ tự làm việc
+
+1. **Khôi phục trạng thái và gộp PR tồn đọng** (P0-01, P0-02). Đã gộp #322 ngày 21/12.
+2. **Luồng nghiệp vụ Hoàng Phát** (bảng 0.2). Phần lớn tầng tính toán tất định Brain **đã có**; chỗ thiếu nằm ở màn hình Body và ở việc chưa chạy hết một vòng trên dữ liệu thật.
+3. **Toàn vẹn và bảo mật dữ liệu**: #367 (cô lập khách), không trùng giao dịch khi tải lại, mọi ghi sổ có dấu vết.
+4. **Kiểm thử đầu cuối** trên dữ liệu tổng hợp trong CI; dữ liệu thật chỉ trên pod RunPod Secure sau khi thoả thuận xử lý dữ liệu được ký (R2).
+5. **RAG nâng cao: khoảng 5% sức sprint.** Không đưa LangGraph, Airflow, Langfuse vào chỉ vì một bài viết. Tiền, thuế, tồn kho luôn tính bằng mã tất định, không bằng LLM (R1).
+
+### 0.2 Luồng P0 của Hoàng Phát, đối chiếu với mã hiện có (ĐÃ ĐO 21/12 bằng đọc `src/`)
+
+| Nhu cầu | Brain đã có | Còn thiếu | Bên làm |
+|---|---|---|---|
+| Đọc hoá đơn đầu vào | `/tools/einvoice-import` đọc XML hoá đơn điện tử, kiểm số học (`hoa_don_dien_tu.py`) | **Chưa chốt**: PDF có cần OCR/VLM không (xem 0.4) | Brain |
+| Đối chiếu hoá đơn với tồn kho | `/tools/inventory-audit`, `/tools/period-diff` | Chạy một vòng trên hai tệp tồn kho mẫu; nối vào màn hình Body | Brain + issue Body |
+| Phát hiện sai mã hàng | `/tools/einvoice-match`: chỉ khớp chính xác, không chắc thì để người chọn | Gợi ý gần đúng (fuzzy) có điểm tin cậy, người vẫn duyệt | Brain |
+| Hoá đơn trùng | `khoa_hoa_don()` tạo khoá nghiệp vụ cho hoá đơn | Test "tải lại cùng tệp thì không tạo giao dịch mới" ở cả Brain và Body | Brain + issue Body |
+| Tìm sản phẩm | — (thuộc Body) | Ô tìm theo tên ở trang nhập/xuất (biên bản 02/12: khách phải kéo rất dài) | issue Body |
+| Nhập/xuất Excel | `/tools/inventory-import`, `/tools/product-import`, `/tools/partner-import` (nhập) | Xuất Excel; lịch sử nhập/xuất | issue Body |
+| Phân quyền | Cô lập khách ở Brain: #367 (mã sẵn, Thành và Phương nhận) | Vai trò người dùng (RBAC) ở Body | Brain + issue Body |
+| Dashboard | — | Bỏ thông tin thừa (biên bản 02/12) | issue Body |
+
+Việc của Body đi bằng issue mẫu "Việc cần làm" (§3b), không mở PR sang Body.
+
+### 0.3 Các bước pilot (không nhảy bước)
+
+| Bước | Ai dùng | Dữ liệu | Xong khi |
+|---|---|---|---|
+| 1. Nội bộ | Đội ANSER | Tổng hợp (CI) | Luồng P0 qua đầu cuối, 0 lỗi nghiêm trọng mở |
+| 2. Chế độ bóng (shadow) | Đội ANSER chạy song song với cách làm cũ của khách | Thật, trên pod Secure, sau khi ký thoả thuận | Có số baseline cho từng KPI ở 0.5 |
+| 3. Có hỗ trợ | Khách dùng, đội ngồi cạnh | Thật | Khách tự làm hết luồng P0 trong UAT |
+| 4. Vận hành có kiểm soát | Khách tự dùng | Thật | Theo dõi tuần, có đường lùi |
+
+### 0.4 Mâu thuẫn cần chủ dự án chốt lại: đọc hoá đơn bằng VLM
+
+Bản định hướng 21/12 xếp "đọc hoá đơn tự động: XML, OCR, VLM" vào P0. Ngày 12/12 chủ dự án đã quyết **bỏ VLM** vì khách nói dữ liệu đã số hoá; PR VLM #328 đang tạm dừng. Playbook **không tự chọn**. Hai cách hiểu:
+
+- **A.** Hoá đơn của Hoàng Phát là XML hoặc PDF có lớp chữ: P0 chỉ gồm XML và bóc chữ PDF, VLM để tháng 1. Rẻ hơn, không tốn giờ GPU.
+- **B.** Có hoá đơn scan (ảnh): cần OCR/VLM trong P0, mở lại #328, cộng giờ GPU vào trần R3.
+
+Cách nhanh nhất để chốt mà không gửi dữ liệu khách cho AI: một người bên ANSER mở tám tệp HDN, ghi mỗi tệp là "có chữ chọn được" hay "ảnh scan". Agent **không mở** tám tệp đó (R2).
+
+### 0.5 KPI: chỉ đề xuất ngưỡng sau khi đo baseline
+
+Các KPI trong bản định hướng (thời gian nhập một hoá đơn, thời gian đối chiếu tồn kho, độ chính xác trường hoá đơn, precision của khớp tự động, số giao dịch trùng do tải lại, số giao dịch thiếu dấu vết, lỗi nghiêm trọng khi mở pilot, mức hài lòng) đều ghi **"Cần đo"**. Ngưỡng như "giảm ≥50%" hay "≥98%" là **ĐỀ XUẤT**, chỉ chốt sau bước 2 (chế độ bóng). Hai KPI chốt được ngay vì không phụ thuộc baseline: **0 giao dịch trùng** khi tải lại trong bộ test, và **0 giao dịch ghi sổ không có dấu vết**.
+
+### 0.6 Phân bổ sức sprint (ĐỀ XUẤT của chủ dự án, chưa phải kế hoạch nhân sự đã xác nhận)
+
+Document Intelligence 25%, Reconciliation và tồn kho 25%, giao diện 15%, duyệt PR và nợ kỹ thuật 15%, kiểm thử, bảo mật, triển khai 10%, RAG nâng cao 5%, hỗ trợ khách và tài liệu 5%.
+
+### 0.7 Giao việc đã chốt 21/12
+
+- **#367** giao cho **Thành và Phương (Erica)**. Agent đã viết sẵn mã và test trên nhánh cục bộ `fix/367-rang-buoc-tenant-voi-khoa`, bàn giao qua PR khi chủ dự án cho đẩy nhánh; người nhận duyệt và hoàn thiện.
+- **Dương Sơn** vẫn nhận việc Brain (sắp tiếp quản một phần). Bảy issue Brain đang giữ không chuyển.
+- **Ruleset cho `master` của Body**: Sĩ quyết.
+- **Body #84 và #96** (cùng làm Body#66, xác thực webhook n8n): đề xuất giữ **#84**, lý do ở báo cáo trong luồng; chưa đóng PR nào.
+- **PR VLM #328**: tạm dừng tới khi 0.4 được chốt.
 
 ## 1. Tóm tắt trong một đoạn
 
@@ -66,9 +127,9 @@ Thứ tự theo phụ thuộc. Giờ công là ƯỚC LƯỢNG cho người khi 
 
 | ID | Việc | Chủ | Hạn | Giờ | Đóng bằng |
 |---|---|---|---|---|---|
-| **P0-01** | **Duyệt và gộp PR của thành viên trước, PR của agent sau** (thứ tự §9). Hôm nay: #322 đã hai duyệt, CI xanh, gộp được; #368 đã duyệt, CI xanh, chạm `.github/**` nên chủ dự án quyết; #337 đã sửa theo review 14/12 ở `d88547e`, chờ Thành duyệt lại | Thành duyệt lại #337; agent duyệt lượt hai; chủ dự án gộp hoặc cho agent gộp | 22/12 | 4–6 | 0 PR của thành viên chờ quá 3 ngày; CI nhánh tích hợp xanh |
+| **P0-01** | **Duyệt và gộp PR của thành viên trước, PR của agent sau** (thứ tự §9). Đã gộp #322 ngày 21/12 (`8dcffe3`); #368 đã duyệt, CI xanh, chạm `.github/**` nên chủ dự án quyết; #337 đã sửa theo review 14/12 ở `d88547e`, chờ Thành duyệt lại | Thành duyệt lại #337; agent duyệt lượt hai; chủ dự án gộp hoặc cho agent gộp | 22/12 | 4–6 | 0 PR của thành viên chờ quá 3 ngày; CI nhánh tích hợp xanh |
 | **P0-02** | Cập nhật bảng điểm trung thực: đếm lại 22 mục trên mã hiện tại, điền mốc 14/12 và 21/12, bình luận #213 | agent | 22/12 | 2 | `TIEN_DO_BRAIN.md` có ngày 21/12; mỗi điểm cộng có link bằng chứng |
-| **P0-03** | Vá #367: ràng buộc `workspace_id` với danh tính của khoá, từ chối 403 khi lệch | agent | 23/12 | 4–8 | Test âm: khoá A không đọc được KB của B; ablate gỡ bản vá thì test đỏ |
+| **P0-03** | Vá #367: ràng buộc `workspace_id`/`store_id` với khoá, từ chối 403 khi lệch. Mã và 16 test đã viết sẵn (§0.7) | Thành và Phương duyệt, hoàn thiện; agent viết mã | 23/12 | 2–4 | Test âm: khoá A không đọc được KB của B; ablate gỡ bản vá thì test đỏ |
 | **P0-04** | Chuẩn bị buổi GPU 1: #337 gộp, trọng số vision (#271), `preflight_check.py` qua, danh sách lệnh chạy theo thứ tự | Thành; agent soạn lệnh | 23/12 | 6–10 | Cổng G1 (§5) |
 | **P0-05** | Buổi GPU 1 (khoảng 3 giờ): `chay_that_dau_cuoi.py`, số đo #184, #272 (giới hạn tốc độ), #199 (cổng đo bốn tập) | Thành chạy; agent đọc kết quả | 24/12 | 3 GPU + 3 người | JSON kết quả dán vào #315 và từng issue; mã thoát ghi rõ |
 | **P0-06** | Chỗ nối Body: chạy `kiem_tich_hop_body.py --voi-brain-ts` trên Body `master` và trên nhánh của Body#90, Body#91 (đọc, không sửa). Nhờ đội Body chốt hai PR đó bằng issue [01](issue-body/01-chot-hmac-va-chi-phi-truoc-26-12.md) | agent chạy kiểm; chủ dự án dán issue | 22/12 dán issue; 24/12 chạy | 3 | Bảng đạt/trượt; lệch nào cũng thành issue Body theo mẫu của Thế Minh |
@@ -217,6 +278,9 @@ Ba quy tắc thất bại lấy từ PE: không tự thử lại một thẻ qu�
 
 ## 11. Quyết định chỉ chủ dự án đưa ra
 
+**Đã chốt 21/12:** mục 2 (agent gộp #322, đã gộp), mục 4 (#367 giao Thành và Phương, agent viết mã sẵn), mục 9 (Dương Sơn vẫn nhận việc Brain). Ruleset Body `master` để Sĩ quyết. Còn mở: các mục dưới, cộng **mục 10** (VLM, §0.4).
+
+
 1. Duyệt phần cắt P0 ở §4 và việc dời ở bảng "Dời sang tháng 1".
 2. Cho agent gộp PR thành viên đã đủ duyệt (#322 ngay hôm nay) vào nhánh tích hợp, hay chủ dự án tự gộp; #368 có gộp không.
 3. Thành có nhận hai buổi GPU (24/12, 26/12) không, giờ nào, và trần số giờ GPU cho đợt này. Nếu Thành không nhận thì ai bên Brain chạy.
@@ -226,6 +290,7 @@ Ba quy tắc thất bại lấy từ PE: không tự thử lại một thẻ qu�
 7. Sheet "Việc cần làm V2" lưu trữ hay chuyển các mục còn đúng thành issue Body.
 8. Playbook này ở repo mã (thư mục `docs/thuc-thi/`) hay chuyển sang `anser-brain-docs`.
 9. Dương Sơn có còn nhận việc Brain không (đang giữ #325, #273, #274, #225, #218, #210, #369). Nếu không, các issue đó chuyển cho ai bên Brain.
+10. Đọc hoá đơn Hoàng Phát: chỉ XML và PDF có chữ (A), hay cần OCR/VLM ngay trong P0 (B). Xem §0.4.
 
 ## 12. Rủi ro và cách giảm
 
