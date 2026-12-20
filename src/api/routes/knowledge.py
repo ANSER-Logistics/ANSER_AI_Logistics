@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from src.api.chay_ngoai_loop import chay_ngoai_loop, chay_tren_kho
 from src.api.dependencies import MAX_UPLOAD_BYTES, require_api_token, runtime
 from src.core import doc_extract
+from src.core.config import LICH_SU_TOI_DA_KY_TU
 
 logger = logging.getLogger("projecta.api.knowledge")
 router = APIRouter(prefix="/knowledge")
@@ -154,7 +155,9 @@ async def delete_document(
 
 class SearchRequest(BaseModel):
     workspace_id: str = Field(..., description="Mã khách hàng — BẮT BUỘC")
-    query: str
+    # Trần như `message` của /chat (#210, R4: /chat đem chính `message` đi tra kho). Không có trần thì một câu hỏi vài MB được nhúng và
+    # xếp hạng lại ở độ dài tối đa của model (8.192 token mỗi cặp) trên worker DUY NHẤT của kho tri thức: mọi khách khác phải chờ.
+    query: str = Field(..., max_length=LICH_SU_TOI_DA_KY_TU)
     top_k: int = Field(3, ge=1, le=20)
     on_date: Optional[str] = Field(
         None, description="YYYY-MM-DD. Bỏ trống = hôm nay. Dùng để tra cứu quá khứ."

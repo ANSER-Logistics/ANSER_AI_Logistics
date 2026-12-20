@@ -7,7 +7,8 @@ kiểm trong handler không đáp ứng nổi: thân quá trần phải bị t�
 Danh sách route lấy từ `bang_route(app)` (OpenAPI), không viết tay: thêm route mới là tự vào diện kiểm.
 Gọi ASGI trực tiếp (không qua TestClient) để đếm đúng số byte ứng dụng đã kéo từ `receive`.
 
-Bảng route x trần: `ARCHITECTURE.md` mục "Trần kích thước request (#210)".
+Bảng route x trần: SRS_BRAIN.md mục BR-57, https://github.com/ANSER-Logistics/anser-brain-docs/blob/main/docs/SRS_BRAIN.md
+(trước 05/12/2026 dòng này trỏ tới một mục ARCHITECTURE.md chưa từng được viết). Trần đầu vào ngoài trần byte: `test_guardrail_dau_vao_210.py`.
 """
 
 from __future__ import annotations

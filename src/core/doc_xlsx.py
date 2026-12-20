@@ -12,6 +12,10 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+# Trần dòng của MỘT bảng danh mục/tổng hợp (tồn kho, đối tác, hàng hoá). Một định nghĩa cho cả ba importer (R4). Đo 04/12/2026 (#210): tệp
+# 5,15 MB chứa 200.000 dòng; đọc hết rồi mới cắt mất khoảng 10 giây CPU mỗi lượt, còn dừng ở dòng 50.001 thì khoảng 4 giây.
+TRAN_DONG_BANG_DANH_MUC = 50_000
+
 
 def doc_dong_xlsx(
     source: Any, sheet: Optional[str], *, max_rows: Optional[int] = None
