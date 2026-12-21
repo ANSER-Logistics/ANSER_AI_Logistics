@@ -52,7 +52,7 @@ updates:
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
-    directory: "/deploy"                 # deploy/Dockerfile: chỉ cập nhật minor/patch, tránh nhảy bản lớn
+    directory: "/deploy"                 # deploy/Dockerfile: chỉ nhận bản vá (3.12.x), không nhảy 3.12 -> 3.13 hay major
     target-branch: "feat/workflow-format-and-deterministic-core"
     schedule:
       interval: "monthly"
@@ -62,3 +62,5 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
