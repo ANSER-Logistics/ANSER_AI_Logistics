@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from offline_training import sinh_khoa_hmac as sk
 from src.api import hmac_auth as h
 
@@ -22,7 +24,12 @@ def test_brain_nap_duoc_dung_key_id_va_kiem_cau_hinh_cho_qua(monkeypatch):
         monkeypatch.setenv(ten, v)
     monkeypatch.setenv("API_HMAC_MODE", "enforce")
     assert set(h.nap_khoa()) >= {"body", "n8n"}
-    h.kiem_cau_hinh()                      # không ném: tên và độ dài khoá hợp lệ
+    # Từ #367, ở enforce mỗi khoá còn phải khai khách được phép; chỉ có khoá thì Brain từ chối khởi động.
+    with pytest.raises(RuntimeError, match="API_HMAC_TENANTS_"):
+        h.kiem_cau_hinh()
+    monkeypatch.setenv("API_HMAC_TENANTS_BODY", "*")
+    monkeypatch.setenv("API_HMAC_TENANTS_N8N", "*")
+    h.kiem_cau_hinh()                      # không ném: tên, độ dài khoá và ràng buộc khách hợp lệ
 
 
 def test_in_ra_man_hinh_hai_dong_va_khong_ghi_log(capsys, caplog):

@@ -15,9 +15,13 @@ mọi endpoint ở đó nằm trong manifest cho vòng agentic gọi. RAG thì n
 có trạng thái (vector DB trên đĩa), nhận file, và chuyện nạp tài liệu không phải
 việc model được tự quyết.
 
-`workspace_id` BẮT BUỘC ở mọi lối vào, không có mặc định. Đó là toàn bộ hàng rào
-ngăn hợp đồng khách A lọt vào câu trả lời cho khách B — loại lỗi không sửa được
-sau khi đã xảy ra.
+`workspace_id` BẮT BUỘC ở mọi lối vào, không có mặc định: nó ngăn hợp đồng khách A
+lọt vào câu trả lời cho khách B — loại lỗi không sửa được sau khi đã xảy ra.
+
+Nhưng `workspace_id` do bên gọi KHAI, nên một mình nó không phải hàng rào: ai giữ
+một khoá hợp lệ đều khai được mã của khách khác (#367). Mỗi lối vào gọi thêm
+`kiem_quyen_tenant` để đối chiếu mã khách với khoá đã xác thực (`API_HMAC_TENANTS_<ID>`,
+chỉ áp ở `API_HMAC_MODE=enforce`; xem `src/api/hmac_auth.py`).
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from src.api.chay_ngoai_loop import chay_ngoai_loop, chay_tren_kho
-from src.api.dependencies import MAX_UPLOAD_BYTES, require_api_token, runtime
+from src.api.dependencies import MAX_UPLOAD_BYTES, kiem_quyen_tenant, require_api_token, runtime
 from src.core import doc_extract
 from src.core.config import LICH_SU_TOI_DA_KY_TU
 
@@ -82,6 +86,7 @@ async def upload_document(
     require_api_token(x_api_token)
     if not workspace_id.strip():
         raise HTTPException(status_code=422, detail="Thiếu workspace_id.")
+    kiem_quyen_tenant(workspace_id.strip())
 
     content_length = int(request.headers.get("content-length") or "0")
     if content_length > MAX_UPLOAD_BYTES:
@@ -132,6 +137,7 @@ async def list_documents(
     require_api_token(x_api_token)
     if not workspace_id.strip():
         raise HTTPException(status_code=422, detail="Thiếu workspace_id.")
+    kiem_quyen_tenant(workspace_id.strip())
     kb = await _kb()
     return {"documents": await chay_tren_kho(kb.list_documents, workspace_id.strip())}
 
@@ -146,6 +152,7 @@ async def delete_document(
     require_api_token(x_api_token)
     if not workspace_id.strip() or not source.strip():
         raise HTTPException(status_code=422, detail="Thiếu workspace_id hoặc source.")
+    kiem_quyen_tenant(workspace_id.strip())
     kb = await _kb()
     n = await chay_tren_kho(kb.delete_document, workspace_id.strip(), source.strip())
     if n == 0:
@@ -175,6 +182,7 @@ async def search(req: SearchRequest, x_api_token: Optional[str] = Header(None)):
     require_api_token(x_api_token)
     if not req.workspace_id.strip():
         raise HTTPException(status_code=422, detail="Thiếu workspace_id.")
+    kiem_quyen_tenant(req.workspace_id.strip())
 
     on = None
     if req.on_date:

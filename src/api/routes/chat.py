@@ -35,6 +35,7 @@ from src.api.dependencies import (
     ChatRequest,
     clean_output,
     extract_user_content,
+    kiem_quyen_tenant,
     require_api_token,
     resolve_identity,
     runtime,
@@ -842,13 +843,18 @@ async def chat_endpoint(
     x_store_id: Optional[str] = Header(None),
 ):
     require_api_token(x_api_token)
+    user_id, store_id = resolve_identity(req, x_user_id, x_store_id)
+    # #367: khoá đã xác thực phải được làm việc cho khách này. Kiểm cả `X-Store-Id` khi có: lớp giới hạn tốc độ đếm theo nó,
+    # nên khoá hẹp không được mượn xô của khách khác. Kiểm TRƯỚC mọi việc khác, kể cả trả 503 khi model hỏng.
+    kiem_quyen_tenant(store_id)
+    if x_store_id:
+        kiem_quyen_tenant(x_store_id)
     if llm_suc_khoe.dang_hong():
         # GPU/vLLM mất: nói thẳng ngay thay vì nhận tác vụ rồi thất bại muộn. `/tools/*` không dùng model nên vẫn chạy (A21, #203).
         return JSONResponse(
             status_code=503, content={"error": "llm_unavailable", "detail": "Model ngôn ngữ đang không khả dụng.",
                                       "retry_after_s": int(llm_suc_khoe.THU_LAI_S)},
             headers={"Retry-After": str(int(llm_suc_khoe.THU_LAI_S))})
-    user_id, store_id = resolve_identity(req, x_user_id, x_store_id)
     await runtime.ensure_text_runtime()
     # Kiểm cả `engine`, không chỉ `manager`/`coder`.
     #
