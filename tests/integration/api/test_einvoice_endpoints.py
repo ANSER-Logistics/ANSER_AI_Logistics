@@ -55,6 +55,16 @@ def test_khop_ma():
     assert r.json()["matches"] == [{"index": 0, "status": "exact_name", "ref": "7", "reason": "Trùng tên."}]
 
 
+def test_khop_ma_dong_khong_khop_tra_ung_vien_gan_dung():
+    r = client.post(URL_KHOP, json=_yeu_cau(
+        lines=[{"index": 0, "code": "X", "name": "Dau thuy luc AW-46", "unit": "can"}],
+        products=[{"ref": "7", "code": "DA", "name": "Dầu thuỷ lực AW46", "unit": "can"}]))
+    assert r.status_code == 200, r.text
+    m = r.json()["matches"][0]
+    assert (m["status"], m["ref"]) == ("none", None)
+    assert [(u["ref"], u["unit_differs"]) for u in m["candidates"]] == [("7", False)]
+
+
 def test_khop_ma_tu_choi_dau_vao_sai():
     assert client.post(URL_KHOP, json=_yeu_cau(direction="khac")).status_code == 422
     assert client.post(URL_KHOP, json=_yeu_cau(la=1)).status_code == 422

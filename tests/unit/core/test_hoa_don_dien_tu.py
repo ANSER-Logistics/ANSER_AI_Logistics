@@ -421,3 +421,64 @@ def test_ham_nhac_khong_tien_mat(tong, ngay, tien_te, co):
     from src.core.vat_catalog import canh_bao_khong_tien_mat
     assert bool(canh_bao_khong_tien_mat(tong, ngay, tien_te)) is co
 
+
+
+# ---------------------------------------------------------------------------
+# Ứng viên gần đúng (#376): chỉ gợi ý, không bao giờ đổi `status`
+# ---------------------------------------------------------------------------
+def test_ten_gan_giong_co_ung_vien_nhung_van_none():
+    kq = mot("mua", ma="NCC-7", ten="Dau thuy luc AW-46", dv="can")
+    assert (kq["status"], kq["ref"]) == ("none", None)
+    assert kq["candidates"][0]["ref"] == "1" and 0.5 <= kq["candidates"][0]["score"] <= 1
+    assert "người duyệt chọn" in kq["reason"]
+
+
+def test_khac_so_hieu_thi_diem_thap_hon_trung_so_hieu():
+    kho = KHO + [{"ref": "5", "code": "A-05", "name": "Dầu thuỷ lực AW32", "unit": "can"}]
+    kq = khop_hang([{"index": 0, "code": "", "name": "Dầu thủy lực AW 32 can 18L", "unit": "can"}], kho, "mua")[0]
+    diem = {u["ref"]: u["score"] for u in kq["candidates"]}
+    assert kq["candidates"][0]["ref"] == "5" and diem.get("1", 0) < diem["5"]
+
+
+def test_ung_vien_khac_don_vi_duoc_danh_dau():
+    kq = mot("mua", ten="Mỡ bò EP-2", dv="kg")
+    assert kq["status"] == "none" and kq["candidates"][0]["ref"] == "2" and kq["candidates"][0]["unit_differs"] is True
+
+
+def test_hai_ung_vien_bang_diem_thi_noi_can_xem_ky():
+    kq = mot("mua", ma="X", ten="Lọc dầu động cơ", dv="cái")
+    assert [u["ref"] for u in kq["candidates"]] == ["3", "4"]
+    assert "gần bằng nhau" in kq["reason"]
+
+
+def test_ten_la_hoan_toan_khong_co_ung_vien():
+    kq = mot("mua", ten="Lốp xe tải 11R22.5", dv="cái")
+    assert kq["candidates"] == [] and "gần giống" not in kq["reason"]
+
+
+def test_mot_tu_chung_khong_du_thanh_ung_vien():
+    # "Dầu" một mình gần với mọi thứ có chữ dầu: không gợi ý gì
+    assert mot("mua", ten="Dầu", dv="can")["candidates"] == []
+
+
+def test_khop_chinh_xac_khong_co_truong_candidates():
+    assert "candidates" not in mot("mua", "A-01", "Dầu thuỷ lực AW46", "can")
+
+
+def test_ung_vien_tat_dinh_va_khong_lo_doi_tuong_dung_chung():
+    dong = [{"index": i, "code": "", "name": "Dau thuy luc AW46 loai moi", "unit": "can"} for i in range(3)]
+    a, b = khop_hang(dong, KHO, "mua"), khop_hang(dong, KHO, "mua")
+    assert a == b
+    a[0]["candidates"][0]["score"] = -1
+    assert a[1]["candidates"][0]["score"] != -1
+
+
+def test_danh_muc_lon_ten_gan_giong_van_nhanh():
+    import time
+
+    kho = [{"ref": str(i), "code": f"M{i}", "name": f"Dầu nhớt loại {i} thùng 18 lít", "unit": "thùng"} for i in range(20000)]
+    dong = [{"index": i, "code": "", "name": f"Dau nhot loai {i} 18L", "unit": "thùng"} for i in range(500)]
+    dau = time.perf_counter()
+    kq = khop_hang(dong, kho, "mua")
+    assert all(m["status"] == "none" for m in kq)
+    assert time.perf_counter() - dau < 10

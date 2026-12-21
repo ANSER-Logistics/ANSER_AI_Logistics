@@ -17,6 +17,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.core.config import Config
+from src.core.khop_ten_hang import (  # noqa: F401  (nhập lại cho chỗ gọi cũ)
+    TuKhoa,
+    _tach,
+    _trong_so,
+    diem_khop_hang,
+)
 from src.core.utils import bo_dau, hom_nay_vn, loai_loi
 
 logger = logging.getLogger(__name__)
@@ -276,62 +282,10 @@ TOI_DA_HANG_TRA = 20
 TOI_DA_HANG_DOC = 5000     # trần số hàng đọc để so khớp trong mã; vượt thì lùi về LIKE theo cụm từ khoá
 
 
-@dataclass(frozen=True)
-class TuKhoa:
-    """Từ khoá tìm hàng của một câu: `co_so` là các từ (không dấu), `noi` là mã nối từ cặp chữ-ngắn + số liền kề ("aw 68" -> aw68 = (aw, 68))."""
-
-    co_so: frozenset
-    noi: dict
-
-    def __bool__(self) -> bool:
-        return bool(self.co_so)
-
-    def hien_thi(self) -> frozenset:
-        return self.co_so | frozenset(self.noi)
-
-
-def _tach(chuoi, bo: frozenset = frozenset()):
-    """(từ dài từ 2 ký tự, các mã nối) của `chuoi` không dấu. Chỉ nối hai từ liền kề, và không nối khi một trong hai là từ thừa ở `bo`."""
-    tu = re.findall(r"[a-z0-9]+", bo_dau(chuoi))
-    noi = {}
-    for a, b in zip(tu, tu[1:]):
-        if a in bo or b in bo:
-            continue
-        if (a.isalpha() and len(a) <= 3 and b.isdigit()) or (a.isdigit() and b.isalpha() and len(b) <= 3):
-            noi[a + b] = (a, b)
-    return {t for t in tu if len(t) >= 2}, noi
-
-
 def tu_khoa_tim_hang(cau: str) -> TuKhoa:
     """Từ khoá tìm hàng trong câu hỏi (không dấu, đã bỏ từ hỏi và từ chức năng). Rỗng (`bool` False) = câu không nhắc mặt hàng nào."""
     tu, noi = _tach(cau, _TU_BO_TIM_HANG)
     return TuKhoa(frozenset(t for t in tu if t not in _TU_BO_TIM_HANG), noi)
-
-
-def _trong_so(t: str) -> float:
-    """Mã hàng và số hiệu (15w40, aw68, cf4) nói nhiều hơn từ thường: khớp "cf4" đáng giá hơn khớp "dau"."""
-    return 1.0 + (1.5 if any(c.isdigit() for c in t) else 0.0) + (0.5 if len(t) >= 5 else 0.0)
-
-
-def diem_khop_hang(tu_khoa: TuKhoa, ten_hang: str) -> float:
-    """
-    Độ phủ của từ khoá lên tên hàng, trong [0, 1]: tổng trọng số từ khoá khớp / tổng trọng số mọi từ khoá.
-
-    Một từ khoá khớp khi bằng một từ của tên, hoặc (từ dài từ 3 ký tự) là tiền tố của một từ trong tên. Mã nối khớp thì cả hai phần của nó
-    được tính là khớp ("aw 68" khớp "AW68"), nhưng mã nối KHÔNG khớp thì không bị trừ điểm: nó chỉ để cứu, không để phạt.
-    """
-    if not tu_khoa:
-        return 0.0
-    tu_ten, noi_ten = _tach(ten_hang)
-    ten = tu_ten | set(noi_ten)
-    khop = {
-        t for t in tu_khoa.co_so
-        if t in ten or (len(t) >= 3 and any(n.startswith(t) for n in ten))
-    }
-    for ma, (a, b) in tu_khoa.noi.items():
-        if ma in ten:
-            khop |= {x for x in (a, b) if x in tu_khoa.co_so}
-    return sum(_trong_so(t) for t in khop) / sum(_trong_so(t) for t in tu_khoa.co_so)
 
 
 # =====================================================================
