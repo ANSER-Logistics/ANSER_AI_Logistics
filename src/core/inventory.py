@@ -187,6 +187,27 @@ def _don_gia_quy_doi(line: InventoryLine) -> tuple[Optional[float], str]:
     return None, ""
 
 
+def _check_qty_rounded_zero(line: InventoryLine) -> list[dict[str, Any]]:
+    """
+    Số lượng 0 nhưng giá trị KHÁC 0 ở cùng một cột: dấu hiệu cột số lượng đã bị làm tròn về 0 (Brain#202).
+
+    Hàng bán theo lít hay kg lẻ (0,4 lít) xuất ra Excel với định dạng số nguyên thì ô hiện 0 hoặc bị lưu 0, còn cột giá trị vẫn giữ số thật. Bộ đọc thấy
+    "hết hàng" trong khi giá trị còn đó, và mọi phép tính đơn giá, tồn chậm, hàng chết sau đó lệch theo mà không báo. Chỉ CẢNH BÁO (mức trung bình), không
+    sửa số: cũng có khi đó là bút toán điều chỉnh giá trị không kèm số lượng, kế toán biết. `None` ở cột giá trị là chưa biết, không xét (R1).
+    Chỉ xét NHẬP và XUẤT: tồn đầu, tồn cuối đã có `_check_value_sign`, thêm phát hiện thứ hai cho cùng một ô là hai định nghĩa (R4).
+    """
+    cot = (("nhập trong kỳ", line.in_qty, line.in_value), ("xuất trong kỳ", line.out_qty, line.out_value))
+    nghi = [(ten, qty, gia_tri) for ten, qty, gia_tri in cot if abs(qty) <= _QTY_TOL and gia_tri is not None and abs(gia_tri) > _VALUE_TOL]
+    if not nghi:
+        return []
+    return [_finding(
+        "quantity_rounded_to_zero", "trung bình", line,
+        "Số lượng bằng 0 nhưng giá trị khác 0: có thể cột số lượng đã bị làm tròn về 0",
+        {"các_cột": [{"cột": ten, "số_lượng": qty, "giá_trị": round(gia_tri)} for ten, qty, gia_tri in nghi]},
+        "Mở tệp gốc: nếu hàng tính theo lít hoặc kg lẻ thì xuất lại với số lượng có phần thập phân; nếu là bút toán điều chỉnh giá trị thì bỏ qua cảnh báo này.",
+    )]
+
+
 def _check_negative(line: InventoryLine) -> list[dict[str, Any]]:
     """
     Tồn cuối âm = đã xuất nhiều hơn số thực có. Luôn là lỗi thật.
@@ -257,7 +278,8 @@ def _check_value_sign(line: InventoryLine) -> list[dict[str, Any]]:
                 f"Tồn {label} hết hàng nhưng vẫn còn giá trị",
                 {"số_lượng": qty, "giá_trị": val},
                 "Giá trị treo lại trên mã đã hết hàng — thường do phiếu xuất "
-                "thiếu giá vốn. Đối chiếu sổ chi tiết.",
+                "thiếu giá vốn; hàng tính theo lít hoặc kg lẻ thì cũng có thể số lượng đã bị "
+                "làm tròn về 0 khi xuất tệp. Đối chiếu sổ chi tiết.",
                 money_impact=abs(val),
             ))
     return out
@@ -359,6 +381,9 @@ def _check_dead_and_slow(line: InventoryLine, period_days: int) -> list[dict[str
         return out
 
     if line.out_qty <= _QTY_TOL and period_days >= _DEAD_MIN_DAYS:
+        # Có giá trị xuất mà số lượng 0 thì chưa biết có xuất hay không: `quantity_rounded_to_zero` đã báo, đừng đồng thời gọi là hàng chết.
+        if line.out_value is not None and abs(line.out_value) > _VALUE_TOL:
+            return out
         out.append(_finding(
             "dead_stock", "trung bình", line,
             f"Không xuất đơn vị nào trong {period_days} ngày",
@@ -497,6 +522,7 @@ def audit_inventory(
     for line in lines:
         findings += _check_balance(line)
         findings += _check_negative(line)
+        findings += _check_qty_rounded_zero(line)
         findings += _check_value_sign(line)
         findings += _check_cost_drift(line)
         findings += _check_dead_and_slow(line, period_days)
