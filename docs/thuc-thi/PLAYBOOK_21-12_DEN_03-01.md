@@ -2,22 +2,22 @@
 
 > Bản đề xuất để chủ dự án duyệt. Soạn 21/12/2026 theo cách làm của dự án PE (Pilot 2W Execution Playbook v2 và Kế hoạch 2 tuần pilot PE), áp vào ANSER Brain và chỗ nối với Body.
 > Luật gốc vẫn là [AGENTS.md](../../AGENTS.md) (R1 đến R5, §5, §6.0, §7). Chỗ nào file này nói khác AGENTS.md thì AGENTS.md thắng.
-> **Sửa 21/12, lượt hai:** ưu tiên mới là pilot Hoàng Phát, xem §0 trước. **Lượt một:** ưu tiên mở và duyệt PR cho các thành viên Brain; chỉ giao việc cho người bên Brain. Đội Body do Sĩ và Dương Sơn quản lý; mọi yêu cầu mở rộng, tích hợp hay nhờ việc gửi sang đội đó đều bằng issue theo mẫu "Việc cần làm" của Thế Minh (§3b). Đây cũng là Sprint 01 "Project Audit & Pilot Readiness" trong khung quản trị chủ dự án đề xuất (§4b).
+> **Sửa 21/12, lượt hai:** ưu tiên mới là pilot của khách đầu tiên, xem §0 trước. **Lượt một:** ưu tiên mở và duyệt PR cho các thành viên Brain; chỉ giao việc cho người bên Brain. Đội Body do Sĩ và Dương Sơn quản lý; mọi yêu cầu mở rộng, tích hợp hay nhờ việc gửi sang đội đó đều bằng issue theo mẫu "Việc cần làm" của Thế Minh (§3b). Đây cũng là Sprint 01 "Project Audit & Pilot Readiness" trong khung quản trị chủ dự án đề xuất (§4b).
 > Quy ước nhãn như PE: **ĐÃ ĐO** là số đọc từ GitHub hay chạy lệnh ngày 21/12; **ƯỚC LƯỢNG** là con số agent đoán; **ĐỀ XUẤT** là việc chờ chủ dự án chốt.
 
-## 0. Hướng mới 21/12: chuẩn bị pilot Hoàng Phát (thay thứ tự ưu tiên ở §4)
+## 0. Hướng mới 21/12: chuẩn bị pilot của khách đầu tiên (thay thứ tự ưu tiên ở §4)
 
-> Chủ dự án chốt 21/12: khách đầu tiên là **Hoàng Phát**, đã sẵn sàng thử. Mục tiêu sprint không còn là "nâng điểm Brain" mà là **Hoàng Phát dùng được và muốn dùng tiếp sau pilot**. Bảng điểm và hai buổi GPU vẫn chạy, nhưng chỉ phần phục vụ pilot.
+> Chủ dự án chốt 21/12: khách đầu tiên (gọi là **khách pilot**) đã sẵn sàng thử. Mục tiêu sprint không còn là "nâng điểm Brain" mà là **khách pilot dùng được và muốn dùng tiếp sau pilot**. Bảng điểm và hai buổi GPU vẫn chạy, nhưng chỉ phần phục vụ pilot.
 
 ### 0.1 Thứ tự làm việc
 
 1. **Khôi phục trạng thái và gộp PR tồn đọng** (P0-01, P0-02). Đã gộp #322 ngày 21/12.
-2. **Luồng nghiệp vụ Hoàng Phát** (bảng 0.2). Phần lớn tầng tính toán tất định Brain **đã có**; chỗ thiếu nằm ở màn hình Body và ở việc chưa chạy hết một vòng trên dữ liệu thật.
+2. **Luồng nghiệp vụ khách pilot** (bảng 0.2). Phần lớn tầng tính toán tất định Brain **đã có**; chỗ thiếu nằm ở màn hình Body và ở việc chưa chạy hết một vòng trên dữ liệu thật.
 3. **Toàn vẹn và bảo mật dữ liệu**: #367 (cô lập khách), không trùng giao dịch khi tải lại, mọi ghi sổ có dấu vết.
 4. **Kiểm thử đầu cuối** trên dữ liệu tổng hợp trong CI; dữ liệu thật chỉ trên pod RunPod Secure sau khi thoả thuận xử lý dữ liệu được ký (R2).
 5. **RAG nâng cao: khoảng 5% sức sprint.** Không đưa LangGraph, Airflow, Langfuse vào chỉ vì một bài viết. Tiền, thuế, tồn kho luôn tính bằng mã tất định, không bằng LLM (R1).
 
-### 0.2 Luồng P0 của Hoàng Phát, đối chiếu với mã hiện có (ĐÃ ĐO 21/12 bằng đọc `src/`)
+### 0.2 Luồng P0 của khách pilot, đối chiếu với mã hiện có (ĐÃ ĐO 21/12 bằng đọc `src/`)
 
 | Nhu cầu | Brain đã có | Còn thiếu | Bên làm |
 |---|---|---|---|
@@ -51,7 +51,7 @@ Bộ đo và phiếu nhãn của nhánh VLM (`offline_training/vlm_hoadon.py`, `
 
 Nguồn: [`docs/pilot/DE_XUAT_VIEC_EDGE_AI_CHO_PHUONG.md`](https://github.com/ANSER-Logistics/anser-brain-docs/blob/main/docs/pilot/DE_XUAT_VIEC_EDGE_AI_CHO_PHUONG.md) ở repo tài liệu. Tóm tắt và đề xuất cho sprint này:
 
-- **Không đưa vào P0 của pilot Hoàng Phát.** Luồng P0 (§0.2) không cần Edge AI; khách chưa nói có camera hay nhật ký dầu.
+- **Không đưa vào P0 của pilot.** Luồng P0 (§0.2) không cần Edge AI; khách chưa nói có camera hay nhật ký dầu.
 - **Edge AI hợp với R2 và R3:** suy luận tại máy khách thì dữ liệu không rời khách, không tốn giờ GPU thuê. Đổi lại là ai cài và ai sửa thiết bị ở chỗ khách.
 - **Việc ứng viên, theo mức khớp:** (A) đọc biển số ở cổng kho để đo giờ xe chờ, đối chiếu phí lưu ca; (B) phát hiện bất thường tiêu hao nhiên liệu từ nhật ký dầu, chỉ cảnh báo kèm bằng chứng (R1). Cả hai cần khách trả lời trước: có camera ở cổng không, có nhật ký dầu và quãng đường không.
 - **World Model:** chưa đặt làm mục tiêu. Bước thực tế gần nhất là mô phỏng sự kiện rời rạc (SimPy) một kho hay một tuyến, dựng từ số đo thời gian thật; đó là mã tất định, hợp R1, và chỉ có nghĩa khi đã có số đo từ chế độ bóng.
@@ -298,7 +298,7 @@ Ba quy tắc thất bại lấy từ PE: không tự thử lại một thẻ qu�
 7. Sheet "Việc cần làm V2" lưu trữ hay chuyển các mục còn đúng thành issue Body.
 8. Playbook này ở repo mã (thư mục `docs/thuc-thi/`) hay chuyển sang `anser-brain-docs`.
 9. Dương Sơn có còn nhận việc Brain không (đang giữ #325, #273, #274, #225, #218, #210, #369). Nếu không, các issue đó chuyển cho ai bên Brain.
-10. ~~Đọc hoá đơn Hoàng Phát: A hay B~~ Đã chốt A ngày 21/12 (§0.4).
+10. ~~Đọc hoá đơn khách pilot: A hay B~~ Đã chốt A ngày 21/12 (§0.4).
 
 ## 12. Rủi ro và cách giảm
 
