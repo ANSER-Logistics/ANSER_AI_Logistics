@@ -21,7 +21,7 @@
 
 | Nhu cầu | Brain đã có | Còn thiếu | Bên làm |
 |---|---|---|---|
-| Đọc hoá đơn đầu vào | `/tools/einvoice-import` đọc XML hoá đơn điện tử, kiểm số học (`hoa_don_dien_tu.py`) | **Chưa chốt**: PDF có cần OCR/VLM không (xem 0.4) | Brain |
+| Đọc hoá đơn đầu vào | `/tools/einvoice-import` đọc XML hoá đơn điện tử, kiểm số học (`hoa_don_dien_tu.py`) | Bóc chữ từ PDF có sẵn chữ; chạy trên tám tệp HDN ở chế độ bóng. **Không** làm OCR/VLM (chốt 21/12, §0.4) | Brain |
 | Đối chiếu hoá đơn với tồn kho | `/tools/inventory-audit`, `/tools/period-diff` | Chạy một vòng trên hai tệp tồn kho mẫu; nối vào màn hình Body | Brain + issue Body |
 | Phát hiện sai mã hàng | `/tools/einvoice-match`: chỉ khớp chính xác, không chắc thì để người chọn | Gợi ý gần đúng (fuzzy) có điểm tin cậy, người vẫn duyệt | Brain |
 | Hoá đơn trùng | `khoa_hoa_don()` tạo khoá nghiệp vụ cho hoá đơn | Test "tải lại cùng tệp thì không tạo giao dịch mới" ở cả Brain và Body | Brain + issue Body |
@@ -41,14 +41,22 @@ Việc của Body đi bằng issue mẫu "Việc cần làm" (§3b), không mở
 | 3. Có hỗ trợ | Khách dùng, đội ngồi cạnh | Thật | Khách tự làm hết luồng P0 trong UAT |
 | 4. Vận hành có kiểm soát | Khách tự dùng | Thật | Theo dõi tuần, có đường lùi |
 
-### 0.4 Mâu thuẫn cần chủ dự án chốt lại: đọc hoá đơn bằng VLM
+### 0.4 Đọc hoá đơn: chọn A (chủ dự án chốt 21/12)
 
-Bản định hướng 21/12 xếp "đọc hoá đơn tự động: XML, OCR, VLM" vào P0. Ngày 12/12 chủ dự án đã quyết **bỏ VLM** vì khách nói dữ liệu đã số hoá; PR VLM #328 đang tạm dừng. Playbook **không tự chọn**. Hai cách hiểu:
+Bản định hướng 21/12 xếp "XML, OCR, VLM" vào P0; ngày 12/12 chủ dự án đã bỏ VLM. Chốt lại 21/12: **A**. Khách làm việc gần như toàn bộ trên hoá đơn điện tử và nói đọc hoá đơn giấy là không cần, nên P0 chỉ gồm **đọc XML và bóc chữ PDF có sẵn chữ**. OCR và VLM ra khỏi sprint; PR VLM #328 giữ trạng thái dừng, không gộp, không đóng. Không tốn giờ GPU cho phần này.
 
-- **A.** Hoá đơn của Hoàng Phát là XML hoặc PDF có lớp chữ: P0 chỉ gồm XML và bóc chữ PDF, VLM để tháng 1. Rẻ hơn, không tốn giờ GPU.
-- **B.** Có hoá đơn scan (ảnh): cần OCR/VLM trong P0, mở lại #328, cộng giờ GPU vào trần R3.
+Bộ đo và phiếu nhãn của nhánh VLM (`offline_training/vlm_hoadon.py`, `make_vlm_invoice_eval.py`) giữ lại để đo bộ đọc XML.
 
-Cách nhanh nhất để chốt mà không gửi dữ liệu khách cho AI: một người bên ANSER mở tám tệp HDN, ghi mỗi tệp là "có chữ chọn được" hay "ảnh scan". Agent **không mở** tám tệp đó (R2).
+### 0.4b Hướng thay cho VLM: Edge AI, World Model (ĐỀ XUẤT, chưa duyệt)
+
+Nguồn: [`docs/pilot/DE_XUAT_VIEC_EDGE_AI_CHO_PHUONG.md`](https://github.com/ANSER-Logistics/anser-brain-docs/blob/main/docs/pilot/DE_XUAT_VIEC_EDGE_AI_CHO_PHUONG.md) ở repo tài liệu. Tóm tắt và đề xuất cho sprint này:
+
+- **Không đưa vào P0 của pilot Hoàng Phát.** Luồng P0 (§0.2) không cần Edge AI; khách chưa nói có camera hay nhật ký dầu.
+- **Edge AI hợp với R2 và R3:** suy luận tại máy khách thì dữ liệu không rời khách, không tốn giờ GPU thuê. Đổi lại là ai cài và ai sửa thiết bị ở chỗ khách.
+- **Việc ứng viên, theo mức khớp:** (A) đọc biển số ở cổng kho để đo giờ xe chờ, đối chiếu phí lưu ca; (B) phát hiện bất thường tiêu hao nhiên liệu từ nhật ký dầu, chỉ cảnh báo kèm bằng chứng (R1). Cả hai cần khách trả lời trước: có camera ở cổng không, có nhật ký dầu và quãng đường không.
+- **World Model:** chưa đặt làm mục tiêu. Bước thực tế gần nhất là mô phỏng sự kiện rời rạc (SimPy) một kho hay một tuyến, dựng từ số đo thời gian thật; đó là mã tất định, hợp R1, và chỉ có nghĩa khi đã có số đo từ chế độ bóng.
+- **Trong sprint này (thuộc 5% nghiên cứu):** Phương làm lộ trình học hai tuần trên dữ liệu công khai, không mua thiết bị, không tốn giờ GPU: YOLO nhỏ, xuất ONNX, lượng tử hoá int8, bảng so độ chính xác, độ trễ, kích thước. Mua thiết bị thử (Raspberry Pi, Jetson) là quyết định của chủ dự án (R3).
+- **Hỏi khách cùng buổi shadow:** còn bao nhiêu hoá đơn giấy mỗi tháng; có camera ở cổng; có nhật ký dầu.
 
 ### 0.5 KPI: chỉ đề xuất ngưỡng sau khi đo baseline
 
@@ -64,7 +72,7 @@ Document Intelligence 25%, Reconciliation và tồn kho 25%, giao diện 15%, du
 - **Dương Sơn** vẫn nhận việc Brain (sắp tiếp quản một phần). Bảy issue Brain đang giữ không chuyển.
 - **Ruleset cho `master` của Body**: Sĩ quyết.
 - **Body #84 và #96** (cùng làm Body#66, xác thực webhook n8n): đề xuất giữ **#84**, lý do ở báo cáo trong luồng; chưa đóng PR nào.
-- **PR VLM #328**: tạm dừng tới khi 0.4 được chốt.
+- **PR VLM #328**: giữ dừng theo quyết định A (§0.4).
 
 ## 1. Tóm tắt trong một đoạn
 
@@ -278,7 +286,7 @@ Ba quy tắc thất bại lấy từ PE: không tự thử lại một thẻ qu�
 
 ## 11. Quyết định chỉ chủ dự án đưa ra
 
-**Đã chốt 21/12:** mục 2 (agent gộp #322, đã gộp), mục 4 (#367 giao Thành và Phương, agent viết mã sẵn), mục 9 (Dương Sơn vẫn nhận việc Brain). Ruleset Body `master` để Sĩ quyết. Còn mở: các mục dưới, cộng **mục 10** (VLM, §0.4).
+**Đã chốt 21/12:** mục 2 (agent gộp #322, đã gộp), mục 4 (#367 giao Thành và Phương, agent viết mã sẵn), mục 9 (Dương Sơn vẫn nhận việc Brain), mục 10 (chọn A: chỉ XML và PDF có chữ), gộp #368. Ruleset Body `master` để Sĩ quyết. Còn mở: các mục còn lại dưới đây, và §0.4b (Edge AI) nếu muốn làm.
 
 
 1. Duyệt phần cắt P0 ở §4 và việc dời ở bảng "Dời sang tháng 1".
@@ -290,7 +298,7 @@ Ba quy tắc thất bại lấy từ PE: không tự thử lại một thẻ qu�
 7. Sheet "Việc cần làm V2" lưu trữ hay chuyển các mục còn đúng thành issue Body.
 8. Playbook này ở repo mã (thư mục `docs/thuc-thi/`) hay chuyển sang `anser-brain-docs`.
 9. Dương Sơn có còn nhận việc Brain không (đang giữ #325, #273, #274, #225, #218, #210, #369). Nếu không, các issue đó chuyển cho ai bên Brain.
-10. Đọc hoá đơn Hoàng Phát: chỉ XML và PDF có chữ (A), hay cần OCR/VLM ngay trong P0 (B). Xem §0.4.
+10. ~~Đọc hoá đơn Hoàng Phát: A hay B~~ Đã chốt A ngày 21/12 (§0.4).
 
 ## 12. Rủi ro và cách giảm
 
