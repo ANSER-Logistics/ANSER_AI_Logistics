@@ -45,6 +45,7 @@ import copy
 import json
 import sys
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
@@ -54,7 +55,7 @@ from src.core.inventory_import import parse_inventory_table
 from src.core.partner_import import parse_partner_table
 from src.core.period_diff import doi_chieu_hai_lan_xuat
 from src.core.receivables import audit_partners
-from src.core.vat_catalog import audit_vat_catalog, parse_product_table
+from src.core.vat_catalog import HIEU_LUC_TU, audit_vat_catalog, parse_product_table
 
 GOC = Path(__file__).resolve().parent.parent
 DU_LIEU = GOC / "tests" / "du_lieu_eval"
@@ -90,7 +91,7 @@ def chay_doi_tac(kh: Luoi, ncc: Luoi, gia_von_ngay: float | None = None) -> list
 
 
 def chay_thue(luoi: Luoi) -> list[dict[str, Any]]:
-    return audit_vat_catalog(parse_product_table(luoi).products)["findings"]
+    return audit_vat_catalog(parse_product_table(luoi).products, date.fromisoformat(HIEU_LUC_TU))["findings"]
 
 
 def chay_hai_ky(cu: Luoi, moi: Luoi) -> list[dict[str, Any]]:

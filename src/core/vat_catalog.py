@@ -33,6 +33,7 @@ người có thẩm quyền kiểm lại, và mọi phát hiện đều nhắc p
 
 from __future__ import annotations
 
+import datetime as _dt
 import re
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -66,6 +67,11 @@ def canh_bao_khong_tien_mat(tong_gom_thue: Optional[float], ngay: Optional[str],
             "được trừ; nhiều lần mua của cùng người bán trong một ngày được cộng dồn.")
 
 
+def bang_tra_con_hieu_luc(ngay: _dt.date) -> bool:
+    """MỘT nơi quyết bảng tra thuế suất (mức 8%) còn dùng được cho `ngay` hay không (R4). Hạn tính hết ngày `HIEU_LUC_DEN`."""
+    return ngay <= _dt.date.fromisoformat(HIEU_LUC_DEN)
+
+
 def kiem_hieu_luc_giam_thue(ngay_hoa_don: Optional[str], co_dong_giam: bool) -> tuple[Optional[str], list[str]]:
     """
     Mức 8% chỉ áp cho hoá đơn LẬP trong [HIEU_LUC_TU, HIEU_LUC_DEN]. Trả `(lỗi, cảnh báo)`.
@@ -83,11 +89,10 @@ def kiem_hieu_luc_giam_thue(ngay_hoa_don: Optional[str], co_dong_giam: bool) -> 
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ngay_hoa_don):
         return "invoice_date phải dạng YYYY-MM-DD", []
     try:
-        import datetime as _dt
-        _dt.date.fromisoformat(ngay_hoa_don)
+        ngay = _dt.date.fromisoformat(ngay_hoa_don)
     except ValueError:
         return f"invoice_date không phải ngày hợp lệ: {ngay_hoa_don}", []
-    if co_dong_giam and ngay_hoa_don > HIEU_LUC_DEN:
+    if co_dong_giam and not bang_tra_con_hieu_luc(ngay):
         return (f"mức thuế 8% chỉ áp cho hoá đơn lập đến {HIEU_LUC_DEN} ({CAN_CU_CHUNG}); "
                 f"hoá đơn lập ngày {ngay_hoa_don} phải tính mức 10%"), []
     if co_dong_giam and ngay_hoa_don < HIEU_LUC_TU:
@@ -231,7 +236,7 @@ def phan_loai_thue_suat(ten: str, nhom: str = "") -> KetLuanThue:
 # Soi cả danh mục
 # ---------------------------------------------------------------------------
 
-def audit_vat_catalog(san_pham: list[SanPham]) -> dict[str, Any]:
+def audit_vat_catalog(san_pham: list[SanPham], ngay: _dt.date) -> dict[str, Any]:
     """
     Đối chiếu cờ thuế trong MISA với bảng tra.
 
@@ -241,11 +246,16 @@ def audit_vat_catalog(san_pham: list[SanPham]) -> dict[str, Any]:
       trên 161 dòng thì không ai đọc
     * mã chưa gắn cờ mà tra được  — kèm đề xuất và căn cứ
     * mã tra không ra             — nói thẳng là cần người xác nhận
+
+    `ngay` = ngày soát, BẮT BUỘC: quên truyền thì không có cách nào biết bảng tra còn đúng không. Sau `HIEU_LUC_DEN` bảng tra
+    không còn đúng với bất kỳ mã nào, nên không đề xuất 8% hay 10%.
     """
     fs: list[dict[str, Any]] = []
     bo_qua = [p for p in san_pham if _KHONG_PHAI_HANG_HOA.match(bo_dau(p.name))]
     san_pham = [p for p in san_pham if p not in bo_qua]
     chua_co = [p for p in san_pham if p.chua_gan_co()]
+    if not bang_tra_con_hieu_luc(ngay):
+        return _het_hieu_luc(len(san_pham), len(chua_co), ngay)
     dem = {DUOC_GIAM: 0, KHONG_GIAM: 0, CHUA_XAC_DINH: 0}
     can_nguoi: list[SanPham] = []
     de_xuat_8: list[SanPham] = []
@@ -329,6 +339,30 @@ def audit_vat_catalog(san_pham: list[SanPham]) -> dict[str, Any]:
             "căn_cứ": CAN_CU_CHUNG,
             "lưu_ý": "Kết luận của bảng tra là ĐỀ XUẤT. Người chịu trách nhiệm "
                      "về thuế suất trên hoá đơn vẫn là kế toán của doanh nghiệp.",
+        },
+    }
+
+
+def _het_hieu_luc(so_ma: int, chua_gan_co: int, ngay: _dt.date) -> dict[str, Any]:
+    """Cùng hình dạng với kết quả soát (Body đòi đủ khoá); mọi mã nằm ở "không tra được" vì không còn bảng nào để tra."""
+    return {
+        "findings": [finding(
+            "vat_table_expired", "cao",
+            "Bảng tra thuế suất đã hết hiệu lực, chưa đối chiếu được mã nào",
+            {"bảng_tra_đến": HIEU_LUC_DEN, "ngày_soát": ngay.isoformat(), "số_mã": so_ma, "căn_cứ": CAN_CU_CHUNG},
+            f"Mức giảm 2% theo {CAN_CU_CHUNG} áp đến hết {HIEU_LUC_DEN}. Kế toán kiểm có nghị quyết gia hạn không "
+            "trước khi xuất hoá đơn tiếp; phần mềm cần cập nhật bảng tra rồi mới soát lại được.",
+        )],
+        "summary": {
+            "số_mã": so_ma,
+            "chưa_gắn_cờ": chua_gan_co,
+            "tra_ra_8%": 0,
+            "tra_ra_10%": 0,
+            "không_tra_được": so_ma,
+            "hiệu_lực_từ": HIEU_LUC_TU,
+            "hiệu_lực_đến": HIEU_LUC_DEN,
+            "căn_cứ": CAN_CU_CHUNG,
+            "lưu_ý": "Bảng tra đã hết hiệu lực: không dùng kết quả này để chọn thuế suất.",
         },
     }
 

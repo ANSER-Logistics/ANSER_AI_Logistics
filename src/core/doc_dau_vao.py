@@ -44,10 +44,18 @@ import json
 import logging
 import re
 import unicodedata
+from datetime import date
 from typing import Any, TypeGuard
 
 from src.core.so_bang_chu import so_bang_chu
-from src.core.vat_catalog import DUOC_GIAM, KHONG_GIAM, phan_loai_thue_suat
+from src.core.utils import hom_nay_vn
+from src.core.vat_catalog import (
+    DUOC_GIAM,
+    HIEU_LUC_DEN,
+    KHONG_GIAM,
+    bang_tra_con_hieu_luc,
+    phan_loai_thue_suat,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -525,6 +533,17 @@ def cau_hoi_thue_suat(duoc_giam: list[tuple[str, str]]) -> str:
         "có kế toán soát: tính 8% sai thì bị truy thu cộng tiền chậm nộp, tính 10% thừa thì chỉ "
         "phải điều chỉnh hoá đơn."
     )
+def cau_hoi_bang_het_han(ngay: date, co_ngay_lap: bool) -> str:
+    """Bảng tra thuế suất chỉ đúng đến `HIEU_LUC_DEN`: không đề xuất 8% cho hoá đơn ngoài hạn, cũng không tự chọn thay người dùng."""
+    goc = f"lập ngày {ngay.strftime('%d/%m/%Y')}" if co_ngay_lap else f"(chưa ghi ngày lập, tôi lấy hôm nay {ngay.strftime('%d/%m/%Y')})"
+    return (
+        f"Bảng tra thuế suất của hệ thống chỉ có hiệu lực đến hết {date.fromisoformat(HIEU_LUC_DEN).strftime('%d/%m/%Y')}, "
+        f"còn hoá đơn này {goc}, nên tôi không dùng nó để gợi ý mức 8%. "
+        "Bạn cho tôi biết ngày lập hoá đơn (nếu lập đến hết ngày đó thì mức 8% vẫn áp được), hoặc trả lời \"10%\" "
+        "để tôi tính theo mức 10%. Mức thuế áp từ ngày đó kế toán cần xác nhận."
+    )
+
+
 _SO_DEM_CHU = {"một": 1, "hai": 2, "ba": 3, "bốn": 4, "năm": 5, "sáu": 6, "bảy": 7, "tám": 8,
                "chín": 9, "mười": 10, "mốt": 1}
 _SO_TRONG_CAU = re.compile(r"\d+(?:[.,]\d+)*")
@@ -624,7 +643,7 @@ def so_luong_khong_co_trong_cau(cau: str, args: dict, bo_qua: tuple[str, ...] = 
 
 
 def chot_dau_vao(
-    ten: str, args: dict, cau: str, history: list[dict] | None = None
+    ten: str, args: dict, cau: str, history: list[dict] | None = None, hom_nay: date | None = None
 ) -> tuple[dict, str | None, str]:
     """
     MỘT chỗ duy nhất quyết định đầu vào tool lấy từ câu người dùng — `chat.py`
@@ -638,6 +657,7 @@ def chot_dau_vao(
       "bia"            tham số có số tiền không có trong câu
       "so_luong"       vat: `qty` model điền không có trong câu
       "thue_suat"      vat: bảng tra nói "được giảm" mà câu không nói 8% hay 10% -> hỏi người dùng
+      "bang_het_han"   vat: hoá đơn ngoài hạn của bảng tra (ngày lập, hoặc hôm nay khi câu không ghi) -> hỏi ngày lập hay 10%
       "thue"           vat: câu không nói giá đã gồm VAT hay chưa
     """
     args = dict(args or {})
@@ -720,8 +740,15 @@ def chot_dau_vao(
             return args, CAU_HOI_THUE, "thue"
         args = {**args, "prices_include_vat": co_so == "da_gom"}
         duoc_giam = hang_duoc_giam(args)
-        if duoc_giam and (noi_thue_suat(cau) or muc_da_chon) is None:
-            return args, cau_hoi_thue_suat(duoc_giam), "thue_suat"
+        muc = noi_thue_suat(cau) or muc_da_chon
+        if duoc_giam:
+            co_ngay_lap = bool(args.get("invoice_date"))
+            ngay = date.fromisoformat(args["invoice_date"]) if co_ngay_lap else (hom_nay or hom_nay_vn())
+            # Chọn "10%" thì không còn gì để hỏi. Chọn "8%" kèm ngày lập ngoài hạn thì để `/tools/vat` từ chối, nó nêu căn cứ.
+            if not bang_tra_con_hieu_luc(ngay) and muc != "10" and not (muc == "8" and co_ngay_lap):
+                return args, cau_hoi_bang_het_han(ngay, co_ngay_lap), "bang_het_han"
+            if muc is None:
+                return args, cau_hoi_thue_suat(duoc_giam), "thue_suat"
     return args, None, "ok"
 
 
