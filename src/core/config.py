@@ -96,8 +96,8 @@ def kb_reranker_max_length() -> int:
     `KB_RERANKER_MAX_LENGTH`: số token tối đa mỗi cặp (câu hỏi, đoạn) đưa vào reranker. 0 hoặc để trống = mặc định của model (8.192): hành vi như cũ.
 
     Đo 24/11/2026 (#214, Thành, Colab L4, CPU): đặt 384 hạ p95 của `search()` từ 12,7 xuống 7,3 giây và 20/20 câu hỏi trả về ĐÚNG tập đoạn như cũ (chỉ 3,4% cặp
-    dài hơn 512 token, nhưng các cặp dài kéo p95 lên). 20 câu trên 6 văn bản luật; recall/MRR chưa đo (#34), nên mặc định vẫn là 0. Giá trị hỏng thì lỗi to,
-    như `FUEL_PRICE_*`: cấu hình tối ưu sai không được chạy lặng lẽ.
+    dài hơn 512 token, nhưng các cặp dài kéo p95 lên). 20 câu trên 6 văn bản luật. Đo 22/12/2026 trên bộ đề 107 câu của #255: Recall và MRR ở 384 không thấp hơn
+    khi không cắt, nên `deploy/.env.example` đặt 384; mặc định trong mã vẫn là 0. Giá trị hỏng thì lỗi to, như `FUEL_PRICE_*`: cấu hình tối ưu sai không được chạy lặng lẽ.
     """
     tho = os.getenv("KB_RERANKER_MAX_LENGTH", "").strip()
     if not tho:
