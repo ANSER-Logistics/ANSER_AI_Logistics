@@ -484,8 +484,10 @@ _THUE_10 = re.compile(
     re.IGNORECASE,
 )
 # Hoá đơn dán vào ĐÃ GHI thuế suất dưới dạng khoá: {"vat_rate": 8}. Đó là người dùng đưa vào, không phải model tự điền (#261, ca T4).
-# Chỉ nhận khoá tên thuế đứng trong ngoặc kép, số nguyên 8 hoặc 10: chữ "vat" trơ trong câu đã có `_THUE_8`.
-_THUE_KHOA = re.compile(r"""["'](?:vat_rate|tax_rate|thue_suat|vat)["']\s*:\s*(8|10)(?:\.0+)?\s*%?(?![\d.])""", re.IGNORECASE)
+# Chỉ nhận khoá tên thuế đứng trong ngoặc kép, giá trị 8 hoặc 10 (số hay chuỗi "8%"): chữ "vat" trơ trong câu đã có `_THUE_8`.
+# Mức IN TRÊN hoá đơn khác mức NGƯỜI DÙNG CHỌN (review #363, 12/12 và 14/12): nó chỉ có giá trị ở lượt đang kiểm chính hoá đơn đó, và chỉ cho
+# hàng bảng tra xếp "được giảm". Không theo sang hoá đơn sau qua lịch sử, không biến hàng "chưa xác định" thành 8%.
+_THUE_KHOA = re.compile(r"""["'](?:vat_rate|tax_rate|thue_suat|vat)["']\s*:\s*["']?\s*(8|10)(?:\.0+)?\s*%?\s*["']?(?![\d.])""", re.IGNORECASE)
 # Cả một dòng chỉ là câu trả lời ngắn: "8%", "giảm 8%", "tính 10%", "thuế suất 8".
 _TRA_LOI_NGAN = re.compile(
     r"\s*(?:(?:thuế\s*suất|thue\s*suat|vat|tính|tinh|áp|ap|theo|giảm|giam|là|la)\s*)*(8|10)\s*(?:%|phần\s*trăm)?\s*[.!]?\s*",
@@ -496,27 +498,54 @@ _TRA_LOI_NGAN = re.compile(
 MOC_HOI_THUE_SUAT = "áp thuế GTGT 8% hay 10%"
 
 
-def noi_thue_suat(cau: str) -> str | None:
-    """
-    "8" | "10" | None. None = câu không nói thuế suất, hoặc nói cả hai (mâu thuẫn): tầng trên hỏi lại.
-
-    Chỉ nhận "8%"/"10%" khi đứng cạnh chữ thuế/VAT/GTGT, hoặc khi CẢ MỘT DÒNG là câu trả lời ngắn:
-    "chiết khấu 10%" trong một hoá đơn không phải thuế suất.
-    """
-    q = unicodedata.normalize("NFC", cau or "")
+def _loi_noi_8_10(cau: str) -> tuple[bool, bool]:
+    """(có nói 8, có nói 10) trong LỜI người dùng: đã gỡ các cặp khoá-giá trị của hoá đơn dán vào."""
+    q = _THUE_KHOA.sub(" ", unicodedata.normalize("NFC", cau or ""))
     co8 = bool(_THUE_8.search(q))
     co10 = bool(_THUE_10.search(q))
-    for khoa in _THUE_KHOA.finditer(q):                  # `khoa`, không phải `m`: vòng dưới dùng `m` cho Match | None
-        co8 = co8 or khoa.group(1) == "8"
-        co10 = co10 or khoa.group(1) == "10"
     for dong in re.split(r"[\n;]", q):
         m = _TRA_LOI_NGAN.fullmatch(dong)
         if m:
             co8 = co8 or m.group(1) == "8"
             co10 = co10 or m.group(1) == "10"
+    return co8, co10
+
+
+def thue_suat_ghi_tren_hoa_don(cau: str) -> str | None:
+    """"8" | "10" theo khoá thuế của hoá đơn dán vào; None khi không ghi, hoặc ghi cả hai."""
+    muc = {m.group(1) for m in _THUE_KHOA.finditer(unicodedata.normalize("NFC", cau or ""))}
+    return muc.pop() if len(muc) == 1 else None
+
+
+def noi_thue_suat(cau: str) -> str | None:
+    """
+    "8" | "10" | None. None = câu không nói thuế suất, hoặc nói cả hai (mâu thuẫn): tầng trên hỏi lại.
+
+    Gộp lời người dùng và khoá thuế của hoá đơn trong CÙNG một câu. Chỉ nhận "8%"/"10%" khi đứng cạnh chữ thuế/VAT/GTGT, hoặc khi CẢ MỘT DÒNG
+    là câu trả lời ngắn: "chiết khấu 10%" trong một hoá đơn không phải thuế suất.
+    """
+    co8, co10 = _loi_noi_8_10(cau)
+    for khoa in _THUE_KHOA.finditer(unicodedata.normalize("NFC", cau or "")):   # `khoa`, không phải `m`: tên `m` đã dùng cho Match | None
+        co8 = co8 or khoa.group(1) == "8"
+        co10 = co10 or khoa.group(1) == "10"
     if co8 == co10:
         return None
     return "8" if co8 else "10"
+
+
+def muc_cho_dong(cau: str, duoc_giam: bool, muc_da_chon: str | None) -> str | None:
+    """
+    Mức áp cho MỘT dòng hàng không bị bảng tra ép 10%: lời người dùng ở lượt này, rồi (chỉ dòng "được giảm") mức in trên hoá đơn đang kiểm,
+    rồi lựa chọn ở lượt trước. None = chưa có gì để áp.
+    """
+    co8, co10 = _loi_noi_8_10(cau)
+    if co8 != co10:
+        return "8" if co8 else "10"
+    if duoc_giam and not (co8 or co10):
+        ghi = thue_suat_ghi_tren_hoa_don(cau)
+        if ghi:
+            return ghi
+    return muc_da_chon
 
 
 def hang_duoc_giam(args: dict) -> list[tuple[str, str]]:
@@ -564,9 +593,9 @@ def thue_suat_nguoi_dung_da_noi(history: list[dict] | None) -> str | None:
     """
     for m in reversed([m for m in (history or []) if isinstance(m, dict)][-12:]):
         if m.get("role") == "user":
-            muc = noi_thue_suat(str(m.get("content") or ""))
-            if muc is not None:
-                return muc
+            co8, co10 = _loi_noi_8_10(str(m.get("content") or ""))      # không đọc khoá của hoá đơn cũ (review #363)
+            if co8 != co10:
+                return "8" if co8 else "10"
     return None
 
 
@@ -580,7 +609,6 @@ def ap_thue_suat_tu_bang_tra(
     items = args.get("items")
     if not isinstance(items, list):
         return args, []
-    muc = noi_thue_suat(cau) or muc_da_chon
     doi: list[str] = []
     moi: list[Any] = []
     for it in items:
@@ -589,7 +617,9 @@ def ap_thue_suat_tu_bang_tra(
             continue
         it = dict(it)
         truoc = it.get("is_reduced_vat")
-        if phan_loai_thue_suat(str(it.get("name") or "")).ket_luan == KHONG_GIAM:
+        ket_luan = phan_loai_thue_suat(str(it.get("name") or "")).ket_luan
+        muc = muc_cho_dong(cau, ket_luan == DUOC_GIAM, muc_da_chon)
+        if ket_luan == KHONG_GIAM:
             it["is_reduced_vat"] = False                       # luật 1
         elif muc is not None:
             it["is_reduced_vat"] = muc == "8"                  # luật 2
@@ -746,7 +776,7 @@ def chot_dau_vao(
             return args, CAU_HOI_THUE, "thue"
         args = {**args, "prices_include_vat": co_so == "da_gom"}
         duoc_giam = hang_duoc_giam(args)
-        muc = noi_thue_suat(cau) or muc_da_chon
+        muc = muc_cho_dong(cau, True, muc_da_chon)
         if duoc_giam:
             co_ngay_lap = bool(args.get("invoice_date"))
             ngay = date.fromisoformat(args["invoice_date"]) if co_ngay_lap else (hom_nay or hom_nay_vn())
@@ -940,6 +970,8 @@ __all__ = [
     "cau_hoi_thue_suat",
     "hang_duoc_giam",
     "noi_thue_suat",
+    "muc_cho_dong",
+    "thue_suat_ghi_tren_hoa_don",
     "thue_suat_nguoi_dung_da_noi",
     "noi_tra_loi_hoi_thue",
     "so_tien_bi_bo_sot",
