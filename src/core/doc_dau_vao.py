@@ -382,6 +382,54 @@ def co_so_thue(cau: str) -> str | None:
     return "chua_gom" if chua else "da_gom"
 
 
+# Người dùng hay dán lại cả hoá đơn khi trả lời câu hỏi thuế. Ghép nguyên văn vào hoá đơn trước thì tiền hàng và thuế bị cộng đôi (#400).
+# Luật giữ cho an toàn: không sửa tin mới. Ở phần cũ CHỈ che các con số tiền bằng "…" cùng độ dài, khi tin mới chép lại y nguyên mọi dòng có
+# tiền. Chữ, ngày và vị trí của chúng giữ nguyên, nên ngày lập và mức thuế vẫn đọc như trước. Gõ lại bằng chữ khác thì giữ cách ghép cũ.
+# "thêm", "nữa" trên một dòng không có tiền nghĩa là người dùng đang cộng thêm khoản ("thêm một dòng:"); "thêm VAT", "thêm 10%" là nói về thuế.
+_CONG_THEM = re.compile(r"(?<!\w)(?:thêm|bổ sung|nữa)(?!\w)(?!\s*(?:vat|gtgt|thuế|\d+\s*%))")
+
+
+def _chuan_dong(dong: str) -> str:
+    """Dạng để so hai dòng: chữ thường, gộp khoảng trắng, bỏ gạch đầu dòng và dấu câu cuối."""
+    return " ".join(unicodedata.normalize("NFC", dong).lower().split()).lstrip("-•*+ ").rstrip(" ,.")
+
+
+def _che_tien_da_dan_lai(cu: str, moi: str) -> str:
+    """`cu` với số tiền đã được che, nếu `moi` chép lại y nguyên mọi dòng có tiền của `cu` (";" cũng ngăn dòng). Không thì trả `cu` nguyên vẹn."""
+    dong_cu = re.split(r"([\n;])", cu)          # [dòng, dấu ngăn, dòng, ...]
+    con_lai = [c for c in map(_chuan_dong, re.split(r"[\n;]", moi)) if c]
+    da_co = set(map(_chuan_dong, dong_cu[::2]))
+    if any(_CONG_THEM.search(c) and c not in da_co and not doc_so_tien(c) for c in con_lai):
+        return cu
+    for i in range(0, len(dong_cu), 2):
+        if not doc_so_tien(dong_cu[i]):
+            continue
+        chuan = _chuan_dong(dong_cu[i])
+        if chuan not in con_lai:
+            return cu
+        con_lai.remove(chuan)                   # mỗi dòng của tin mới chỉ khớp một dòng cũ
+        che = _SO.sub(lambda m: "…" * len(m.group(0)) if _gia_tri(m) else m.group(0), dong_cu[i])
+        if doc_so_tien(che):                    # số viết bằng chữ: không che được thì không sửa gì
+            return cu
+        dong_cu[i] = che
+    return "".join(dong_cu)
+
+
+def _ghep_chuoi_hoi_thue(chuoi: list[tuple[str, str]]) -> str:
+    """Các tin của người dùng từ cũ tới mới, mỗi tin kèm câu hỏi nó trả lời -> một câu đủ dữ liệu."""
+    phan: list[str] = []
+    for tin, cau_hoi in chuoi:
+        if not phan:
+            phan = [tin]
+        elif MOC_HOI_BANG_HET_HAN in cau_hoi:
+            doc = _doc_tra_loi_bang_het_han(tin)
+            # None: không phải câu trả lời, là một tin mới (hoá đơn khác) -> chuỗi bắt đầu lại từ đây.
+            phan = [tin] if doc is None else phan + [doc]
+        else:
+            phan = [_che_tien_da_dan_lai("\n".join(phan), tin), tin]
+    return "\n".join(p for p in phan if p)
+
+
 def noi_tra_loi_hoi_thue(cau: str, history: list[dict] | None) -> str | None:
     """
     Lượt trước Brain hỏi `CAU_HOI_THUE` (giá đã gồm VAT chưa), câu hỏi thuế suất (8% hay 10%) hoặc câu
@@ -407,25 +455,18 @@ def noi_tra_loi_hoi_thue(cau: str, history: list[dict] | None) -> str | None:
             return None
         if tra_loi is None:
             return None
-        # Đi ngược qua các cặp (người dùng, câu hỏi lại) liền nhau để tới tin nhắn hoá đơn gốc.
-        phan: list[str] = [tra_loi]
+        # Đi ngược qua các cặp (người dùng, câu hỏi lại) liền nhau để tới tin nhắn hoá đơn gốc, rồi ghép xuôi.
+        chuoi: list[tuple[str, str]] = [(cau, noi)]
         j = i - 1
         while j >= 0:
             if ds[j].get("role") == "user":
-                cu = str(ds[j].get("content") or "")
                 truoc = ds[j - 1] if j >= 1 else None
                 noi_truoc = str(truoc.get("content") or "") if truoc and truoc.get("role") == "assistant" else ""
-                if MOC_HOI_BANG_HET_HAN in noi_truoc:
-                    da_doc = _doc_tra_loi_bang_het_han(cu)
-                    if da_doc is None:      # không phải câu trả lời: là một tin mới (hoá đơn khác), chuỗi bắt đầu từ đây
-                        phan.append(cu)
-                        return "\n".join(p for p in reversed(phan) if p)
-                    cu = da_doc
-                phan.append(cu)
+                chuoi.append((str(ds[j].get("content") or ""), noi_truoc))
                 if any(moc in noi_truoc for moc in (MOC_HOI_THUE, MOC_HOI_THUE_SUAT, MOC_HOI_BANG_HET_HAN)):
                     j -= 2
                     continue
-                return "\n".join(p for p in reversed(phan) if p)
+                return _ghep_chuoi_hoi_thue(chuoi[::-1])
             j -= 1
         return None
     return None

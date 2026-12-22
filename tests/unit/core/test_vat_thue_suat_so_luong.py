@@ -22,12 +22,15 @@ from datetime import date
 import pytest
 
 from src.core.doc_dau_vao import (
+    CAU_HOI_THUE,
     MOC_HOI_THUE_SUAT,
     ap_thue_suat_tu_bang_tra,
     cau_hoi_bang_het_han,
     cau_hoi_thue_suat,
     chot_dau_vao,
+    doc_so_tien,
     hang_duoc_giam,
+    ngay_lap_tu_cau,
     noi_thue_suat,
     noi_tra_loi_hoi_thue,
     so_luong_khong_co_trong_cau,
@@ -440,3 +443,98 @@ def test_het_han_muc_chon_sau_cung_duoc_giu_cho_hoa_don_sau():
                {"role": "user", "content": "8%"}, {"role": "assistant", "content": cau_hoi_bang_het_han(HOM_NAY_2027, False)},
                {"role": "user", "content": "theo mức 10% nhé"}, {"role": "assistant", "content": "Đã tính."}]
     assert thue_suat_nguoi_dung_da_noi(lich_su) == "10"
+
+
+# ---------------------------------------------------------------------------
+# Dán lại cả hoá đơn khi trả lời câu hỏi thuế (#400)
+# ---------------------------------------------------------------------------
+
+HOA_DON_HAI_DONG = "Dầu nhớt Caltex: 1.000.000\nMỡ bôi trơn: 500.000"
+
+
+def _nhieu_luot(*luot, hom_nay=date(2026, 12, 22)):
+    """Chạy lần lượt các tin như ở /chat (không model). Trả (lý do, các giá của dòng hàng, câu đã ghép) của tin cuối."""
+    lich_su, ra = [], None
+    for tin in luot:
+        cau = noi_tra_loi_hoi_thue(tin, lich_su) or tin
+        args, hoi, ly_do = chot_dau_vao("vat", {"items": []}, cau, history=list(lich_su), hom_nay=hom_nay)
+        ra = (ly_do, [i["price"] for i in args.get("items", [])], cau)
+        lich_su += [{"role": "user", "content": tin}, {"role": "assistant", "content": hoi or "Đã tính."}]
+    return ra
+
+
+@pytest.mark.parametrize("luot", [
+    (HOA_DON_HAI_DONG, HOA_DON_HAI_DONG + "\nchưa gồm VAT", "8%"),
+    (HOA_DON_HAI_DONG, "chưa gồm VAT", HOA_DON_HAI_DONG + "\nchưa gồm VAT\n8%"),
+    (HOA_DON_HAI_DONG, "Dầu nhớt Caltex: 1.000.000; Mỡ bôi trơn: 500.000; chưa gồm VAT", "8%"),
+    (HOA_DON_HAI_DONG, "- dầu nhớt caltex: 1.000.000\n-  Mỡ bôi trơn: 500.000.\ngiá chưa gồm VAT", "8%"),
+    (HOA_DON_HAI_DONG, HOA_DON_HAI_DONG + "\ncộng thêm VAT", "chưa gồm VAT", "8%"),
+    ("Tính VAT giúp mình:\n" + HOA_DON_HAI_DONG, HOA_DON_HAI_DONG + "\nchưa gồm VAT", "8%"),
+    (HOA_DON_HAI_DONG, "chưa gồm VAT", "8%"),
+])
+def test_dan_lai_hoa_don_khi_tra_loi_thue_khong_bi_cong_doi(luot):
+    ly_do, gia, _ = _nhieu_luot(*luot)
+    assert (ly_do, gia) == ("ok", [1_000_000, 500_000])
+
+
+@pytest.mark.parametrize("tra_loi, them", [
+    ("chưa gồm VAT\nPhí ship: 50.000", [50_000]),
+    ("chưa gồm VAT\nPhí ship: 500.000", [500_000]),                          # trùng số tiền nhưng khác khoản
+    (HOA_DON_HAI_DONG + "\nthêm phí ship: 50.000\nchưa gồm VAT", [50_000]),   # dán lại kèm một khoản mới
+    (HOA_DON_HAI_DONG + "\nPhí ship: 50.000\nchưa gồm VAT", [50_000]),
+])
+def test_khoan_moi_trong_tin_tra_loi_khong_lam_mat_khoan_cu(tra_loi, them):
+    _, gia, cau = _nhieu_luot(HOA_DON_HAI_DONG, tra_loi, "8%")
+    assert gia == [1_000_000, 500_000] + them and cau.count("Mỡ bôi trơn: 500.000") == 1
+
+
+@pytest.mark.parametrize("goc, tra_loi, hom_nay, ly_do_mong, ngay_mong", [
+    # Che số mà giữ nguyên chữ và vị trí: ngày không thuộc hoá đơn không bị kéo lại gần chữ "Hoá đơn" ...
+    ("Hoá đơn:\n" + HOA_DON_HAI_DONG + "\nNợ cũ từ 30/12/2026", HOA_DON_HAI_DONG + "\nchưa gồm VAT, 8%",
+     date(2027, 1, 10), "bang_het_han", None),
+    # ... và ngày lập không bị rời khỏi dòng tiêu đề của nó.
+    ("Hoá đơn lập ngày:\n05/01/2027\n" + HOA_DON_HAI_DONG, "Hoá đơn lập ngày:\n" + HOA_DON_HAI_DONG + "\nchưa gồm VAT, 8%",
+     date(2026, 12, 22), "ok", "2027-01-05"),
+])
+def test_dan_lai_khong_doi_cach_doc_ngay_lap(goc, tra_loi, hom_nay, ly_do_mong, ngay_mong):
+    ly_do, gia, cau = _nhieu_luot(goc, tra_loi, hom_nay=hom_nay)
+    assert (ly_do, gia, ngay_lap_tu_cau(cau)) == (ly_do_mong, [1_000_000, 500_000], ngay_mong)
+
+
+@pytest.mark.parametrize("goc, tra_loi", [
+    ("Tính VAT dầu nhớt 500.000", "Tính VAT dầu nhớt 500.000\nchưa gồm VAT"),
+    ('{"Dầu nhớt": 1000000, "Mỡ": 500000}', '{"Dầu nhớt": 1000000, "Mỡ": 500000}\nchưa gồm VAT'),
+    ("Dầu: 1.000.000\nMỡ: 500.000", "Mỡ: 500.000\nDầu: 1.000.000\nchưa gồm VAT"),
+])
+def test_dan_lai_chi_che_so_tien_o_phan_cu(goc, tra_loi):
+    lich_su = [{"role": "user", "content": goc}, {"role": "assistant", "content": CAU_HOI_THUE}]
+    ghep = noi_tra_loi_hoi_thue(tra_loi, lich_su)
+    # Phần cũ dài như trước và không còn số tiền nào; tin mới nguyên vẹn.
+    assert len(ghep) == len(goc) + 1 + len(tra_loi) and ghep.endswith("\n" + tra_loi)
+    assert doc_so_tien(ghep[:len(goc)]) == []
+
+
+def test_dan_lai_thieu_dong_ngay_lap_thi_ngay_van_con():
+    goc = "Lập ngày 05/01/2027\n" + HOA_DON_HAI_DONG
+    ly_do, gia, cau = _nhieu_luot(goc, HOA_DON_HAI_DONG + "\nchưa gồm VAT")
+    assert (ly_do, gia) == ("bang_het_han", [1_000_000, 500_000]) and "05/01/2027" in cau
+
+
+@pytest.mark.parametrize("goc, tra_loi", [
+    # Không chép y nguyên đủ mọi dòng có tiền, hay đang cộng thêm: không sửa gì ở phần cũ (thà giữ còn hơn mất mà không ai biết).
+    (HOA_DON_HAI_DONG, "Mỡ bôi trơn: 500.000\nchưa gồm VAT"),
+    (HOA_DON_HAI_DONG, "Dầu nhớt Caltex: 1.000.000\nMỡ bôi trơn: 600.000\nchưa gồm VAT"),
+    ("Hoá đơn dầu nhớt 1.000.000, ngày 05/01/2027", "chưa gồm VAT\ndầu nhớt 1.000.000"),
+    ("Dầu: 1.000.000, chiết khấu đại lý, 8%", "chưa gồm VAT\nDầu: 1.000.000"),
+    ("Lọc gió Honda, loại lớn: 150.000", "chưa gồm VAT\nLọc gió Yamaha, loại lớn: 150.000"),
+    ("Bàn gỗ: 500.000", "chưa gồm VAT\nGỗ: 500.000"),
+    ("Bơ: 50.000", "chưa gồm VAT\nBò: 50.000"),
+    ("Phí ship: 50.000", "chưa gồm VAT, thêm một dòng:\nPhí ship: 50.000"),
+    ("Tính giúp mình đơn này nữa:\nPhí ship: 50.000", "chưa gồm VAT\nPhí ship: 50.000 nữa"),
+    ("Phí: 50.000\nPhí: 50.000", "Phí: 50.000\nchưa gồm VAT"),
+    ("Dầu: 5.000.000\nPhí vận chuyển: 500.000", "VAT: 500.000"),
+])
+def test_khong_chac_la_dan_lai_thi_giu_ca_hai(goc, tra_loi):
+    lich_su = [{"role": "user", "content": goc}, {"role": "assistant", "content": CAU_HOI_THUE}]
+    ghep = noi_tra_loi_hoi_thue(tra_loi, lich_su)
+    assert ghep is None or ghep == f"{goc}\n{tra_loi}"
