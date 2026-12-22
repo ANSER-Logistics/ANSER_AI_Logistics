@@ -229,7 +229,7 @@ _TU_THONG_DUNG = frozenset(
     gì nào sao đâu bao nhiêu mấy
     sạn vãng lai quen du lịch cọc chậm hiểm luật kiểm toán cửa người lớn nhỏ
     xác rồi lo ngại logistics online offline startup freight forwarder khác nhau giống
-    kém quả phân phối cạnh tranh trẻ đóng
+    kém quả phân phối cạnh tranh trẻ
     """.split()
 )
 
@@ -267,6 +267,7 @@ def _do_dai_mo_ta(tu: list[str], j: int, cum: tuple = _CUM_MO_TA) -> int:
 _CUM_DUNG = tuple(sorted(
     (
         ("thanh", "toán"), ("gia", "đình"), ("trung", "thành"), ("thành", "lập"), ("xử", "lý"), ("liên", "quan"), ("hiệu", "quả"), ("thường", "xuyên"),
+        ("đóng", "thuế"), ("đóng", "bảo", "hiểm"), ("đóng", "phí"),
     ),
     key=len, reverse=True,
 ))
@@ -409,7 +410,7 @@ _TU_GUI_DUOC = frozenset(
     biệt thay giờ thêm vùng đi phiếu tránh viết đầy sức mực yêu tả nối tạp ngưỡng hỗn lắp bảng điểm hình hưởng báo cáo sàn
     platform vs api workflow n8n panel trade promotion fob cif usd combo marketplace sme template format pos flow sms marketing
     franchise royalty goodwill automation vas pccc tv
-    chuỗi thẻ tặng ngành tên chế cấm yếu mất mắt xích chuyển thuốc bệnh thô nhóm
+    chuỗi thẻ tặng ngành tên chế cấm yếu mất mắt xích chuyển thuốc bệnh thô nhóm chở cấp tải nói
     vat gtgt tncn tndn tnhh cp ctcp mtv xnk sx tm dv bhxh bhyt bhtn mst hđđt tmđt ttđb tscđ evn nđ tt qđ nq ubnd tp hcm
     """.split()
 )
@@ -445,6 +446,11 @@ _CUM_GUI_DUOC = tuple(sorted(
     kết hợp; vật tư; linh kiện; đào tạo; giáo dục; tự nguyện; thông thường; chính xác; kéo dài; hiệp định; xuất xứ; châu âu; truyền thống
     cụ thể; đối với; tranh chấp; sấy khô; căn cứ; trực tiếp; tỉ lệ; trung quốc; quản trị; đám mây; quà tặng; hai lần; nhiều lần; danh sách
     danh mục; chứng khoán; cổ phiếu; đánh thuế; khu vực; việt nam; hà nội; hải phòng; đà nẵng; cần thơ; hồ chí minh; tp hồ chí minh
+    tài nguyên; môi trường; bảo vệ; bảo vệ môi trường; trước bạ; lệ phí trước bạ; giấy phép lái xe; lái xe; tài xế; bằng lái; xe tải; ô tô
+    xe máy; hạng a; hạng b; hạng c; hạng d; hạng e; bao nhiêu tấn; mấy tấn; tải trọng; quá tải; phù hiệu; đất đai; nhà ở; sử dụng đất; giao thông
+    cao tốc; tốc độ; nồng độ cồn; biển số; niên hạn; hành trình; giám sát; xử phạt; hành chính; vi phạm hành chính; khoáng sản; phòng cháy
+    chữa cháy; người tiêu dùng; tiêu dùng; xuất khẩu; nhập khẩu; công nghiệp; nông nghiệp; khai thác; công đoàn; thai sản; hưu trí; trợ cấp
+    thôi việc; sa thải; nghỉ phép; tăng ca; quý 1; quý 2; quý 3; quý 4; quý i; quý ii; quý iii; quý iv
     """.replace("\n", ";").split(";") if c.strip()},
     key=len, reverse=True,
 ))
@@ -456,15 +462,25 @@ _TRUOC_TEN = tuple(tuple(c.split()) for c in (
     "anh", "chị", "ông", "bà", "cô", "chú", "bác",
 ))
 
+# Cụm công khai mà MỌI âm tiết đều viết hoa đầu chữ là tên riêng ("Trung Thành", "An Toàn", "Hoa Hồng"), trừ địa danh và cơ quan dưới đây.
+_TEN_RIENG_CONG_KHAI = frozenset(tuple(c.split()) for c in (
+    "việt nam", "hà nội", "hải phòng", "đà nẵng", "cần thơ", "hồ chí minh", "tp hồ chí minh", "miền bắc", "miền nam", "miền trung",
+    "trung quốc", "hoa kỳ", "thái lan", "châu âu",
+    "bộ tài chính", "tổng cục thuế", "tổng cục", "cục thuế", "chi cục", "chính phủ", "quốc hội", "hải quan", "sở kế hoạch",
+))
+
 _DAU_CAU = ".,;:!?()[]{}\"'“”‘’…–—-"
 # Số hiệu văn bản ("72/2024/NĐ-CP", "72/2024"), mã mẫu tờ khai ("01/GTGT") và đuôi số hiệu đứng riêng. Siết hình dạng: số hiệu tối
 # đa bốn chữ số, năm 19xx hoặc 20xx, phần chữ theo tiền tố đã biết. Nới ra thì "091234/5678" hay "5/long" đi theo.
 _MA_VAN_BAN = re.compile(
-    r"\d{1,4}/(?:19|20)\d{2}(?:/(?:NĐ|TT|QĐ|NQ|CT|CV|QH|UBTVQH)\d{0,2}(?:-[A-ZĐ]{1,8})*)?"
+    r"\d{1,4}/(?:19|20)\d{2}/(?:NĐ|TT|QĐ|NQ|CT|CV|QH|UBTVQH)\d{0,2}(?:-[A-ZĐ]{1,8})*"
     r"|\d{1,2}/(?:GTGT|TNDN|TNCN|MBAI|CNKD|KK-TNCN)"
     r"|NĐ-CP|TT-BTC|QĐ-TTg|QĐ-BTC|NQ-CP",
     re.IGNORECASE,
 )
+# "72/2024" không có đuôi thì chỉ là số hiệu văn bản khi đứng sau tên loại văn bản: "hoá đơn 4512/2024" là số hoá đơn, không được gửi.
+_SO_NAM = re.compile(r"\d{1,4}/(?:19|20)\d{2}")
+_TRUOC_SO_NAM = re.compile(r"(?:^| )(?:nghị định|thông tư|quyết định|nghị quyết|công văn|luật|chỉ thị|văn bản|nđ|tt|qđ|nq)(?: số)?$")
 _SO_CHU_SO_LE_TOI_DA = 2  # "quý 3", "tháng 5"; nhiều hơn thế là số bị gõ rời (điện thoại, mã số thuế)
 
 
@@ -487,13 +503,17 @@ def _chi_giu_tu_cong_khai(cau: str) -> str:
     while i < len(tho):
         dai = _cum_tai(loi, i, _CUM_GUI_DUOC)
         if dai:
-            giu[i : i + dai] = [True] * dai
+            viet_hoa = all(t[:1].isupper() and not t.isupper() for t in goc[i : i + dai])
+            giu[i : i + dai] = [not viet_hoa or tuple(loi[i : i + dai]) in _TEN_RIENG_CONG_KHAI] * dai
             i += dai
             continue
         t = goc[i]
         dau_cau = i == 0 or tho[i - 1].rstrip("\"'”’)")[-1:] in (".", "!", "?")
         if _MA_VAN_BAN.fullmatch(t):
             giu[i] = True
+        elif _SO_NAM.fullmatch(t):
+            noi_tiep = i >= 2 and loi[i - 1] == "và" and giu[i - 2] and _SO_NAM.match(goc[i - 2]) is not None
+            giu[i] = noi_tiep or _TRUOC_SO_NAM.search(" ".join(loi[max(0, i - 3) : i])) is not None
         elif t.isdigit():
             giu[i] = len(t) == 1 and len(so_le) <= _SO_CHU_SO_LE_TOI_DA
         elif loi[i] in _TU_GUI_DUOC:
@@ -627,6 +647,16 @@ KHONG_GUI_TRA_CUU = ("Lưu ý: tôi không tra web câu này, vì sau khi bỏ t
                      "Muốn tra web, hỏi lại bằng câu chỉ nêu loại thuế, thủ tục hay văn bản cần biết.")
 
 
+def ghi_chu_truy_van(cau: str, truy_van: str) -> str:
+    """Khi bộ lọc bỏ bớt từ của câu hỏi, nói rõ câu đã thực sự tra: người dùng phải biết kết quả là của câu nào. Không bỏ gì thì rỗng."""
+    def tu(x: str) -> set[str]:
+        return set(re.findall(r"\w+", unicodedata.normalize("NFC", x or "").lower()))
+
+    if not truy_van or not tu(cau) - tu(truy_van):
+        return ""
+    return f"Câu đã thực sự tra trên web (đã bỏ bớt từ để giữ kín tên và số liệu): «{truy_van}»."
+
+
 def decide_web_fallback(query: str) -> WebDecision:
     """
     Kho tài liệu không trả về gì — có được tra web thay thế không?
@@ -729,6 +759,7 @@ __all__ = [
     "WebDecision",
     "dinh_dang_ket_qua_web",
     "ghi_chu_nguon",
+    "ghi_chu_truy_van",
     "la_nguon_nha_nuoc",
     "tach_nguon_web",
     "decide_web_fallback",

@@ -13,7 +13,12 @@ import re
 
 import pytest
 
-from src.core.retrieval_policy import _TU_GUI_DUOC, decide_web_fallback, loc_truy_van_web
+from src.core.retrieval_policy import (
+    _TU_GUI_DUOC,
+    decide_web_fallback,
+    ghi_chu_truy_van,
+    loc_truy_van_web,
+)
 
 CAU_CO_DINH_DANH = [
     ("hoá đơn điện tử cho công ty Minh Long có bắt buộc không", "Minh Long"),
@@ -122,3 +127,40 @@ def test_log_khong_chua_tu_bi_bo(caplog):
         loc_truy_van_web("thủ tục Zxqv")
     dau_vet = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
     assert "Zxqv" not in dau_vet and "Ptrk" not in dau_vet
+
+
+# ---------------------------------------------------------------------------
+# Review PR #385 ngày 22/12
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("cau", [
+    "thuế tài nguyên là gì", "thuế bảo vệ môi trường xăng dầu là bao nhiêu", "lệ phí trước bạ ô tô tải theo nghị định nào",
+    "giấy phép lái xe hạng C chở được bao nhiêu tấn", "thủ tục cấp phù hiệu xe tải", "luật đất đai có gì mới", "thuế GTGT quý 3",
+    "nghị định 72/2024 quy định thuế suất nào", "thông tư số 80/2021 và 40/2021 nói gì về thuế",
+])
+def test_chu_de_khong_bi_cat(cau):
+    assert loc_truy_van_web(cau) == cau
+
+
+@pytest.mark.parametrize("cau, ten", [
+    ("công ty đóng tàu hoa hồng nợ thuế", "hoa hồng"), ("Trung Thành có phải nộp thuế môn bài không", "Trung Thành"),
+    ("nhà thuốc An Toàn nợ thuế thì phạt bao nhiêu", "An Toàn"), ("cửa hàng thời trang Hoa Hồng nộp thuế thế nào", "Hoa Hồng"),
+])
+def test_ten_viet_hoa_trung_cum_cong_khai_khong_di(cau, ten):
+    assert ten.lower() not in loc_truy_van_web(cau).lower()
+
+
+def test_so_hoa_don_dang_so_nam_khong_di():
+    assert "4512" not in loc_truy_van_web("hoá đơn 4512/2024 chưa kê khai thuế thì phạt thế nào")
+
+
+def test_dia_danh_va_co_quan_viet_hoa_van_di():
+    cau = "Bộ Tài Chính quy định phí đường bộ ở Hà Nội ra sao"
+    assert loc_truy_van_web(cau) == cau
+
+
+def test_cau_bi_cat_thi_noi_ro_cau_da_tra():
+    cau = "Trung Thành có phải nộp thuế môn bài không"
+    truy_van = loc_truy_van_web(cau)
+    assert f"«{truy_van}»" in ghi_chu_truy_van(cau, truy_van)
+    assert ghi_chu_truy_van("thuế tài nguyên là gì", "thuế tài nguyên là gì") == "" and ghi_chu_truy_van(cau, "") == ""
+

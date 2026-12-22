@@ -59,6 +59,7 @@ from src.core.retrieval_policy import (
     KHONG_GUI_TRA_CUU,
     decide_web_fallback,
     ghi_chu_nguon,
+    ghi_chu_truy_van,
     loc_truy_van_web,
     tach_nguon_web,
 )
@@ -1156,7 +1157,8 @@ async def chat_endpoint(
                 # người đọc đang cần ra quyết định.
                 quyet = decide_web_fallback(user_msg)
                 # Được phép tra web chưa chắc đã gửi được: lọc xong không còn gì đủ để tra thì không gọi, và nói rõ.
-                khong_gui = quyet.allow and not loc_truy_van_web(user_msg)
+                truy_van = loc_truy_van_web(user_msg) if quyet.allow else ""
+                khong_gui = quyet.allow and not truy_van
                 metric.web_fallback = quyet.allow and not khong_gui
                 logger.info(
                     "RETRIEVAL: web=%s (%s)%s", quyet.allow, quyet.reason, ", không gửi sau khi lọc" if khong_gui else "",
@@ -1170,7 +1172,9 @@ async def chat_endpoint(
                     context_docs = (
                         f"[KẾT QUẢ TÌM KIẾM]\n{doc_cho_mo_hinh}" if web_results else ""
                     )
-                    chu_thich_nguon = ghi_chu_nguon([], nguon_tra_cuu, not web_results)
+                    chu_thich_nguon = "\n\n".join(
+                        x for x in (ghi_chu_truy_van(user_msg, truy_van), ghi_chu_nguon([], nguon_tra_cuu, not web_results)) if x
+                    )
                 else:
                     # Câu tất định — đây là lúc hệ thống thú nhận không biết, và
                     # câu thú nhận đó không được nhờ model diễn đạt lại.
