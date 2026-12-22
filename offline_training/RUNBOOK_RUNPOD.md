@@ -127,7 +127,9 @@ export API_AUTH_TOKEN=$(python -c "import secrets; print(secrets.token_urlsafe(3
 export BRAIN_URL=http://127.0.0.1:8000 BRAIN_API_TOKEN=$API_AUTH_TOKEN AI_METRICS_PATH=/workspace/ai_metrics.jsonl
 export OMP_NUM_THREADS=8 KB_RERANKER_MAX_LENGTH=384   # chạy thẳng uvicorn nên không có giá trị của compose; số luồng = số lõi được cấp (cat /sys/fs/cgroup/cpu.max)
 nohup uvicorn src.api.main:app --host 127.0.0.1 --port 8000 > /workspace/brain.log 2>&1 &
-until curl -sf localhost:8000/health; do sleep 3; done
+# Chờ `degraded: false`, không chờ 200: Brain trả 200 ngay cả khi máy chủ mô hình chưa sẵn sàng, đo lúc đó là đo lỗi khởi động (#337, #373).
+for i in $(seq 200); do curl -sf localhost:8000/health | grep -q '"degraded": *false' && break; sleep 3; done
+curl -s localhost:8000/health; echo     # quá 10 phút vẫn degraded thì xem dòng này và /workspace/brain.log trước khi đo
 python offline_training/chay_that_dau_cuoi.py --json /workspace/ket_qua_chay_that.json
 ```
 
