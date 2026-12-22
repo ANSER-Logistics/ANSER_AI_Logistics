@@ -59,6 +59,8 @@ def test_cau_tu_nhien_co_dap_an_toi_duoc_kho(xung_ho, khong_dau):
     "phí ship nội thành là bao nhiêu",
     "kho em nhận hàng mấy giờ",
     "cua hang minh doi hang trong may ngay",
+    "phí ship bên mình là 30.000 đồng hay 50.000 đồng",      # hội thoại tự do không có tài liệu để đối chiếu con số
+    "phí ship bên mình mỗi đơn 30.000 đồng à",
     "tồn kho bên mình còn bao nhiêu dầu 5W30",       # kho tài liệu không có, nhưng nhánh này nói thẳng; hội thoại tự do thì đoán được
 ])
 def test_cau_hoi_noi_bo_vao_nhanh_tra_tai_lieu(cau):
@@ -68,6 +70,9 @@ def test_cau_hoi_noi_bo_vao_nhanh_tra_tai_lieu(cau):
 
 @pytest.mark.parametrize("cau", [
     "xin chào",
+    "em chào anh, em ở công ty mình ạ",
+    "em chao anh, em o cong ty minh a",
+    "khách của mình hay quay lại vào cuối tháng",
     "bạn giúp được gì cho kho của tôi?",
     "viết giúp mình email xin lỗi khách của mình vì giao trễ",
     "Nhà xe của mình là Nhà xe Bình Minh, đã làm việc ba năm",
@@ -157,6 +162,8 @@ def test_phan_biet_so_trong_so_voi_quy_dinh(cau, la_so, khong_dau):
 @pytest.mark.parametrize("cau, da_noi, co", [
     ("bên mình có mấy kho", "shop mình có 3 kho, 12 nhân viên", True),
     ("khách sỉ bên mình được nợ bao lâu", "Khách sỉ được nợ 30 ngày.", True),
+    ("vừa nãy tôi nói bên mình có mấy kho", "shop mình có 3 kho, 12 nhân viên", True),
+    ("vua nay toi noi ben minh co may kho", "shop mình có 3 kho, 12 nhân viên", True),
     ("bên mình có bao nhiêu nhân viên", "shop minh co 3 kho, 12 nhan vien", True),          # một bên gõ không dấu
     ("tài xế bên mình bị phạt bao nhiêu", "shop mình có 3 kho và 2 xe tải", False),
     ("tai xe ben minh bi phat bao nhieu", "shop minh co 3 kho va 2 xe tai", False),         # bỏ dấu thì "tài xế" và "xe tải" cùng tiếng

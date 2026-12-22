@@ -115,7 +115,11 @@ _TEN_QUY_DINH = (
 _GOI_TEN_QUY_DINH = _Mau(_TEN_QUY_DINH, re.IGNORECASE)
 _GOI_TEN_GIAY_TO = _Mau(_TEN_GIAY_TO, re.IGNORECASE)
 # "ai" chỉ nhận chữ thường và "Ai" đầu câu: "cửa hàng của mình muốn dùng AI" không phải câu hỏi người nào.
-_TU_HOI = r"\?|\b(?:bao nhiêu|bao lâu|bao giờ|mấy|nào|gì|sao|đâu)\b|\b(?-i:[Aa]i)\b|\b(?:không|ko|chưa)\s*[.!]*\s*$"
+_TU_HOI = (
+    r"\?|\b(?:bao nhiêu|bao lâu|bao giờ|mấy|nào|gì|sao|đâu)\b|\b(?-i:[Aa]i)\b|\b(?:không|ko|chưa)\s*[.!]*\s*$"
+    # "phí ship 30.000 hay 50.000", "mỗi đơn 30.000 à". `\u00e0` là chữ "à": viết mã để dạng bỏ dấu của mẫu không thành "a", vốn khớp cả "ạ".
+    r"|\d[\w.,]*(?: \w+)? hay \d|\b(?:\u00e0|hả|nhỉ)\W*$"
+)
 _CO_TU_HOI = _Mau(_TU_HOI, re.IGNORECASE)
 _HOI = _Mau(_TU_HOI + "|" + _TEN_GIAY_TO, re.IGNORECASE)
 _HOI_QUY_DINH = _Mau(
@@ -213,14 +217,16 @@ _HOI_SO_LUONG = _Mau(r"\b(?:bao nhiêu|mấy)\b", re.IGNORECASE)
 _CO_SO = re.compile(r"\d|\b(?:một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|chục|trăm)\b", re.IGNORECASE)
 _TU_DEM = frozenset(
     "a ah anh ban bao bay ben bi cac cai can chi cho chung co con cua da dang de den di do duoc em gi gio hien hom i khi khong la lai lam luc "
-    "ma may minh mot muon nao nay nhe nhieu nhu nhung o phai qua ra roi sao tai the thi toi trong truoc tu va vay ve voi xin".split()
+    "ma may minh mot muon nao nay nhe nhieu nhu nhung o phai qua ra roi sao tai the thi toi trong truoc tu va vay ve voi vua xin".split()
 )
+# "vừa nãy tôi nói bên mình có mấy kho": lời nhắc lại, không phải nội dung đang hỏi.
+_NHAC_LAI = _Mau(r"\b(?:mình|tôi|em|anh|chị)\s+(?:vừa |đã |có )?(?:nói|kể|bảo|nhắc)\b", re.IGNORECASE)
 _TOI_DA_CAU_DA_NOI = 5
 
 
 def _tu_noi_dung(cau: str) -> list[str]:
     """Các tiếng mang nội dung của câu, theo thứ tự; bỏ cụm chỉ cửa hàng ("shop mình") và từ đệm."""
-    return [t for t in re.findall(r"\w+", _CUA_HANG_MINH.sub(" ", cau).lower()) if _bo_dau(t) not in _TU_DEM]
+    return [t for t in re.findall(r"\w+", _CUA_HANG_MINH.sub(" ", _NHAC_LAI.sub(" ", cau)).lower()) if _bo_dau(t) not in _TU_DEM]
 
 
 def _noi_cung_viec(query: str, cau: str) -> bool:

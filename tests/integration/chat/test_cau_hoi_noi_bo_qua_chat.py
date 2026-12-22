@@ -174,9 +174,9 @@ _MIEN_PHI_SHIP = Passage(text="Miễn phí ship cho đơn từ 500.000 đồng. 
     ("đơn 2.500.000 đồng bên mình có được miễn phí ship không", "Có. Đơn 2.500.000 đồng được miễn phí ship."),
     ("đơn 2,5 triệu bên mình có được miễn phí ship không", "Có. Đơn 2.500.000 đồng được miễn phí ship."),
     ("đơn 2.500.000 đồng bên mình được miễn phí ship đúng không", "Đúng. Đơn 2.500.000 đồng được miễn phí ship."),
-    ("phí ship bên mình là 30.000 đồng đúng không", "Không phải 30.000 đồng. Tài liệu ghi 25.000 đồng cho đơn dưới 500.000 đồng."),
+    ("phí ship cho đơn 2.500.000 đồng bên mình là bao nhiêu", "Miễn phí, vì 2.500.000 đồng vượt mức 500.000 đồng."),
 ])
-def test_nhac_lai_so_cua_nguoi_hoi_thi_khong_bi_chan(router_that, monkeypatch, cau, tra_loi_model):
+def test_nhac_lai_gia_tri_don_thi_khong_bi_chan(router_that, monkeypatch, cau, tra_loi_model):
     _dat_kho(monkeypatch, [_MIEN_PHI_SHIP])
     router_that.answer = tra_loi_model
     assert _hoi(cau).startswith(tra_loi_model)
@@ -184,7 +184,12 @@ def test_nhac_lai_so_cua_nguoi_hoi_thi_khong_bi_chan(router_that, monkeypatch, c
 
 @pytest.mark.parametrize("cau, tra_loi_model", [
     ("đơn 2.500.000 đồng bên mình có được miễn phí ship không", "Có, và được giảm thêm 100.000 đồng."),    # số không ở đâu cả
-    ("phí ship bên mình là 30.000 đồng đúng không", "Đúng, phí ship là 30.000 đồng."),                      # gật theo con số sai
+    # Gật theo mức phí sai của người hỏi (tài liệu ghi 25.000), hỏi kiểu nào cũng vậy.
+    ("phí ship bên mình là 30.000 đồng đúng không", "Đúng, phí ship là 30.000 đồng."),
+    ("phí ship bên mình là 30.000 đồng hay 50.000 đồng", "Phí ship là 30.000 đồng."),
+    ("sao phí ship bên mình lại là 30.000 đồng", "Phí ship là 30.000 đồng theo quy định."),
+    ("phí ship bên mình mỗi đơn 30.000 đồng à", "Đúng, mỗi đơn 30.000 đồng."),
+    ("phí ship bên mình 30.000 đồng phải không", "Phí ship là 30.000 đồng, miễn phí cho đơn từ 500.000 đồng."),     # kèm một số thật của tài liệu
 ])
 def test_so_bia_va_gat_theo_so_sai_van_bi_chan(router_that, monkeypatch, cau, tra_loi_model):
     _dat_kho(monkeypatch, [_MIEN_PHI_SHIP])
