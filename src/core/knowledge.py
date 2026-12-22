@@ -60,6 +60,7 @@ from src.core.config import (
     kb_embedder_id,
     kb_embedder_revision,
     kb_max_chunks_per_doc,
+    kb_relevance_threshold,
     kb_reranker_id,
     kb_reranker_max_length,
     kb_reranker_revision,
@@ -75,9 +76,8 @@ _DATE_MAX = 99991231
 
 # Model embedder và reranker: đổi bằng env `KB_EMBEDDER_ID` / `KB_RERANKER_ID`, KHÔNG sửa code. Một định
 # nghĩa ở `core/config.py` (`kb_embedder_id()`, `kb_reranker_id()`, R4), cùng lý do giấy phép.
-# 0..1 sau sigmoid — lần đầu tiên ngưỡng này có nghĩa. Reranker cũ trả logit thô
-# của một model tiếng Anh, ngưỡng 0.0 trên đó chỉ là con số cho có.
-RELEVANCE_THRESHOLD = float(os.getenv("KB_RELEVANCE_THRESHOLD", "0.5"))
+# Ngưỡng 0..1 trên sigmoid của logit reranker. Mặc định và số đo ở `config.kb_relevance_threshold()`.
+RELEVANCE_THRESHOLD = kb_relevance_threshold()
 N_UNG_VIEN = 10      # đoạn lấy theo vector trước khi rerank
 N_BM25 = 5           # đoạn lấy thêm theo từ khoá
 
@@ -217,6 +217,11 @@ def sigmoid(x: float) -> float:
     if x > 30:
         return 1.0
     return 1.0 / (1.0 + math.exp(-x))
+
+
+def _giu_logit(x: Any) -> Any:
+    """`activation_fn` cho `CrossEncoder.predict`: trả nguyên logit, để `sigmoid` ở trên là lần duy nhất."""
+    return x
 
 
 def is_effective(meta: dict[str, Any], on: int) -> bool:
@@ -615,10 +620,9 @@ class KnowledgeBase:
 
     def cham_diem(self, query: str, candidates: list[tuple[str, dict[str, Any]]]) -> list[tuple[float, str, dict[str, Any]]]:
         """Điểm rerank của từng ứng viên, đã chuẩn hoá về 0..1."""
-        raw = self.reranker.predict([[query, text] for text, _ in candidates])
-        # Chuẩn hoá về 0..1: bge-m3/ViRanker trả logit, ngưỡng chỉ có nghĩa sau
-        # sigmoid. Model nào đã trả sẵn 0..1 thì sigmoid gần như giữ nguyên thứ
-        # tự, nên không sai lệch xếp hạng.
+        # Lấy LOGIT rồi áp sigmoid đúng một lần ở dòng dưới. `CrossEncoder.predict` mặc định đã tự áp sigmoid cho model một nhãn;
+        # để mặc định thì điểm qua sigmoid hai lần, nằm gọn trong 0,50..0,73 và ngưỡng không loại được đoạn nào (22/12/2026).
+        raw = self.reranker.predict([[query, text] for text, _ in candidates], activation_fn=_giu_logit)
         return [(sigmoid(float(s)), text, meta) for s, (text, meta) in zip(list(raw), candidates)]
 
     def search(

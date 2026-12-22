@@ -93,6 +93,8 @@ SKIP_DA_KHAI: dict[str, tuple[int, str]] = {
         2, "thiếu `xgrammar` (gói nặng, kéo torch) — xem requirements-dev.txt"),
     "tests/unit/core/test_grammar_gioi_han_chuoi.py": (
         2, "thiếu `xgrammar` (gói nặng, kéo torch): hai test biên dịch thật chỉ chạy ở Colab/vLLM — xem requirements-dev.txt"),
+    "tests/unit/core/test_cham_diem_mot_sigmoid.py": (
+        1, "thiếu torch và sentence-transformers: một test chấm điểm bằng CrossEncoder thật, model tí hon dựng tại chỗ, chỉ chạy ở máy có torch"),
     "tests/integration/api/test_body_contract.py": (
         1, "CI không có repo Body bên cạnh; test này cần ANSER_BODY_DIR"),
     "tests/contracts/test_deploy_config.py": (

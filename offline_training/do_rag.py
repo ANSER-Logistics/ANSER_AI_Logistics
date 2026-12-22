@@ -429,7 +429,7 @@ def _do_mot_nhom(
                         grounding_ok += 1
 
     duong_cong: list[dict[str, float | None]] = []
-    for th in [round(0.1 * i, 1) for i in range(1, 10)]:
+    for th in sorted({round(0.1 * i, 1) for i in range(1, 10)} | {RELEVANCE_THRESHOLD}):
         tp = fp = fn = tn = hit_after_th = 0
         for item, cand_15 in cache_ung_vien:
             q = item["cau_hoi"]
@@ -939,12 +939,12 @@ def in_bao_cao(ket_qua_ds: list[KetQuaDo], cau_hoi: list[dict[str, Any]], nguon_
         "Số này nói đoạn truy hồi có đủ chứa số liệu của đáp án mẫu hay không."
     )
 
-    print("\n--- Đường cong ngưỡng ViRanker (sau sigmoid) ---")
+    print("\n--- Đường cong ngưỡng ViRanker (sigmoid một lần; số trước 22/12/2026 là thang cũ, xem config.kb_relevance_threshold) ---")
     print(f"{'Ngưỡng':>8}{'Recall@3':>12}{'Recall từ chối':>18}{'Prec từ chối':>16}{'Từ chối nhầm':>16}")
     for d in chinh.duong_cong_nguong:
         dau = " <-- mặc định" if abs((d["nguong"] or 0.0) - RELEVANCE_THRESHOLD) < 1e-6 else ""
         print(
-            f"{_so(d['nguong'], 1):>8}{_so(d['recall_top3']):>12}{_so(d['refusal_recall']):>18}"
+            f"{_so(d['nguong'], 2):>8}{_so(d['recall_top3']):>12}{_so(d['refusal_recall']):>18}"
             f"{_so(d['refusal_precision']):>16}{_so(d['false_refusal_rate']):>16}{dau}"
         )
 

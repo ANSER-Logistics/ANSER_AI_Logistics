@@ -231,6 +231,9 @@ services:
       # Phải KHỚP `BRAIN_KB_WORKSPACE` bên Body. Lệch thì tra sai kho tri
       # thức — xem cảnh báo đầu src/api/routes/knowledge.py.
       KB_WORKSPACE_ID: ${KB_WORKSPACE_ID:-default}
+      # Điểm tối thiểu (0..1) để một đoạn tài liệu được đưa vào câu trả lời (#34, src/core/config.py::kb_relevance_threshold).
+      # RỖNG = mặc định trong mã, nên con số chỉ sống ở MỘT nơi (R4). Ngoài khoảng 0..1 thì kho tri thức không dựng được và báo lỗi.
+      KB_RELEVANCE_THRESHOLD: ${KB_RELEVANCE_THRESHOLD:-}
       # Trần số đoạn mỗi tài liệu nạp vào kho tri thức (#210, src/core/config.py::kb_max_chunks_per_doc).
       # Vượt trần thì /knowledge/* trả 4xx thay vì nhúng hàng giờ trên CPU. RỖNG = mặc định trong mã (500),
       # nên con số chỉ sống ở MỘT nơi (R4). Ngoài 1..20000 hay không phải số nguyên thì dịch vụ không khởi động.

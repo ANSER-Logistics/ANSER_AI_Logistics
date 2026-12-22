@@ -113,6 +113,33 @@ def kb_reranker_max_length() -> int:
             f"KB_RERANKER_MAX_LENGTH={v} phải là 0 (mặc định của model) hoặc từ {KB_RERANKER_MAX_LENGTH_TOI_THIEU} đến {KB_RERANKER_MAX_LENGTH_TOI_DA}")
     return v
 
+
+KB_RELEVANCE_THRESHOLD_MAC_DINH = 0.15
+
+
+def kb_relevance_threshold() -> float:
+    """
+    `KB_RELEVANCE_THRESHOLD`: điểm tối thiểu (0..1, sigmoid MỘT lần của logit reranker) để một đoạn được đưa vào câu trả lời.
+
+    Mặc định 0,15 chọn theo số đo 22/12/2026 (ViRanker và bge-m3 thật, 22 tài liệu công khai, bộ đề 107 câu của #255): từ chối đúng
+    27/28 câu ngoài kho, từ chối nhầm 2/79 câu có đáp án. Từ 0,1 đến 0,2 kết quả giống hệt nhau. Câu ngoài kho cao thứ nhì được 0,056,
+    câu có đáp án thấp nhất còn giữ được 0,247; 0,5 thì mất thêm hai câu có đáp án để chặn được câu ngoài kho cuối cùng (0,413). 15 câu tự nhiên trong bộ
+    đề đều hỏi MỘT tài liệu, nên đo lại khi có tài liệu của khách (#34).
+
+    Giá trị hỏng thì lỗi to (như `KB_RERANKER_MAX_LENGTH`): ngưỡng sai chạy lặng lẽ là kho trả đoạn lạc đề, hoặc không trả gì.
+    """
+    tho = os.getenv("KB_RELEVANCE_THRESHOLD", "").strip()
+    if not tho:
+        return KB_RELEVANCE_THRESHOLD_MAC_DINH
+    try:
+        v = float(tho)
+    except ValueError:
+        raise ValueError(f"KB_RELEVANCE_THRESHOLD={tho!r} không phải số") from None
+    if not (0 < v < 1):      # NaN cũng rơi vào đây
+        raise ValueError(f"KB_RELEVANCE_THRESHOLD={v} phải nằm giữa 0 và 1")
+    return v
+
+
 KB_MAX_CHUNKS_MAC_DINH = 500
 KB_MAX_CHUNKS_TRAN = 20_000
 
