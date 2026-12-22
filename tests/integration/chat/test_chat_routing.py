@@ -684,6 +684,20 @@ def test_tra_web_khong_ra_gi_thi_noi_ro_khong_co_nguon(moi_truong, monkeypatch):
     assert _hoi("nghị định 72 quy định thuế suất bao nhiêu").endswith(KHONG_TRA_DUOC_NGUON)
 
 
+def test_loc_xong_khong_con_gi_de_tra_thi_khong_goi_web_va_noi_ro(moi_truong, monkeypatch):
+    from src.api import dependencies as deps
+    from src.api.routes import chat as chat_mod
+    from src.core.retrieval_policy import KHONG_GUI_TRA_CUU
+
+    da_goi = []
+    monkeypatch.setattr(deps.runtime, "kb", _KhoGia(passages=[]), raising=False)
+    monkeypatch.setattr(chat_mod, "web_search_fallback", lambda q: da_goi.append(q) or "")
+
+    # "3 củ" là số tiền nói tắt: bộ lọc trả rỗng, câu vẫn là câu hỏi về luật nên trước đó được phép tra web.
+    assert _hoi("theo nghị định thì mức phạt khi nợ 3 củ là bao nhiêu").endswith(KHONG_GUI_TRA_CUU)
+    assert da_goi == []
+
+
 def test_tai_lieu_noi_bo_thi_cau_tra_loi_kem_ten_tai_lieu(moi_truong, monkeypatch):
     from src.api import dependencies as deps
     from src.core.knowledge import Passage

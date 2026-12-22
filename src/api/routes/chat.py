@@ -56,8 +56,10 @@ from src.core.grounding import LOI_SUY_BIEN, guard_answer, kiem_suy_bien
 from src.core.ket_qua_gan_nhat import KetQuaGanNhat, khoi_giai_thich, la_khoi_giai_thich
 from src.core.retrieval_policy import (
     KHONG_CO_TAI_LIEU,
+    KHONG_GUI_TRA_CUU,
     decide_web_fallback,
     ghi_chu_nguon,
+    loc_truy_van_web,
     tach_nguon_web,
 )
 from src.core.sanitize import che_cho_model, che_json
@@ -1153,12 +1155,16 @@ async def chat_endpoint(
                 # nào" là loại sai tệ nhất: nghe hợp lý, không dấu hiệu nghi ngờ,
                 # người đọc đang cần ra quyết định.
                 quyet = decide_web_fallback(user_msg)
-                metric.web_fallback = quyet.allow
+                # Được phép tra web chưa chắc đã gửi được: lọc xong không còn gì đủ để tra thì không gọi, và nói rõ.
+                khong_gui = quyet.allow and not loc_truy_van_web(user_msg)
+                metric.web_fallback = quyet.allow and not khong_gui
                 logger.info(
-                    "RETRIEVAL: web=%s (%s)", quyet.allow, quyet.reason,
+                    "RETRIEVAL: web=%s (%s)%s", quyet.allow, quyet.reason, ", không gửi sau khi lọc" if khong_gui else "",
                     extra={"request_id": request_id},
                 )
-                if quyet.allow:
+                if khong_gui:
+                    chu_thich_nguon = KHONG_GUI_TRA_CUU
+                elif quyet.allow:
                     web_results = await chay_ngoai_loop(web_search_fallback, user_msg)
                     doc_cho_mo_hinh, nguon_tra_cuu = tach_nguon_web(web_results or "")
                     context_docs = (
