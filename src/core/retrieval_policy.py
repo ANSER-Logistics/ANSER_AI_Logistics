@@ -79,6 +79,53 @@ def is_internal_question(query: str) -> bool:
     return bool(_INTERNAL_MARKERS.search(query or ""))
 
 
+# Ba mẫu dưới đây chỉ quyết CÓ TÌM TRONG KHO KHÔNG cho câu có dấu hiệu nội bộ; không đụng tới quyết định tra web ở trên.
+#
+# Có dấu hiệu nội bộ chưa chắc là câu hỏi: "nhà xe của mình là Bình Minh, làm việc ba năm rồi" là lời kể. Phải có từ để hỏi, hoặc
+# gọi tên một loại giấy tờ, quy định.
+_HOI = re.compile(
+    r"\?|\b(?:bao nhiêu|bao lâu|bao giờ|mấy|nào|gì|sao|đâu|ai)\b|\b(?:không|ko|chưa)\s*[.!]*\s*$"
+    r"|\b(?:chính sách|quy định|quy trình|quy chế|nội quy|điều khoản|hợp đồng|bảng giá|biểu phí|hạn mức|định mức|phụ cấp|mức phạt)\b",
+    re.IGNORECASE,
+)
+# Không hỏi tài liệu nào: nhờ SOẠN hộ ("viết email xin lỗi khách của mình"), hỏi trợ lý làm được gì. Nhờ soạn thì neo ở ĐẦU câu:
+# "bên mình viết phiếu nhập theo quy trình nào" là câu hỏi quy trình.
+_KHONG_HOI_TAI_LIEU = re.compile(
+    r"^\s*(?:(?:hãy|giúp|nhờ|cho|em|bạn|anh|chị|mình|tôi|ơi|với|muốn|cần|vui lòng|làm ơn)[\s,]+)*(?:viết|soạn|dịch|đặt tên|sáng tác)\b"
+    r"|\bbạn\s+(?:có thể\s+)?(?:giúp|làm)\s+(?:được\s+)?(?:những\s+)?gì\b|\bbạn (?:là ai|tên)\b",
+    re.IGNORECASE,
+)
+# XIN Ý KIẾN: tài liệu có thì trả theo tài liệu, không có thì vẫn góp ý được.
+_XIN_TU_VAN = re.compile(
+    r"\bcó nên\b|\bnên\s+(?:làm gì|làm sao|bắt đầu|chọn|nhập|bán|mở|tăng|giảm|đầu tư)\b"
+    r"|\b(?:làm sao|làm thế nào|cách nào)\b.{0,60}\b(?:để|có thể)\b|\bcó ý nghĩa gì\b|tư vấn|gợi ý|ý tưởng|góp ý",
+    re.IGNORECASE | re.DOTALL,
+)
+# Tin nhắn dài hơn mức này là văn bản dán vào để xử lý ("tóm tắt giúp tôi hợp đồng này: ..."), không phải câu hỏi tra cứu.
+_CAU_HOI_DAI_NHAT = 400
+
+
+def phai_tim_trong_kho(query: str) -> bool:
+    """
+    Câu hỏi về quy định, hồ sơ của chính doanh nghiệp khách: phải tìm trong kho tài liệu trước khi trả lời.
+
+    Router gọi hàm này cho câu mà nó định đưa vào hội thoại tự do. Hội thoại tự do không đọc tài liệu nào: đo 22/12/2026, 13 trong 15
+    câu tự nhiên có đáp án trong kho bị đưa vào đó, và model tự trả lời về quy định của khách mà không có nguồn.
+    """
+    q = (query or "").strip()
+    return (
+        len(q) <= _CAU_HOI_DAI_NHAT
+        and is_internal_question(q)
+        and bool(_HOI.search(q))
+        and not _KHONG_HOI_TAI_LIEU.search(q)
+    )
+
+
+def la_cau_xin_tu_van(query: str) -> bool:
+    """Người hỏi xin ý kiến, không hỏi một quy định hay con số có sẵn."""
+    return bool(_XIN_TU_VAN.search(query or ""))
+
+
 def is_public_knowledge_question(query: str) -> bool:
     """Câu hỏi về luật, thuế, thủ tục — thứ nằm ngoài công ty."""
     return bool(_PUBLIC_KNOWLEDGE.search(query or ""))
@@ -578,5 +625,7 @@ __all__ = [
     "loc_truy_van_web",
     "is_internal_question",
     "is_public_knowledge_question",
+    "la_cau_xin_tu_van",
+    "phai_tim_trong_kho",
     "KHONG_CO_TAI_LIEU",
 ]

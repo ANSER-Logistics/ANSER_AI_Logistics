@@ -134,9 +134,10 @@ class Prompts:
         """)
         + _KHONG_TU_TINH
         + dedent("""\
-            Dùng thông tin trong TÀI LIỆU dưới đây nếu liên quan; nếu không liên quan
-            thì dùng kiến thức của bạn.
-            Không bình luận về việc tài liệu có hay không có thông tin.
+            CHỈ trả lời bằng thông tin có trong TÀI LIỆU dưới đây.
+            TÀI LIỆU không có câu trả lời thì nói rõ là tài liệu hiện có chưa nói về
+            việc này, rồi dừng. Không đoán, không lấy kiến thức chung thay cho quy
+            định, giá hay số liệu của cửa hàng.
             Không xuất JSON. Không viết code.
 
             TÀI LIỆU:
