@@ -7,7 +7,10 @@ Việc bật server thật chạy ở bước CI riêng (không ở pytest: bậ
 
 from __future__ import annotations
 
-from offline_training.kiem_server_that import danh_gia
+import os
+
+from offline_training.kiem_server_that import danh_gia, moi_truong_server
+from src.api import hmac_auth
 
 TOT = (
     {"status": "ok"},
@@ -40,3 +43,13 @@ def test_tung_phan_hoi_sai_thi_dung_mot_kiem_do():
 def test_phan_hoi_khong_phai_json_thi_do_khong_no():
     """Server trả chuỗi lỗi hay None: phép chấm phải báo hỏng chứ không ném ngoại lệ."""
     assert not any(_ok("Internal Server Error", None, "x", None).values())
+
+
+def test_cau_hinh_hmac_cua_server_thu_duoc_brain_chap_nhan(monkeypatch):
+    """`--hmac` từng hỏng khi Brain bắt thêm một biến bắt buộc (#387): server thử không khởi động mà không test nào đỏ."""
+    for ten in [t for t in os.environ if t.startswith("API_HMAC_")]:
+        monkeypatch.delenv(ten)
+    for ten, gia_tri in moi_truong_server(True).items():
+        if ten.startswith("API_HMAC_"):
+            monkeypatch.setenv(ten, gia_tri)
+    hmac_auth.kiem_cau_hinh()   # ném RuntimeError nếu Brain sẽ từ chối khởi động
