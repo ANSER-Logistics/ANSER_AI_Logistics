@@ -36,13 +36,16 @@ class FakeEmbedder:
 
 
 class FakeReranker:
-    """Điểm = số từ khoá truy vấn xuất hiện trong đoạn (logit thô)."""
+    """
+    Điểm = số từ khoá truy vấn xuất hiện trong đoạn (logit thô). Không trùng từ nào là -3: đo 22/12/2026, đoạn cao điểm nhất của
+    27/28 câu ngoài kho được ViRanker thật cho dưới -2,8.
+    """
     def predict(self, pairs, **kwargs):
         out = []
         for query, doc in pairs:
             tu = [w for w in query.lower().split() if len(w) > 2]
             trung = sum(1 for w in tu if w in doc.lower())
-            out.append(float(trung * 2 - 1))
+            out.append(float(trung * 2 - 3))
         return out
 
 
