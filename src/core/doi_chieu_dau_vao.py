@@ -53,11 +53,11 @@ _COT = (
     ("thue", ("tien thue gtgt", "thue gtgt")),
     ("tong", ("tong tien thanh toan", "tong thanh toan", "tong cong")),
 )
-_KY_TU_DEN = re.compile(r"tu ngay (\d{1,2}[/.-]\d{1,2}[/.-]\d{4}) den ngay (\d{1,2}[/.-]\d{1,2}[/.-]\d{4})")
-_KY_TU_DEN_CHU = re.compile(r"tu ngay (\d{1,2}) thang (\d{1,2}) nam (\d{4}) den ngay (\d{1,2}) thang (\d{1,2}) nam (\d{4})")
-_NGAY_CHU = re.compile(r"\bngay \d{1,2} thang \d{1,2} nam \d{4}\b")     # ngày ban hành Thông tư, ngày in: không phải kỳ
+# "Từ ngày … đến (hết) ngày …", ngày viết bằng số hoặc bằng chữ; ngày đầu có thể không ghi năm.
+_KY_TU_DEN = re.compile(r"tu ngay (\d{1,2})(?:[/.-]| thang )(\d{1,2})(?:(?:[/.-]| nam )(\d{4}))?"
+                        r" den (?:het )?ngay (\d{1,2})(?:[/.-]| thang )(\d{1,2})(?:[/.-]| nam )(\d{4})")
 _KY_NHIEU_THANG = re.compile(r"tu thang (\d{1,2})(?:\s*(?:/|nam)\s*(\d{4}))? den thang (\d{1,2})\s*(?:/|nam)\s*(\d{4})")
-_KY_THANG = re.compile(r"\bthang (\d{1,2}) nam (\d{4})\b")
+_KY_THANG = re.compile(r"(?<!ngay \d )(?<!ngay \d\d )\bthang (\d{1,2}) nam (\d{4})\b")
 _KY_QUY = re.compile(r"\bquy (1|2|3|4|i|ii|iii|iv) nam (\d{4})\b")
 _QUY_LA_MA = {"i": 1, "ii": 2, "iii": 3, "iv": 4}
 # Nhãn dòng tổng ngoài các nhãn của `_la_nhan_cong`.
@@ -215,12 +215,9 @@ def _la_dong_danh_so(row: list[Any]) -> bool:
 def _ky_tieu_de(rows: list[list[Any]]) -> Optional[tuple[dt.date, dt.date]]:
     blob = bo_dau(" ".join(_chu(c) for r in rows for c in r if c is not None))
     if m := _KY_TU_DEN.search(blob):
-        a, b = _ngay(m.group(1)), _ngay(m.group(2))
+        d1, t1, n1, d2, t2, n2 = m.groups()
+        a, b = _ngay(f"{d1}/{t1}/{n1 or n2}"), _ngay(f"{d2}/{t2}/{n2}")
         return (a, b) if a and b and a <= b else None
-    if m := _KY_TU_DEN_CHU.search(blob):
-        a, b = _ngay("/".join(m.groups()[:3])), _ngay("/".join(m.groups()[3:]))
-        return (a, b) if a and b and a <= b else None
-    blob = _NGAY_CHU.sub(" ", blob)
     if m := _KY_NHIEU_THANG.search(blob):
         dau, cuoi, nam = int(m.group(1)), int(m.group(3)), int(m.group(4))
         nam_dau = int(m.group(2) or nam)
@@ -534,23 +531,33 @@ def doi_chieu(hoa_don: list[HoaDonVao], bang: BangMua, tu_ngay: Optional[dt.date
         if not (d.so and d.mst and d.ky_hieu and d.ngay):
             thieu_truong.setdefault(d.so, []).append(d)
 
-    def tim_thieu_truong(h: HoaDonVao, da_khop_chac: set[int]) -> list[DongMua]:
+    nhom_cua = {d.dong: g for g in nhom.values() for d in g.dong}
+
+    def don_vi(d: DongMua) -> tuple[Any, ...]:
+        """Các dòng sổ của cùng một lần ghi: một nhóm khoá, hoặc cùng số, người bán và chứng từ."""
+        g = nhom_cua.get(d.dong)
+        return ("nhom", id(g)) if g else ("le", d.so, d.mst, d.ten, d.so_ct)
+
+    def cung_tien(h: HoaDonVao, dong: list[DongMua]) -> bool:
+        tong = _tong_so(dong, h)
+        return h.tong is not None and tong is not None and abs(h.tong - tong) <= _dung_sai(dong)
+
+    def tim_thieu_truong(h: HoaDonVao, da_nhan: set[int]) -> list[list[DongMua]]:
         """
-        Dòng sổ KHÔNG loại trừ được là hoá đơn này: trường nào hai bên cùng có thì phải trùng, trường sổ để trống thì không loại được.
-        Có dòng như vậy thì không được nói "không thấy trong bảng mua hàng".
+        Các lần ghi trong sổ KHÔNG loại trừ được là hoá đơn này: trường nào hai bên cùng có thì phải trùng, trường sổ để trống thì
+        không loại được. Lần ghi trùng tiền đứng trước. Dòng đã nhận cho hoá đơn khác thì không dùng lại.
         """
-        ra = []
+        ra: dict[tuple[Any, ...], list[DongMua]] = {}
         for d in thieu_truong.get(h.so, []) + thieu_truong.get("", []):
-            if d.dong in da_khop_chac or (d.ky_hieu and h.ky_hieu and d.ky_hieu != h.ky_hieu) or (d.ngay and h.ngay and d.ngay != h.ngay):
+            if d.dong in da_nhan or (d.ky_hieu and h.ky_hieu and d.ky_hieu != h.ky_hieu) or (d.ngay and h.ngay and d.ngay != h.ngay):
                 continue
-            tong = _tong_so([d], h)
-            cung_tien = h.tong is not None and tong is not None and abs(h.tong - tong) <= _dung_sai([d])
             if not d.so:                                           # không có số: đòi đúng người bán và đúng tiền
-                if d.mst == h.mst and cung_tien:
-                    ra.append(d)
-            elif _mst_gan(h.mst, d.mst) or cung_tien:
-                ra.append(d)
-        return ra
+                hop = d.mst == h.mst and cung_tien(h, [d])
+            else:
+                hop = _mst_gan(h.mst, d.mst) or cung_tien(h, [d])
+            if hop:
+                ra.setdefault(don_vi(d), []).append(d)
+        return sorted(ra.values(), key=lambda cac: not cung_tien(h, cac))
 
     # Tệp trùng: cùng một hoá đơn đưa vào hai lần thì chỉ so một lần.
     theo_khoa: dict[tuple[Any, ...], list[HoaDonVao]] = {}
@@ -636,13 +643,17 @@ def doi_chieu(hoa_don: list[HoaDonVao], bang: BangMua, tu_ngay: Optional[dt.date
                 ly_do_lech = "Chênh đúng bằng tiền thuế GTGT: có thể sổ chưa ghi thuế."
             lech.append(_muc(h, g, ly_do_lech + ghi_ngay, tong_so))
 
-    da_khop_chac = {d.dong for g in nhom.values() if g.da_dung for d in g.dong}
-    nhom_cua = {d.dong: g for g in nhom.values() for d in g.dong}
+    da_nhan = {d.dong for g in nhom.values() if g.da_dung for d in g.dong}
+    # Hoá đơn có lần ghi trùng tiền được nhận dòng trước.
+    chua_thay.sort(key=lambda x: not any(cung_tien(x[0], cac) for cac in tim_thieu_truong(x[0], da_nhan)))
     for h, ly_do in chua_thay:                          # lượt 2: trước khi gọi là sót, tìm lý do để không kết luận
         if g := tim_gan(h):
             g.da_dung = True
+            da_nhan.update(d.dong for d in g.dong)
             khong_du.append(_muc(h, g, "Sổ có dòng cùng số và ngày hoá đơn nhưng mã số thuế người bán trống hoặc khác: kiểm tay."))
-        elif dong_nghi := tim_thieu_truong(h, da_khop_chac):
+        elif cac_lan := tim_thieu_truong(h, da_nhan):
+            dong_nghi = cac_lan[0]                              # một hoá đơn nhận một lần ghi, không cộng các lần ghi khác nhau
+            da_nhan.update(d.dong for d in dong_nghi)
             for d in dong_nghi:
                 if d.dong in nhom_cua:
                     nhom_cua[d.dong].da_dung = True
@@ -661,6 +672,8 @@ def doi_chieu(hoa_don: list[HoaDonVao], bang: BangMua, tu_ngay: Optional[dt.date
             ghi = "Không thấy trong bảng mua hàng."
             if h.lien_quan:
                 ghi += " Đây là hoá đơn thay thế hoặc điều chỉnh."
+            if tim_thieu_truong(h, set()):
+                ghi += " Có dòng sổ thiếu thông tin trông giống nhưng đã tính cho hoá đơn khác: xem cả hai."
             if (khoang_so[1] - h.ngay).days < SAT_CUOI_KY:
                 ghi += " Lập sát cuối kỳ: có thể đã hạch toán sang kỳ sau, xem cả sổ kỳ sau."
             thieu.append(_muc(h, None, ghi))

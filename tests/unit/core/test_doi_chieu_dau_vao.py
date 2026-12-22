@@ -393,3 +393,28 @@ def test_so_khong_co_cot_ky_hieu_hai_hoa_don_cung_so_khong_bao_lech_gia():
     assert kq["lech_tien"] == kq["thieu_trong_so"] == kq["khong_co_tep"] == []
     assert len(kq["khong_du_thong_tin"]) == 2 and all(m["chenh"] is None for m in kq["khong_du_thong_tin"])
 
+
+
+def test_mot_dong_so_thieu_thong_tin_chi_giai_thich_duoc_mot_hoa_don():
+    khong_so = _bo_truong(dong(9, gia_tri=1_000_000, thue=100_000), "Số hóa đơn", "Ngày hóa đơn", "Ký hiệu hóa đơn")
+    kq = doi_chieu([hd(1, ngay=1), hd(2, ngay=8), hd(3, ngay=15)], bang(khong_so))
+    assert len(kq["khong_du_thong_tin"]) == 1 and len(kq["thieu_trong_so"]) == 2
+    assert all("đã tính cho hoá đơn khác" in m["ly_do"] for m in kq["thieu_trong_so"])
+
+
+def test_dong_so_cung_so_cua_hai_nguoi_ban_khong_bi_cong_don():
+    cot = ("Mã số thuế/CCCD", "Ngày hóa đơn")
+    kq = doi_chieu([hd(5)], bang(_bo_truong(dong(5, ct="PK1"), *cot), _bo_truong(dong(5, ncc="B", ct="PK2", gia_tri=7_000_000, thue=700_000), *cot)))
+    cua_hd = [m for m in kq["khong_du_thong_tin"] if m["ref"] == "hd5.xml"]
+    assert [(m["tong_so"], m["chenh"]) for m in cua_hd] == [(1_100_000, 0)]
+
+
+@pytest.mark.parametrize("dong_ky", [
+    "Từ ngày 01 tháng 12 đến ngày 31 tháng 12 năm 2026",
+    "Từ ngày 01 tháng 12 năm 2026 đến hết ngày 31 tháng 12 năm 2026",
+    "Từ ngày 01 tháng 12 năm 2026 đến ngày 31/12/2026",
+    "Từ ngày 01/12 đến ngày 31/12/2026",
+])
+def test_ky_viet_bang_chu_hoac_tron_so_va_chu(dong_ky):
+    kq = doi_chieu([hd(1, ngay=1), hd(3, ngay=30)], bang(dong(2, ngay=10), ky=dong_ky))
+    assert kq["khoang"]["so_sach"] == ["2026-12-01", "2026-12-31"] and so_cua(kq["thieu_trong_so"]) == ["1", "3"]
