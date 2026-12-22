@@ -522,7 +522,44 @@ def kiem_suy_bien(answer: str) -> str | None:
     return None
 
 
-def guard_answer(answer: str, context: str, *, for_customer: bool = False) -> GuardVerdict:
+# Người dùng hỏi để XÁC NHẬN chính con số trong câu: "phí ship 30.000 đúng không", "có phải 30.000 không".
+_HOI_XAC_NHAN = re.compile(r"\b(?:đúng|dung|phải|phai|chuẩn|chuan)\s+(?:không|khong|ko|chưa|chua)\b|\b(?:có phải|co phai)\b|\b(?:à|hả|nhỉ)\W*$", re.IGNORECASE)
+# Con số là giá trị của chính đơn hàng đang hỏi ("đơn 2.500.000"), không phải một mức của quy định ("đơn từ 500.000").
+_GIA_TRI_DON = re.compile(r"\b(?:đơn|don|đơn hàng|don hang|hoá đơn|hóa đơn|hoa don|mua|đặt|dat|trị giá|tri gia)\s*$", re.IGNORECASE)
+
+
+def _so_tien_trong_cau_hoi(cau_hoi: str, answer: str, context: str) -> str:
+    """
+    Các số tiền người dùng tự nêu trong câu hỏi mà câu trả lời được nhắc lại, mỗi số một dòng.
+
+    "đơn 2.500.000 đồng có được miễn phí ship không", tài liệu ghi "miễn phí ship cho đơn từ 500.000": câu trả lời đúng nhắc lại 2.500.000,
+    con số không có trong tài liệu nào. Trừ một trường hợp: câu hỏi xin xác nhận chính con số đó ("phí ship 30.000 đúng không") mà câu trả
+    lời không nêu số tiền nào của tài liệu. Cho qua ở đó là để model gật theo con số sai của người hỏi.
+    """
+    q = cau_hoi or ""
+    so = [
+        (m.group(0), bool(_GIA_TRI_DON.search(q[: m.start()])))
+        for m in _SO_KEM_THANG.finditer(q)
+        if la_hinh_dang_tien(_bo_khong_thap_phan(m.group(1)), m.group(2), q[m.end():])
+    ]
+    so += [(str(gia_tri), bool(_GIA_TRI_DON.search(q[:vi_tri]))) for vi_tri, gia_tri in so_bang_chu(q)]
+    if _HOI_XAC_NHAN.search(q):
+        cua_tai_lieu = _so_tien(context) - _so_tien(q)
+        if not (_so_tien(answer) & cua_tai_lieu):
+            so = [x for x in so if x[1]]
+    return "\n".join(tho for tho, _ in so)
+
+
+def _so_tien(text: str) -> set[str]:
+    """Giá trị của các con số có hình dạng tiền trong `text`."""
+    ra = {str(gia_tri) for _, gia_tri in so_bang_chu(text or "")}
+    for m in _SO_KEM_THANG.finditer(text or ""):
+        if la_hinh_dang_tien(_bo_khong_thap_phan(m.group(1)), m.group(2), text[m.end():]):
+            ra |= numbers_in(m.group(0))
+    return ra
+
+
+def guard_answer(answer: str, context: str, *, for_customer: bool = False, cau_hoi: str = "") -> GuardVerdict:
     """
     Soát câu trả lời do model viết TRƯỚC KHI cho ra ngoài.
 
@@ -532,12 +569,15 @@ def guard_answer(answer: str, context: str, *, for_customer: bool = False) -> Gu
 
     `for_customer=True` bật thêm lớp chặn lộ biên lợi nhuận — dùng cho nội dung
     soạn để gửi thẳng khách hàng cuối.
+
+    `cau_hoi` (nhánh tra tài liệu): câu trả lời được nhắc lại số tiền người dùng tự nêu, xem `_so_tien_trong_cau_hoi`. Chỉ nới phép kiểm số
+    bịa; chốt dấu lãi/lỗ và chốt tỷ lệ vẫn chỉ so với `context`.
     """
     if not (answer or "").strip():
         return GuardVerdict(False, "Tôi chưa tạo được câu trả lời cho câu này.",
                             reason="rỗng")
 
-    ok, bad = narration_numbers_ok(answer, context)
+    ok, bad = narration_numbers_ok(answer, f"{context}\n{_so_tien_trong_cau_hoi(cau_hoi, answer, context)}" if cau_hoi else context)
     if not ok:
         logger.warning("Chặn câu trả lời: bịa số %s", bad)
         return GuardVerdict(False, _LOI_TU_CHOI_SO.format(so=bad),

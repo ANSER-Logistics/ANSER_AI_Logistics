@@ -55,8 +55,11 @@ from src.core.engine import TASK_REGISTRY
 from src.core.grounding import LOI_SUY_BIEN, guard_answer, kiem_suy_bien
 from src.core.ket_qua_gan_nhat import KetQuaGanNhat, khoi_giai_thich, la_khoi_giai_thich
 from src.core.retrieval_policy import (
-    cau_khong_co_tai_lieu,
+    NGUON_LOI_NGUOI_DUNG,
+    cau_khi_kho_khong_co,
     decide_web_fallback,
+    dieu_nguoi_dung_da_noi,
+    ghi_chu_kien_thuc_chung,
     ghi_chu_nguon,
     phai_noi_khong_co_tai_lieu,
     tach_nguon_web,
@@ -1125,11 +1128,13 @@ async def chat_endpoint(
             # chung chung" (sửa 05/08/2026).
             context_docs = ""
             found_internal = False
+            kho_tra_duoc = False        # kho trả lời được câu tìm, kể cả khi không có đoạn nào
             kb_ws = _kb_workspace()
 
             if runtime.kb:
                 try:
                     passages = await chay_tren_kho(runtime.kb.search, kb_ws, user_msg, top_k=2)
+                    kho_tra_duoc = True
                     if passages:
                         from src.core.knowledge import format_for_prompt
                         context_docs = f"[TÀI LIỆU NỘI BỘ]\n{format_for_prompt(passages)}"
@@ -1147,6 +1152,8 @@ async def chat_endpoint(
                         "KB search lỗi: %s", loai_loi(),
                         extra={"request_id": request_id},
                     )
+            else:
+                logger.warning("Chưa có kho tài liệu (khởi tạo lỗi, xem kb_error ở /health)", extra={"request_id": request_id})
 
             if not found_internal:
                 # Không thấy trong tài liệu thì KHÔNG mặc nhiên tra web. Trả một
@@ -1154,6 +1161,10 @@ async def chat_endpoint(
                 # nào" là loại sai tệ nhất: nghe hợp lý, không dấu hiệu nghi ngờ,
                 # người đọc đang cần ra quyết định.
                 quyet = decide_web_fallback(user_msg)
+                # Router chuyển một số câu sang đây chỉ để tra kho cho chắc. Kho không có mà câu cũng không hỏi quy định hay con số của cửa
+                # hàng ("có cách nào giữ khách của mình không") thì trả lời như hội thoại thường.
+                nhu_hoi_thoai = metric.router_method == "noi_bo" and not phai_noi_khong_co_tai_lieu(user_msg)
+                luu_y = ghi_chu_kien_thuc_chung(user_msg, kho_tra_duoc=kho_tra_duoc) if nhu_hoi_thoai else ""
                 metric.web_fallback = quyet.allow
                 logger.info(
                     "RETRIEVAL: web=%s (%s)", quyet.allow, quyet.reason,
@@ -1166,14 +1177,17 @@ async def chat_endpoint(
                         f"[KẾT QUẢ TÌM KIẾM]\n{doc_cho_mo_hinh}" if web_results else ""
                     )
                     chu_thich_nguon = ghi_chu_nguon([], nguon_tra_cuu, not web_results)
-                elif metric.router_method == "noi_bo" and not phai_noi_khong_co_tai_lieu(user_msg):
-                    # Router chuyển câu này sang tra kho cho chắc. Kho không có mà câu cũng không hỏi quy định hay con số của cửa hàng
-                    # ("có cách nào giữ khách của mình không") thì trả lời như hội thoại thường.
+                elif (not nhu_hoi_thoai or luu_y) and (da_noi := dieu_nguoi_dung_da_noi(user_msg, history)):
+                    # Người dùng đã tự nói điều này ở lượt trước. Đi đúng đường của tài liệu: chỉ trả lời theo các câu đó, số qua chốt neo.
+                    context_docs = "[NGƯỜI DÙNG ĐÃ NÓI Ở CÁC LƯỢT TRƯỚC]\n" + "\n".join(f"- {c}" for c in da_noi)
+                    chu_thich_nguon = NGUON_LOI_NGUOI_DUNG
+                elif nhu_hoi_thoai:
                     resp = dem.cong(await runtime.manager.answer_general(user_msg, history=history))
+                    chu_thich_nguon = luu_y
                 else:
                     # Câu tất định — đây là lúc hệ thống thú nhận không biết, và
                     # câu thú nhận đó không được nhờ model diễn đạt lại.
-                    resp = cau_khong_co_tai_lieu(user_msg)
+                    resp = cau_khi_kho_khong_co(user_msg, kho_tra_duoc=kho_tra_duoc)
                     metric.asked_back = True
 
             if not resp:
@@ -1216,7 +1230,7 @@ async def chat_endpoint(
             metric.blocked_reason = f"suy biến: {ly_do_suy_bien}"
             cleaned = LOI_SUY_BIEN
         elif grounding_ctx:
-            verdict = guard_answer(cleaned, grounding_ctx)
+            verdict = guard_answer(cleaned, grounding_ctx, cau_hoi=user_msg if cat == "RETRIEVAL" else "")
             if verdict.blocked:
                 logger.warning(
                     "Chặn câu trả lời (%s: %s)", verdict.reason, verdict.offending,
