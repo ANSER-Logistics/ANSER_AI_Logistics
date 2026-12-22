@@ -92,11 +92,18 @@ def danh_gia(health: Any, vat: Any, quote: Any, openapi: Any) -> list[dict[str, 
     return ra
 
 
-def chay(han_khoi_dong: float = 60.0, hmac: bool = False) -> dict[str, Any]:
-    port = cong_trong()
+def moi_truong_server(hmac: bool) -> dict[str, str]:
+    """Biến môi trường cho server thử. Ở `enforce`, Brain đòi mỗi khoá khai mã khách được phép (#367), thiếu thì không khởi động."""
     moi_truong = {**os.environ, "ENV": "LOCAL", "PYTHONUTF8": "1"}
     if hmac:
-        moi_truong.update({"API_HMAC_MODE": "enforce", "API_HMAC_KEY_THU": KHOA_THU, "API_AUTH_TOKEN": "khong-dung-o-enforce"})
+        moi_truong.update({"API_HMAC_MODE": "enforce", "API_HMAC_KEY_THU": KHOA_THU, "API_HMAC_TENANTS_THU": "*",
+                           "API_AUTH_TOKEN": "khong-dung-o-enforce"})
+    return moi_truong
+
+
+def chay(han_khoi_dong: float = 60.0, hmac: bool = False) -> dict[str, Any]:
+    port = cong_trong()
+    moi_truong = moi_truong_server(hmac)
     log = Path(tempfile.gettempdir()) / "anser_kiem_server_that.log"   # ngoài repo: không bao giờ bị commit
     with open(log, "w", encoding="utf-8") as f:
         p = subprocess.Popen([sys.executable, "-m", "uvicorn", "src.api.main:app", "--port", str(port), "--log-level", "warning"],
