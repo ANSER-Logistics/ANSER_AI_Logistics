@@ -164,3 +164,32 @@ def test_cau_bi_cat_thi_noi_ro_cau_da_tra():
     assert f"«{truy_van}»" in ghi_chu_truy_van(cau, truy_van)
     assert ghi_chu_truy_van("thuế tài nguyên là gì", "thuế tài nguyên là gì") == "" and ghi_chu_truy_van(cau, "") == ""
 
+
+
+@pytest.mark.parametrize("cau", [
+    "Thuế môn bài năm nay bao nhiêu",
+    "Luật đất đai có gì mới",
+    "Thuế GTGT là gì",
+    "lệ phí môn bài tháng 1/2026 nộp chậm phạt thế nào",
+    "thuế suất GTGT áp dụng từ 1/2026 là bao nhiêu",
+    "luật quản lý thuế 38/2019 quy định gì",
+    "công ty đóng mã số thuế cần thủ tục gì",
+])
+def test_tu_dau_cau_ky_va_so_hieu_luat_khong_bi_cat(cau):
+    assert loc_truy_van_web(cau) == cau
+
+
+@pytest.mark.parametrize("cau", [
+    "anh tài nguyên có phải nộp thuế tncn không",
+    "anh Tài nguyên nộp thuế tncn thế nào",
+    "chị môi trường nộp thuế tncn thế nào",
+    "bà công đoàn bán hàng có phải nộp thuế không",
+])
+def test_cum_ghep_thanh_ten_sau_danh_xung_khong_di(cau):
+    ra = loc_truy_van_web(cau).lower()
+    assert not {"tài", "nguyên", "môi", "trường", "công", "đoàn"} & set(ra.split())
+
+
+def test_so_chung_tu_trong_cau_co_ten_van_ban_van_khong_di():
+    ra = loc_truy_van_web("theo thông tư mới thì hoá đơn 4512/2024 bị sai, xử lý thuế thế nào")
+    assert "4512" not in ra and "thuế" in ra

@@ -267,7 +267,9 @@ def _do_dai_mo_ta(tu: list[str], j: int, cum: tuple = _CUM_MO_TA) -> int:
 _CUM_DUNG = tuple(sorted(
     (
         ("thanh", "toán"), ("gia", "đình"), ("trung", "thành"), ("thành", "lập"), ("xử", "lý"), ("liên", "quan"), ("hiệu", "quả"), ("thường", "xuyên"),
-        ("đóng", "thuế"), ("đóng", "bảo", "hiểm"), ("đóng", "phí"),
+        ("đóng", "thuế"), ("đóng", "bảo", "hiểm"), ("đóng", "phí"), ("đóng", "lệ", "phí"), ("đóng", "tiền"), ("đóng", "mã"), ("đóng", "cửa"),
+        ("đóng", "bhxh"), ("đóng", "bhyt"), ("đóng", "đủ"), ("đóng", "thiếu"), ("đóng", "chậm"), ("đóng", "trễ"), ("đóng", "muộn"),
+        ("đóng", "thêm"), ("đóng", "các"), ("đóng", "những"), ("đóng", "gì"), ("đóng", "loại"), ("đóng", "mấy"), ("đóng", "bao", "nhiêu"), ("đóng", "gói"),
     ),
     key=len, reverse=True,
 ))
@@ -450,7 +452,7 @@ _CUM_GUI_DUOC = tuple(sorted(
     xe máy; hạng a; hạng b; hạng c; hạng d; hạng e; bao nhiêu tấn; mấy tấn; tải trọng; quá tải; phù hiệu; đất đai; nhà ở; sử dụng đất; giao thông
     cao tốc; tốc độ; nồng độ cồn; biển số; niên hạn; hành trình; giám sát; xử phạt; hành chính; vi phạm hành chính; khoáng sản; phòng cháy
     chữa cháy; người tiêu dùng; tiêu dùng; xuất khẩu; nhập khẩu; công nghiệp; nông nghiệp; khai thác; công đoàn; thai sản; hưu trí; trợ cấp
-    thôi việc; sa thải; nghỉ phép; tăng ca; quý 1; quý 2; quý 3; quý 4; quý i; quý ii; quý iii; quý iv
+    thôi việc; sa thải; nghỉ phép; tăng ca; chậm nhất; thủ tướng; quý 1; quý 2; quý 3; quý 4; quý i; quý ii; quý iii; quý iv
     """.replace("\n", ";").split(";") if c.strip()},
     key=len, reverse=True,
 ))
@@ -466,9 +468,14 @@ _TRUOC_TEN = tuple(tuple(c.split()) for c in (
 _TEN_RIENG_CONG_KHAI = frozenset(tuple(c.split()) for c in (
     "việt nam", "hà nội", "hải phòng", "đà nẵng", "cần thơ", "hồ chí minh", "tp hồ chí minh", "miền bắc", "miền nam", "miền trung",
     "trung quốc", "hoa kỳ", "thái lan", "châu âu",
-    "bộ tài chính", "tổng cục thuế", "tổng cục", "cục thuế", "chi cục", "chính phủ", "quốc hội", "hải quan", "sở kế hoạch",
+    "bộ tài chính", "tổng cục thuế", "thủ tướng", "tổng cục", "cục thuế", "chi cục", "chính phủ", "quốc hội", "hải quan", "sở kế hoạch",
 ))
 
+# Viết hoa giữa câu vẫn giữ: tên văn bản hay được viết "Luật Đất đai", "Thuế GTGT". Sau từ báo trước một tên thì vẫn bị bỏ.
+_TU_LUAT = frozenset({"thuế", "luật"})
+_DANH_XUNG = frozenset({"anh", "chị", "ông", "bà", "cô", "chú", "bác"})
+# Cụm công khai cũng ghép được thành tên người: đứng ngay sau danh xưng thì bỏ cả cụm.
+_CUM_TRUNG_TEN = (("tài", "nguyên"), ("môi", "trường"), ("công", "đoàn"), ("giao", "thông"), ("bảo", "vệ"), ("hành", "trình"))
 _DAU_CAU = ".,;:!?()[]{}\"'“”‘’…–—-"
 # Số hiệu văn bản ("72/2024/NĐ-CP", "72/2024"), mã mẫu tờ khai ("01/GTGT") và đuôi số hiệu đứng riêng. Siết hình dạng: số hiệu tối
 # đa bốn chữ số, năm 19xx hoặc 20xx, phần chữ theo tiền tố đã biết. Nới ra thì "091234/5678" hay "5/long" đi theo.
@@ -481,6 +488,9 @@ _MA_VAN_BAN = re.compile(
 # "72/2024" không có đuôi thì chỉ là số hiệu văn bản khi đứng sau tên loại văn bản: "hoá đơn 4512/2024" là số hoá đơn, không được gửi.
 _SO_NAM = re.compile(r"\d{1,4}/(?:19|20)\d{2}")
 _TRUOC_SO_NAM = re.compile(r"(?:^| )(?:nghị định|thông tư|quyết định|nghị quyết|công văn|luật|chỉ thị|văn bản|nđ|tt|qđ|nq)(?: số)?$")
+_TRUOC_KY = re.compile(r"(?:^| )(?:tháng|quý|kỳ|năm|từ|đến)$")                      # "tháng 1/2026": kỳ, không phải số hiệu
+_CO_LOAI_VAN_BAN = re.compile(r"(?:^| )(?:nghị định|thông tư|quyết định|nghị quyết|công văn|luật|chỉ thị|văn bản)(?: |$)")
+_TRUOC_SO_CHUNG_TU = re.compile(r"(?<!về )(?:hoá đơn|hóa đơn|hđ|phiếu|phiếu thu|phiếu chi|chứng từ|hợp đồng|đơn hàng|biên lai|lệnh|mã|số)(?: số)?$")
 _SO_CHU_SO_LE_TOI_DA = 2  # "quý 3", "tháng 5"; nhiều hơn thế là số bị gõ rời (điện thoại, mã số thuế)
 
 
@@ -500,20 +510,32 @@ def _chi_giu_tu_cong_khai(cau: str) -> str:
     so_le = [i for i, t in enumerate(goc) if t.isdigit() and len(t) == 1]
 
     i = 0
+    dau_cau_tai = 0                                     # vị trí bắt đầu câu đang quét
     while i < len(tho):
+        dau_cau = i == 0 or tho[i - 1].rstrip("\"'”’)")[-1:] in (".", "!", "?")
+        if dau_cau:
+            dau_cau_tai = i
         dai = _cum_tai(loi, i, _CUM_GUI_DUOC)
         if dai:
             viet_hoa = all(t[:1].isupper() and not t.isupper() for t in goc[i : i + dai])
+            if dai == 1 and (dau_cau or loi[i] in _TU_LUAT):        # một từ viết hoa đầu câu là chính tả, không phải tên
+                viet_hoa = False
             giu[i : i + dai] = [not viet_hoa or tuple(loi[i : i + dai]) in _TEN_RIENG_CONG_KHAI] * dai
             i += dai
             continue
         t = goc[i]
-        dau_cau = i == 0 or tho[i - 1].rstrip("\"'”’)")[-1:] in (".", "!", "?")
         if _MA_VAN_BAN.fullmatch(t):
             giu[i] = True
         elif _SO_NAM.fullmatch(t):
             noi_tiep = i >= 2 and loi[i - 1] == "và" and giu[i - 2] and _SO_NAM.match(goc[i - 2]) is not None
-            giu[i] = noi_tiep or _TRUOC_SO_NAM.search(" ".join(loi[max(0, i - 3) : i])) is not None
+            truoc = " ".join(loi[max(0, i - 3) : i])
+            so = int(t.split("/")[0])
+            la_ky = so <= 12 and _TRUOC_KY.search(truoc) is not None
+            # "luật quản lý thuế 38/2019": loại văn bản đứng xa hơn trong cùng câu, số không quá ba chữ số, ngay trước không phải chứng từ.
+            la_van_ban = so <= 999 and _CO_LOAI_VAN_BAN.search(" ".join(loi[dau_cau_tai:i])) is not None and not _TRUOC_SO_CHUNG_TU.search(truoc)
+            giu[i] = noi_tiep or _TRUOC_SO_NAM.search(truoc) is not None or la_ky or la_van_ban
+        elif loi[i] == "quý" and i + 1 < len(tho) and re.fullmatch(r"[1-4]/(?:19|20)\d{2}", goc[i + 1]):
+            giu[i] = True                                                   # "quý 3/2026"; "Quý" đứng nơi khác là tên người
         elif t.isdigit():
             giu[i] = len(t) == 1 and len(so_le) <= _SO_CHU_SO_LE_TOI_DA
         elif loi[i] in _TU_GUI_DUOC:
@@ -530,6 +552,9 @@ def _chi_giu_tu_cong_khai(cau: str) -> str:
             i += dai or 1
             continue
         j = i + dai
+        if loi[i] in _DANH_XUNG and (trung := _cum_tai(loi, j, _CUM_TRUNG_TEN)):
+            giu[j : j + trung] = [False] * trung
+            j += trung
         while j < len(tho) and goc[j][:1].isupper() and not goc[j].isupper():
             giu[j] = False
             j += 1
