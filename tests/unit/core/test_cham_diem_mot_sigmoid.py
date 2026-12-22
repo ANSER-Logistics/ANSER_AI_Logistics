@@ -54,6 +54,24 @@ def test_moi_doan_deu_lac_de_thi_search_tra_rong(monkeypatch):
     assert kb.search("shop_a", "câu không có trong kho", top_k=3) == []
 
 
+@pytest.mark.parametrize("cau, doan_reranker_thay", [
+    ("phi ship noi thanh bao nhieu", "Noi thanh 25.000 dong"),
+    ("phí ship noi thanh bao nhieu", "Nội thành 25.000 đồng"),      # còn một chữ có dấu: giữ nguyên đoạn
+])
+def test_cau_khong_dau_cham_voi_ban_khong_dau_cua_doan(cau, doan_reranker_thay):
+    """Đo 22/12/2026: cặp lệch dấu được ViRanker thật cho điểm sát 0 dù đúng đoạn. Đoạn trả về cho người dùng vẫn nguyên dấu."""
+    thay: list[str] = []
+
+    class _Ghi:
+        def predict(self, pairs, activation_fn=None, **kwargs):
+            thay.extend(doan for _, doan in pairs)
+            return [4.0] * len(pairs)
+
+    ra = _kb(_Ghi()).cham_diem(cau, [("Nội thành 25.000 đồng", {"source": "a.md", "chunk_index": 0})])
+    assert thay == [doan_reranker_thay]
+    assert ra[0][1] == "Nội thành 25.000 đồng"
+
+
 def test_crossencoder_that_cung_chi_mot_sigmoid(tmp_path):
     """Thư viện thật, model tí hon dựng tại chỗ (không tải gì). CI không cài torch nên bỏ qua ở đó (SKIP_DA_KHAI)."""
     torch = pytest.importorskip("torch")
@@ -89,6 +107,14 @@ def test_nguong_rong_la_mac_dinh(monkeypatch, tho):
     """Compose truyền chuỗi RỖNG khi .env không đặt; `float("")` sẽ làm Brain không khởi động."""
     monkeypatch.setenv("KB_RELEVANCE_THRESHOLD", tho)
     assert config.kb_relevance_threshold() == config.KB_RELEVANCE_THRESHOLD_MAC_DINH
+
+
+def test_mac_dinh_nam_giua_hai_nhom_diem_da_do():
+    """
+    Đo 22/12/2026 (107 câu, ViRanker thật): câu ngoài kho cao thứ nhì được 0,056, câu có đáp án thấp nhất còn giữ được 0,247. Mặc định
+    ra khỏi khoảng này thì hoặc trả đoạn lạc đề, hoặc từ chối câu có đáp án: đổi thì phải kèm số đo mới (#34).
+    """
+    assert 0.056 < config.KB_RELEVANCE_THRESHOLD_MAC_DINH < 0.247
 
 
 def test_nguong_hop_le(monkeypatch):

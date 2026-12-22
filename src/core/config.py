@@ -126,6 +126,9 @@ def kb_relevance_threshold() -> float:
     câu có đáp án thấp nhất còn giữ được 0,247; 0,5 thì mất thêm hai câu có đáp án để chặn được câu ngoài kho cuối cùng (0,413). 15 câu tự nhiên trong bộ
     đề đều hỏi MỘT tài liệu, nên đo lại khi có tài liệu của khách (#34).
 
+    Câu gõ hoàn toàn không dấu: 5/15 câu có đáp án được giữ, vì bước tìm ứng viên chỉ lấy được đoạn đúng ở 5 câu (có dấu là 14); ngưỡng
+    không chữa được chỗ đó. Ngoài kho thì từ chối đúng 26/28.
+
     Giá trị hỏng thì lỗi to (như `KB_RERANKER_MAX_LENGTH`): ngưỡng sai chạy lặng lẽ là kho trả đoạn lạc đề, hoặc không trả gì.
     """
     tho = os.getenv("KB_RELEVANCE_THRESHOLD", "").strip()

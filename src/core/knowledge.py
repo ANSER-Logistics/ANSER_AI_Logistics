@@ -66,6 +66,7 @@ from src.core.config import (
     kb_reranker_revision,
 )
 from src.core.sanitize import CHUOI_BI_AN, che_chuoi
+from src.core.tool_planner import _bo_dau, _la_khong_dau
 from src.core.utils import hom_nay_vn, loai_loi
 
 logger = logging.getLogger("projecta.knowledge")
@@ -620,9 +621,12 @@ class KnowledgeBase:
 
     def cham_diem(self, query: str, candidates: list[tuple[str, dict[str, Any]]]) -> list[tuple[float, str, dict[str, Any]]]:
         """Điểm rerank của từng ứng viên, đã chuẩn hoá về 0..1."""
+        # Câu gõ hoàn toàn không dấu thì chấm với bản không dấu của đoạn: ViRanker cho cặp lệch dấu điểm sát 0 dù đúng đoạn
+        # ("phi ship noi thanh ben minh la bao nhieu" được 0,003), nên ngưỡng loại mất tài liệu có thật.
+        doan = [_bo_dau(text) for text, _ in candidates] if _la_khong_dau(query) else [text for text, _ in candidates]
         # Lấy LOGIT rồi áp sigmoid đúng một lần ở dòng dưới. `CrossEncoder.predict` mặc định đã tự áp sigmoid cho model một nhãn;
         # để mặc định thì điểm qua sigmoid hai lần, nằm gọn trong 0,50..0,73 và ngưỡng không loại được đoạn nào (22/12/2026).
-        raw = self.reranker.predict([[query, text] for text, _ in candidates], activation_fn=_giu_logit)
+        raw = self.reranker.predict([[query, text] for text in doan], activation_fn=_giu_logit)
         return [(sigmoid(float(s)), text, meta) for s, (text, meta) in zip(list(raw), candidates)]
 
     def search(
