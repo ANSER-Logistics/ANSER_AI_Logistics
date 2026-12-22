@@ -312,7 +312,7 @@ _RE_NGAY_DA_CHON = re.compile(rf"^{_DONG_NGAY_DA_CHON}(\d{{2}})/(\d{{2}})/(\d{{4
 _RE_MUC_DA_CHON = re.compile(rf"^{_DONG_MUC_DA_CHON}(8|10)%$", re.MULTILINE)
 # Số 8 hay 10 trong câu trả lời chỉ là mức thuế khi kèm "%" hoặc đứng ngay sau chữ chỉ mức, hay cả câu chỉ có nó. "tháng 10", "ngày 10" không phải.
 _MUC_TRONG_TRA_LOI = re.compile(
-    r"(?<!\w)(?:mức|muc|suất|suat|thuế|thue|vat|gtgt|tính|tinh|áp|ap|chọn|chon|lấy|lay|dùng|dung|theo|còn|con)\s*(8|10)(?!\d|[.,]\d)"
+    r"(?<!\w)(?:mức|muc|suất|suat|thuế|thue|vat|gtgt|tính|tinh|áp|ap|chọn|chon|lấy|lay|dùng|dung|theo)\s*(8|10)(?!\d|[.,]\d)(?!\s*(?:ngày|ngay|hôm|hom|tháng|thang|năm|nam)(?!\w))"
     r"(?:\s*(?:%|phần\s+trăm|phan\s+tram))?"
     r"|(?<![\d.,])(8|10)(?!\d|[.,]\d)\s*(?:%|phần\s+trăm|phan\s+tram)"
     r"|^\s*(8|10)(?=\s*[.!]?\s*$)",
@@ -328,7 +328,7 @@ _NGAY_THIEU = re.compile(
     re.IGNORECASE,
 )
 # "giảm" chỉ là chữ đệm khi đi ngay với thuế hay mức: "giảm cho mình 10%" là xin chiết khấu, không phải chọn mức thuế.
-_GIAM_THUE = re.compile(r"(?<!\w)(?:giảm|giam)(?=\s+(?:thuế|thue|vat|gtgt|còn|con|8|10))", re.IGNORECASE)
+_GIAM_THUE = re.compile(r"(?<!\w)(?:giảm|giam)(?=\s+(?:thuế|thue|vat|gtgt|còn|con)(?!\w))", re.IGNORECASE)
 # Chữ được phép đi kèm một câu trả lời. Còn chữ nào khác thì coi là câu mới, không ghép: một hoá đơn khác dán vào không được nhập vào hoá
 # đơn cũ, và "không phải 10%" không được đọc thành "10%".
 _CHU_DEM_TRA_LOI = re.compile(

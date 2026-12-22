@@ -408,7 +408,7 @@ def test_het_han_tra_loi_8_thi_hoi_lai_ngay_lap_roi_doi_sang_10_van_thoat():
 
 @pytest.mark.parametrize("cau", [
     "xin chào", "không phải 10%", "8% hay 10%?", "01/12/2026 và 05/01/2027", "31/02/2026",
-    "giá dầu ngày 01/12/2026 là bao nhiêu", "Gạo thơm 200.000, VAT 10%", "18%", "10,5%", "giảm cho mình 10%", "khong phai 10%",
+    "giá dầu ngày 01/12/2026 là bao nhiêu", "Gạo thơm 200.000, VAT 10%", "18%", "10,5%", "giảm cho mình 10%", "giảm 10%", "còn 10 ngày", "tính 10 ngày", "khong phai 10%",
 ])
 def test_het_han_cau_khong_phai_tra_loi_thi_khong_ghep(cau):
     _, _, hoi, _ = _hai_luot(CAU_HET_HAN)
