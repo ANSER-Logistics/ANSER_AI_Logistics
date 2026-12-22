@@ -1,5 +1,5 @@
 """
-`requirements.lock` phải khớp `requirements.txt`, và lý do bỏ qua lỗ hổng chromadb phải còn đúng (#197).
+`requirements.lock` phải khớp `requirements.txt`, và lý do bỏ qua lỗ hổng trong `ci.yml` phải còn đúng (#197).
 
 Ảnh Docker và CI cài với `-c requirements.lock`. Tệp khoá lệch khỏi `requirements.txt` thì pip báo xung đột lúc dựng ảnh,
 hoặc tệ hơn: một gói mới thêm không được khoá và không được quét.
@@ -52,3 +52,18 @@ def test_khong_import_orjson_truc_tiep():
             if re.search(r"^\s*(?:import|from)\s+orjson\b|ORJSONResponse", p.read_text(encoding="utf-8"), re.MULTILINE)]
     assert not dung, f"{dung} dùng orjson: bỏ `--ignore-vuln` của orjson trong ci.yml và đánh giá lại."
 
+
+def test_khong_goi_imagemath_cua_pillow():
+    """CI bỏ qua CVE-2026-137940 (Pillow < 13.1.0: chia nguyên trong `ImageMath` làm sập tiến trình) vì Brain không gọi `ImageMath`."""
+    dung = [str(p.relative_to(GOC)) for p in [*GOC.glob("src/**/*.py"), *GOC.glob("offline_training/**/*.py"), *GOC.glob("sample_data/**/*.py")]
+            if re.search(r"\bImageMath\b", p.read_text(encoding="utf-8"))]
+    assert not dung, f"{dung} dùng ImageMath: bỏ `--ignore-vuln CVE-2026-137940` trong ci.yml và nâng Pillow."
+
+
+def test_khong_chay_transformers_serve():
+    """CI bỏ qua CVE-2026-145808 (`transformers serve` không giữ model đã ghim). Brain phục vụ model bằng vLLM, không chạy lệnh này."""
+    tep = [p for mau in ("src/**/*.py", "offline_training/**/*", "deploy/**/*", "*.py") for p in GOC.glob(mau)
+           if p.is_file() and (p.suffix in (".py", ".sh", ".yml", ".yaml", ".toml") or p.name.startswith("Dockerfile"))]
+    mau_lenh = r"""transformers(-cli)?["'\s,]+serve\b|transformers\.(cli|commands)\.serv"""
+    dung = [str(p.relative_to(GOC)) for p in tep if re.search(mau_lenh, p.read_text(encoding="utf-8"))]
+    assert not dung, f"{dung} chạy `transformers serve`: bỏ `--ignore-vuln CVE-2026-145808` trong ci.yml và nâng transformers."
