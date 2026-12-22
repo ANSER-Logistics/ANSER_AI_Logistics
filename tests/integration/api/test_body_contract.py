@@ -14,6 +14,7 @@ với lỗi 422 mà không ai đoán được vì sao (30/07/2026).
 from __future__ import annotations
 
 import time
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -210,7 +211,8 @@ def test_partner_so_du_null_KHONG_bi_coi_la_0():
     assert "negative_receivable" not in {f["kind"] for f in resp.json()["findings"]}
 
 
-def test_vat_catalog_nhan_dung_hinh_dang_body_gui():
+def test_vat_catalog_nhan_dung_hinh_dang_body_gui(monkeypatch):
+    monkeypatch.setattr("src.api.routes.tools.hom_nay_vn", lambda: date(2026, 12, 1))      # bảng thuế còn hiệu lực
     resp = client.post("/tools/vat-catalog-audit", json={
         "products": [
             {"code": "VT00001", "name": "Dầu nhớt động cơ 4 kỳ SJ-40 (0.8Lx24)",

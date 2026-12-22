@@ -131,6 +131,73 @@ def kiem_cau_hinh() -> None:
             raise RuntimeError(f"Tên biến {TIEN_TO_KHOA}* cho key id {key_id!r} không hợp lệ (chỉ a-z, 0-9, dấu gạch ngang; tối đa 32).")
         if len(k) < KHOA_TOI_THIEU:
             raise RuntimeError(f"Khoá HMAC của key id {key_id!r} ngắn hơn {KHOA_TOI_THIEU} ký tự.")
+    _kiem_cau_hinh_tenant(cd, khoa)
+
+
+# ---------------------------------------------------------------------------
+# Ràng buộc khách (tenant) với khoá (#367)
+# ---------------------------------------------------------------------------
+#
+# VÌ SAO: `workspace_id` (kho tri thức) và `store_id` (/chat) do bên gọi KHAI. Trước #367, ai giữ một khoá hợp lệ bất kỳ đều
+# khai được mã của khách khác và đọc, ghi, xoá kho tri thức của họ. Danh tính đã kiểm của Brain là KHOÁ, không phải khách,
+# nên phải nói rõ mỗi khoá được làm việc cho khách nào.
+#
+# CẤU HÌNH: `API_HMAC_TENANTS_<ID>` cạnh `API_HMAC_KEY_<ID>`, cùng quy tắc đặt tên key id.
+#   - `*`              khoá này được làm việc cho MỌI khách (bên gọi là nền tảng phục vụ nhiều khách, ví dụ Body).
+#   - `7,abc-uuid,...` chỉ các mã khách liệt kê. Mã ngoài danh sách nhận 403.
+# Không phải bí mật (chỉ là mã khách), nhưng vẫn để trong `.env` cạnh khoá cho dễ soát.
+#
+# CHỈ ÁP Ở `enforce`: ở `off` và `log` danh tính là token dùng chung, không có khoá nào để ràng buộc. Ở `enforce`, MỖI khoá
+# phải có biến tenant, thiếu thì từ chối khởi động: im lặng coi thiếu là "mọi khách" chính là lỗ hổng #367.
+
+TIEN_TO_TENANT = "API_HMAC_TENANTS_"
+MOI_KHACH = "*"
+
+
+def nap_tenant() -> dict[str, Optional[frozenset[str]]]:
+    """`{key_id: tập mã khách}`; `None` nghĩa là mọi khách (`*`). Biến rỗng bị bỏ qua (coi như chưa đặt)."""
+    bang: dict[str, Optional[frozenset[str]]] = {}
+    for ten, gia_tri in os.environ.items():
+        if not ten.startswith(TIEN_TO_TENANT):
+            continue
+        v = gia_tri.strip()
+        if not v:
+            continue
+        key_id = ten[len(TIEN_TO_TENANT):].lower().replace("_", "-")
+        cac = frozenset(x.strip() for x in v.split(",") if x.strip())
+        bang[key_id] = None if cac == {MOI_KHACH} else cac
+    return bang
+
+
+def _kiem_cau_hinh_tenant(cd: str, khoa: Mapping[str, bytes]) -> None:
+    bang_tho = {
+        ten[len(TIEN_TO_TENANT):].lower().replace("_", "-"): v.strip()
+        for ten, v in os.environ.items() if ten.startswith(TIEN_TO_TENANT) and v.strip()
+    }
+    for key_id, v in bang_tho.items():
+        if key_id not in khoa:
+            # Gõ sai tên biến thì ràng buộc nằm im ở một key id không tồn tại, còn khoá thật thì thiếu ràng buộc.
+            raise RuntimeError(f"Có {TIEN_TO_TENANT}* cho key id {key_id!r} nhưng không có khoá {TIEN_TO_KHOA}* tương ứng.")
+        cac = [x.strip() for x in v.split(",") if x.strip()]
+        if MOI_KHACH in cac and len(cac) > 1:
+            raise RuntimeError(f"{TIEN_TO_TENANT}* của key id {key_id!r} trộn '*' với mã khách cụ thể; chọn một trong hai.")
+    if cd != "enforce":
+        return
+    thieu = sorted(k for k in khoa if k not in bang_tho)
+    if thieu:
+        raise RuntimeError(
+            f"API_HMAC_MODE=enforce nhưng khoá {', '.join(thieu)} chưa có {TIEN_TO_TENANT}<ID> (mã khách được phép, "
+            f"hoặc '*' cho mọi khách). Thiếu ràng buộc thì một khoá đọc được kho của mọi khách (#367)."
+        )
+
+
+def tenant_duoc_phep(key_id: str, tenant: object, bang: Optional[Mapping[str, Optional[frozenset[str]]]] = None) -> bool:
+    """Khoá `key_id` có được làm việc cho mã khách `tenant` không. Khoá không có trong bảng: KHÔNG (fail-closed)."""
+    bang = nap_tenant() if bang is None else bang
+    if key_id not in bang:
+        return False
+    cac = bang[key_id]
+    return cac is None or str(tenant).strip() in cac
 
 
 def dang_cuong_che() -> bool:

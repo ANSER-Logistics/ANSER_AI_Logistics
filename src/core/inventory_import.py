@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Optional
 
-from src.core.doc_xlsx import doc_dong_xlsx
+from src.core.doc_xlsx import TRAN_DONG_BANG_DANH_MUC, doc_dong_xlsx
 from src.core.inventory import InventoryLine
 from src.core.utils import bo_dau
 
@@ -41,7 +41,7 @@ _QTY_TOL = 0.01
 
 # Trần dòng khi đọc Excel. Bảng tổng hợp tồn kho của một SME cỡ vài trăm dòng;
 # vượt xa mức này gần như chắc chắn là nhầm sang bảng kê chi tiết.
-_MAX_ROWS = 50_000
+_MAX_ROWS = TRAN_DONG_BANG_DANH_MUC
 
 _DATE_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 # '25.000', '1.500.000' — mọi nhóm sau dấu chấm đều đúng 3 chữ số.

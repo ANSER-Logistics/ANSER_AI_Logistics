@@ -17,6 +17,8 @@ Số lượng: `qty` khác 1 mà không có trong câu thì hỏi lại.
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from src.core.doc_dau_vao import (
@@ -289,3 +291,41 @@ def test_so_luong_bool_va_khong_phai_so_bi_bo_qua():
 def test_cac_tool_khac_khong_bi_dong_vao():
     args, hoi, ly_do = chot_dau_vao("quote", {"items": [{"qty": 99, "is_reduced_vat": True}]}, "báo giá")
     assert args["items"][0] == {"qty": 99, "is_reduced_vat": True} and ly_do != "so_luong"
+
+
+# ---------------------------------------------------------------------------
+# Sau hạn của bảng tra thuế (#350): `/chat` không gợi ý 8% theo bảng
+# ---------------------------------------------------------------------------
+
+CAU_HET_HAN = "Dầu nhớt Caltex 1.000.000, chưa gồm VAT"
+ITEMS = [{"name": HANG_DUOC_GIAM, "price": 1_000_000, "qty": 1}]
+
+
+@pytest.mark.parametrize("hom_nay, ly_do", [
+    (date(2026, 12, 31), "thue_suat"),       # còn đúng hạn: hỏi 8% hay 10% như cũ
+    (date(2027, 1, 1), "bang_het_han"),      # hết hạn, câu không ghi ngày lập: hỏi ngày lập hay 10%
+])
+def test_bang_tra_het_han_thi_khong_goi_y_muc_8(hom_nay, ly_do):
+    args, hoi, kq = chot_dau_vao("vat", {"items": ITEMS}, CAU_HET_HAN, hom_nay=hom_nay)
+    assert kq == ly_do and hoi and ("không dùng nó để gợi ý mức 8%" in hoi) == (ly_do == "bang_het_han")
+
+
+def test_het_han_nhung_hoa_don_ghi_ngay_trong_han_thi_van_hoi_nhu_cu():
+    _, _, kq = chot_dau_vao("vat", {"items": ITEMS}, CAU_HET_HAN + ", lập ngày 15/12/2026", hom_nay=date(2027, 2, 1))
+    assert kq == "thue_suat"
+
+
+def test_het_han_nguoi_dung_chon_10_thi_tinh_tiep():
+    args, hoi, kq = chot_dau_vao("vat", {"items": ITEMS}, CAU_HET_HAN + ", thuế 10%", hom_nay=date(2027, 2, 1))
+    assert (hoi, kq) == (None, "ok") and all(i.get("is_reduced_vat") is False for i in args["items"])
+
+
+def test_het_han_chon_8_ma_khong_ghi_ngay_thi_van_hoi_ngay_lap():
+    _, hoi, kq = chot_dau_vao("vat", {"items": ITEMS}, CAU_HET_HAN + ", thuế 8%", hom_nay=date(2027, 2, 1))
+    assert kq == "bang_het_han" and "ngày lập" in hoi
+
+
+def test_ngay_lap_sau_han_chon_8_thi_de_cong_cu_vat_tu_choi():
+    """Có ngày lập rõ ràng ngoài hạn mà người dùng vẫn chọn 8%: `/tools/vat` từ chối và nêu căn cứ, không hỏi lại ở đây."""
+    args, hoi, kq = chot_dau_vao("vat", {"items": ITEMS}, CAU_HET_HAN + ", lập ngày 05/01/2027, thuế 8%", hom_nay=date(2027, 2, 1))
+    assert kq == "ok" and args["invoice_date"] == "2027-01-05"

@@ -139,3 +139,11 @@ def test_route_nhap_tep_cung_duoc_dem_va_bo_soat_thi_la_thieu(capsys, tmp_path, 
     assert "phát hiện: chưa biết" in capsys.readouterr().out
     tuan, hong_dong = sd.gom_tuan([json.dumps({**ghi[0], "so_phat_hien": None})])
     assert hong_dong == 0 and [x["dat"] for x in tuan.values()] == [1]
+
+
+def test_bang_thue_het_hieu_luc_thi_khong_dem_loi_bao(monkeypatch):
+    monkeypatch.setattr("src.api.routes.tools.hom_nay_vn", lambda: date(2027, 1, 2))
+    with TestClient(app) as client:
+        kq = client.post("/tools/vat-catalog-audit", json={"products": [{"code": "A", "name": "Dầu nhớt động cơ 20W50"}]})
+    assert [f["kind"] for f in kq.json()["findings"]] == ["vat_table_expired"]
+    assert [(d.get("so_phat_hien"), d.get("soat_thieu")) for d in _nhat_ky()] == [(None, 1)]

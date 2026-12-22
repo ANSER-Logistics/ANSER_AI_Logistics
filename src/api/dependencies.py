@@ -373,6 +373,22 @@ async def auth_guard_hmac(x_api_token: Optional[str] = Header(None)) -> None:
     require_api_token(x_api_token)
 
 
+def kiem_quyen_tenant(tenant: object) -> None:
+    """
+    403 nếu khoá đã xác thực không được làm việc cho mã khách `tenant` (#367). Gọi ở MỌI lối vào nhận mã khách từ bên gọi
+    (`workspace_id` ở `/knowledge/*`, `store_id` ở `/chat`), SAU khi đã kiểm mã khách không rỗng.
+
+    Chỉ có tác dụng ở `API_HMAC_MODE=enforce`: ở chế độ khác không có khoá riêng nào để ràng buộc (xem `hmac_auth`).
+    Nhật ký ghi key id, không ghi mã khách được khai (giữ nhật ký khỏi danh sách khách).
+    """
+    if not hmac_auth.dang_cuong_che():
+        return
+    key_id = hmac_auth.key_id_xac_thuc.get()
+    if not hmac_auth.tenant_duoc_phep(key_id, tenant):
+        logging.getLogger("anser.hmac").warning("tenant: key_id=%s bị từ chối mã khách ngoài phạm vi (#367)", key_id or "-")
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+
 def _coerce_identity(raw: str) -> Union[int, str]:
     """Giữ nguyên hình dạng: '7' -> 7, còn UUID thì để nguyên chuỗi."""
     try:

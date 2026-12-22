@@ -35,3 +35,32 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"                       # Giữ các action trong .github/workflows/ ở bản mới, gộp chung mỗi tháng
+    target-branch: "feat/workflow-format-and-deterministic-core"
+    schedule:
+      interval: "monthly"
+      timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 2
+    labels: ["enhancement"]
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "docker"
+    directory: "/deploy"                 # deploy/Dockerfile: chỉ nhận bản vá (3.12.x), không nhảy 3.12 -> 3.13 hay major
+    target-branch: "feat/workflow-format-and-deterministic-core"
+    schedule:
+      interval: "monthly"
+      timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 2
+    labels: ["enhancement"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
