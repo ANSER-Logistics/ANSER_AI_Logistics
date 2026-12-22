@@ -125,6 +125,10 @@ jobs:
       #             (tests/contracts/test_tep_khoa.py giữ điều đó đúng).
       #   orjson (PYSEC-2026-4403 đến 4406, 12/12/2026): chưa có bản sửa (3.13.0 là bản mới nhất); gói kéo theo từ chromadb, và chromadb
       #             chỉ gọi nó trong máy khách HTTP và máy chủ của nó. Brain không import orjson (cùng test giữ điều đó).
+      #   pillow (CVE-2026-137940, 22/12/2026): bản sửa là 13.1.0, chưa có trên PyPI. Lỗi ở phép chia nguyên của `ImageMath`, Brain không gọi
+      #             `ImageMath` (cùng test giữ điều đó). GỠ dòng này và nâng tệp khoá khi 13.1.0 phát hành.
+      #   transformers (CVE-2026-145808): chỉ ở lệnh `transformers serve`; bản sửa là 5.25.0 (#287 lo việc nâng 5.x). Brain không chạy lệnh đó
+      #             (cùng test giữ điều đó).
       - name: pip-audit trên requirements.lock
         run: |
           pip install pip-audit==2.10.1
@@ -142,7 +146,9 @@ jobs:
           --ignore-vuln PYSEC-2026-4403 \
           --ignore-vuln PYSEC-2026-4404 \
           --ignore-vuln PYSEC-2026-4405 \
-          --ignore-vuln PYSEC-2026-4406
+          --ignore-vuln PYSEC-2026-4406 \
+          --ignore-vuln CVE-2026-137940 \
+          --ignore-vuln CVE-2026-145808
       - name: Ảnh Brain dựng được từ tệp khoá, không có CUDA, server khởi động, vẽ hoá đơn được
         run: |
           docker build -f deploy/Dockerfile -t brain-ci .
