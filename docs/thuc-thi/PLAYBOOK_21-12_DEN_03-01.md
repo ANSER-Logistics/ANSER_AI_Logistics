@@ -45,6 +45,8 @@ Việc của Body đi bằng issue mẫu "Việc cần làm" (§3b), không mở
 
 Bản định hướng 21/12 xếp "XML, OCR, VLM" vào P0; ngày 12/12 chủ dự án đã bỏ VLM. Chốt lại 21/12: **A**. Khách làm việc gần như toàn bộ trên hoá đơn điện tử và nói đọc hoá đơn giấy là không cần, nên P0 chỉ gồm **đọc XML và bóc chữ PDF có sẵn chữ**. OCR và VLM ra khỏi sprint; PR VLM #328 giữ trạng thái dừng, không gộp, không đóng. Không tốn giờ GPU cho phần này.
 
+**22/12, chủ dự án chốt:** buổi GPU 26/12 **tắt model đọc ảnh** (không chạy service `vllm-vision`). Trọng số vision ([#271](https://github.com/ANSER-Logistics/ANSER_AI_Logistics/issues/271)) không còn là điều kiện của P0-04 và cổng G1. Số đo của buổi này không so thẳng được với lượt 21/12, vì lượt đó nạp cả model đọc ảnh.
+
 Bộ đo và phiếu nhãn của nhánh VLM (`offline_training/vlm_hoadon.py`, `make_vlm_invoice_eval.py`) giữ lại để đo bộ đọc XML.
 
 ### 0.4b Hướng thay cho VLM: Edge AI, World Model (ĐỀ XUẤT, chưa duyệt)
@@ -138,7 +140,7 @@ Thứ tự theo phụ thuộc. Giờ công là ƯỚC LƯỢNG cho người khi 
 | **P0-01** | **Duyệt và gộp PR của thành viên trước, PR của agent sau** (thứ tự §9). Đã gộp #322 ngày 21/12 (`8dcffe3`); #368 đã duyệt, CI xanh, chạm `.github/**` nên chủ dự án quyết; #337 đã sửa theo review 14/12 ở `d88547e`, chờ Thành duyệt lại | Thành duyệt lại #337; agent duyệt lượt hai; chủ dự án gộp hoặc cho agent gộp | 22/12 | 4–6 | 0 PR của thành viên chờ quá 3 ngày; CI nhánh tích hợp xanh |
 | **P0-02** | Cập nhật bảng điểm trung thực: đếm lại 22 mục trên mã hiện tại, điền mốc 14/12 và 21/12, bình luận #213 | agent | 22/12 | 2 | `TIEN_DO_BRAIN.md` có ngày 21/12; mỗi điểm cộng có link bằng chứng |
 | **P0-03** | Vá #367: ràng buộc `workspace_id`/`store_id` với khoá, từ chối 403 khi lệch. Mã và 16 test đã viết sẵn (§0.7) | Thành và Phương duyệt, hoàn thiện; agent viết mã | 23/12 | 2–4 | Test âm: khoá A không đọc được KB của B; ablate gỡ bản vá thì test đỏ |
-| **P0-04** | Chuẩn bị buổi GPU 1: #337 gộp, trọng số vision (#271), `preflight_check.py` qua, danh sách lệnh chạy theo thứ tự | Thành; agent soạn lệnh | 23/12 | 6–10 | Cổng G1 (§5) |
+| **P0-04** | Chuẩn bị buổi GPU 1: #337 gộp, `preflight_check.py` qua, danh sách lệnh chạy theo thứ tự | Thành; agent soạn lệnh | 23/12 | 6–10 | Cổng G1 (§5) |
 | **P0-05** | Buổi GPU 1 (khoảng 3 giờ): `chay_that_dau_cuoi.py`, số đo #184, #272 (giới hạn tốc độ), #199 (cổng đo bốn tập) | Thành chạy; agent đọc kết quả | 24/12 | 3 GPU + 3 người | JSON kết quả dán vào #315 và từng issue; mã thoát ghi rõ |
 | **P0-06** | Chỗ nối Body: chạy `kiem_tich_hop_body.py --voi-brain-ts` trên Body `master` và trên nhánh của Body#90, Body#91 (đọc, không sửa). Nhờ đội Body chốt hai PR đó bằng issue [01](issue-body/01-chot-hmac-va-chi-phi-truoc-26-12.md) | agent chạy kiểm; chủ dự án dán issue | 22/12 dán issue; 24/12 chạy | 3 | Bảng đạt/trượt; lệch nào cũng thành issue Body theo mẫu của Thế Minh |
 | **P0-07** | Buổi GPU 2 (khoảng 3 giờ): chạy lại sau sửa của buổi 1, cộng `kiem_tich_hop_body.py --can-model` qua một Body thật | Thành; chủ dự án mở Body thử | 26/12 | 3 GPU + 3 người | Cổng G2 (§5) |
@@ -183,7 +185,7 @@ Mỗi việc trả lời sáu câu của khung: tại sao làm, làm cho ai, gi�
 | Cổng | Điều kiện | Không đạt thì |
 |---|---|---|
 | **G0** hàng đợi sạch (22/12) | SHA đầu nhánh tích hợp ghi lại; CI xanh; không còn PR agent nào chờ quá 3 ngày; bảng điểm đã đếm lại | Không mở PR tính năng mới; chỉ sửa theo review |
-| **G1** buổi GPU sẵn sàng (23/12) | #337 đã gộp; trọng số vision có manifest (#271); `preflight_check.py` thoát 0; lệnh của buổi viết sẵn theo thứ tự; người chạy và giờ đã chốt | Không thuê pod; dời buổi, không chạy thử mò trên pod tính tiền |
+| **G1** buổi GPU sẵn sàng (23/12) | #337 đã gộp; `preflight_check.py` thoát 0; lệnh của buổi viết sẵn theo thứ tự; người chạy và giờ đã chốt | Không thuê pod; dời buổi, không chạy thử mò trên pod tính tiền |
 | **G2** chạy thật đạt (26/12) | `chay_that_dau_cuoi.py` thoát 0 (năm bước ĐẠT); `kiem_tich_hop_body.py --can-model` đạt qua Body; #367 đã gộp; không lỗi P0 mở | Không gọi là "pilot sẵn sàng"; ghi bước trượt và lý do |
 | **G3** RC hoặc NO-GO (27/12) | Gói bằng chứng: SHA Brain và Body, cấu hình pod, kết quả JSON, bảng điểm, lỗi biết, cách quay lại | NO-GO có lý do vẫn là kết quả hợp lệ; không tuyên bố đạt 90% bằng điểm chưa có bằng chứng |
 
@@ -275,7 +277,7 @@ Ba quy tắc thất bại lấy từ PE: không tự thử lại một thẻ qu�
 |---|---|---|
 | T2 21/12 | Duyệt playbook; G0 bắt đầu: duyệt và gộp hàng đợi | Chủ dự án chốt 6 quyết định ở §11 |
 | T3 22/12 | Gộp xong PR thành viên; P0-02 bảng điểm; P0-03 #367 mở PR | Dán issue 01 sang Body; hỏi kế toán (#316); hỏi khách tệp (#290) |
-| T4 23/12 | #337, #271 xong; G1 | Chốt người chạy và giờ buổi GPU 1 |
+| T4 23/12 | #337 xong; G1 | Chốt người chạy và giờ buổi GPU 1 |
 | T5 24/12 | **Buổi GPU 1**; P0-06 chỗ nối Body | Đội Body trả lời issue 01 (#90, #91) |
 | T6 25/12 | Sửa theo kết quả buổi 1 | |
 | T7 26/12 | **Buổi GPU 2**; G2 | |
