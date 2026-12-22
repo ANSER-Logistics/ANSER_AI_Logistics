@@ -24,6 +24,7 @@ import pytest
 from src.core.doc_dau_vao import (
     MOC_HOI_THUE_SUAT,
     ap_thue_suat_tu_bang_tra,
+    cau_hoi_bang_het_han,
     cau_hoi_thue_suat,
     chot_dau_vao,
     hang_duoc_giam,
@@ -329,3 +330,113 @@ def test_ngay_lap_sau_han_chon_8_thi_de_cong_cu_vat_tu_choi():
     """Có ngày lập rõ ràng ngoài hạn mà người dùng vẫn chọn 8%: `/tools/vat` từ chối và nêu căn cứ, không hỏi lại ở đây."""
     args, hoi, kq = chot_dau_vao("vat", {"items": ITEMS}, CAU_HET_HAN + ", lập ngày 05/01/2027, thuế 8%", hom_nay=date(2027, 2, 1))
     assert kq == "ok" and args["invoice_date"] == "2027-01-05"
+
+
+# ---------------------------------------------------------------------------
+# Trả lời câu "bảng tra đã hết hạn" ở lượt sau (#395)
+# ---------------------------------------------------------------------------
+
+HOM_NAY_2027 = date(2027, 1, 5)
+
+
+def _hai_luot(dau: str, *tra_loi: str):
+    """Chạy như `/chat`: mỗi lượt ghép (nếu là câu trả lời) rồi quyết bằng `chot_dau_vao`. Trả (câu đã ghép, args, câu hỏi, lý do) của lượt cuối."""
+    lich_su: list[dict] = []
+    for luot in (dau, *tra_loi):
+        cau = noi_tra_loi_hoi_thue(luot, lich_su) or luot
+        args, hoi, ly_do = chot_dau_vao("vat", {"items": [dict(i) for i in ITEMS]}, cau, history=list(lich_su), hom_nay=HOM_NAY_2027)
+        lich_su += [{"role": "user", "content": luot}, {"role": "assistant", "content": hoi or "Đã tính."}]
+    return cau, args, hoi, ly_do
+
+
+@pytest.mark.parametrize("tra_loi", [
+    "10%", "10", "theo mức 10% nhé", "tính 10%", "VAT 10%", "dạ 10% ạ", "mức 10 phần trăm", "10% nhe", "theo muc 10% nhe", "tinh 10%",
+    "ừ 10%", "cứ tính 10%", "thế thì 10%", "oke 10%", "10% thôi", "10% giúp mình với", "10% nhé, cảm ơn", "tính ngay 10%",
+])
+def test_het_han_tra_loi_10_thi_tinh_duoc(tra_loi):
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, tra_loi)
+    assert (hoi, ly_do) == (None, "ok") and [i["is_reduced_vat"] for i in args["items"]] == [False]
+    assert [(i["price"], i["qty"]) for i in args["items"]] == [(1_000_000, 1)]
+
+
+@pytest.mark.parametrize("tra_loi", [
+    "01/12/2026", "lập ngày 1/12/2026", "Hoá đơn lập ngày 01-12-2026 nhé", "ngày 1 tháng 12 năm 2026", "2026-12-01", "của tôi lập hôm 1.12.2026 ạ",
+    "lap ngay 01/12/2026", "hoa don lap ngay 1/12/2026", "ngay 1 thang 12 nam 2026", "hoá đơn này lập vào ngày 01/12/2026",
+])
+def test_het_han_tra_loi_ngay_lap_trong_han_thi_hoi_muc_roi_tinh_duoc(tra_loi):
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, tra_loi)
+    assert ly_do == "thue_suat" and args["invoice_date"] == "2026-12-01"
+
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, tra_loi, "8%")
+    assert (hoi, ly_do) == (None, "ok") and args["invoice_date"] == "2026-12-01" and args["items"][0]["is_reduced_vat"] is True
+
+
+def test_het_han_tra_loi_ca_ngay_lan_muc():
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, "hoá đơn lập ngày 01/12/2026, 8% ạ")
+    assert (hoi, ly_do) == (None, "ok") and args["invoice_date"] == "2026-12-01" and args["items"][0]["is_reduced_vat"] is True
+
+
+def test_het_han_tra_loi_ngay_moi_thang_ngay_cu_trong_hoa_don():
+    """Hoá đơn ghi nhầm 2027, người dùng sửa lại: không được thấy "hai ngày" rồi hỏi lại mãi."""
+    goc = CAU_HET_HAN + ", lập ngày 05/01/2027"
+    _, args, _, ly_do = _hai_luot(goc, "01/12/2026")
+    assert ly_do == "thue_suat" and args["invoice_date"] == "2026-12-01"
+
+    _, args, hoi, ly_do = _hai_luot(goc, "10%")
+    assert (hoi, ly_do) == (None, "ok") and args["items"][0]["is_reduced_vat"] is False
+
+    _, args, _, ly_do = _hai_luot(goc, "8%")
+    assert ly_do == "ok" and args["invoice_date"] == "2027-01-05"       # giữ luật cũ: `/tools/vat` từ chối 8% và nêu căn cứ
+
+
+@pytest.mark.parametrize("them", [", thuế 8%", ", giảm thuế 8%"])
+def test_het_han_hoa_don_ghi_8_nguoi_dung_doi_sang_10_thi_tinh_10(them):
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN + them, "10%")
+    assert (hoi, ly_do) == (None, "ok") and args["items"][0]["is_reduced_vat"] is False
+
+
+def test_het_han_tra_loi_8_thi_hoi_lai_ngay_lap_roi_doi_sang_10_van_thoat():
+    _, _, hoi, ly_do = _hai_luot(CAU_HET_HAN, "8%")
+    assert ly_do == "bang_het_han" and "ngày lập" in hoi
+
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, "8%", "10%")
+    assert (hoi, ly_do) == (None, "ok") and args["items"][0]["is_reduced_vat"] is False
+
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, "8%", "01/12/2026")
+    assert (hoi, ly_do) == (None, "ok") and args["invoice_date"] == "2026-12-01" and args["items"][0]["is_reduced_vat"] is True
+
+
+@pytest.mark.parametrize("cau", [
+    "xin chào", "không phải 10%", "8% hay 10%?", "01/12/2026 và 05/01/2027", "31/02/2026",
+    "giá dầu ngày 01/12/2026 là bao nhiêu", "Gạo thơm 200.000, VAT 10%", "18%", "10,5%", "giảm cho mình 10%", "khong phai 10%",
+])
+def test_het_han_cau_khong_phai_tra_loi_thi_khong_ghep(cau):
+    _, _, hoi, _ = _hai_luot(CAU_HET_HAN)
+    ls = [{"role": "user", "content": CAU_HET_HAN}, {"role": "assistant", "content": hoi}]
+    assert noi_tra_loi_hoi_thue(cau, ls) is None
+
+
+@pytest.mark.parametrize("tra_loi", ["01/12", "lập ngày 1 tháng 12", "1/12/26", "hôm nay", "lập tháng 10", "ngày 10 tháng 10",
+                                     "lập hôm 10", "hoá đơn ngày 10", "thuế tháng 10", "tháng 12 năm 2026"])
+def test_het_han_ngay_thieu_nam_thi_hoi_lai_khong_doc_thanh_muc_thue(tra_loi):
+    """"ngày 10 tháng 10" không phải mức 10%; hoá đơn gốc phải còn đó để câu trả lời sau ghép được."""
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, tra_loi)
+    assert ly_do == "bang_het_han" and "đủ ngày tháng năm" in hoi
+
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, tra_loi, "10%")
+    assert (hoi, ly_do) == (None, "ok") and args["items"][0]["is_reduced_vat"] is False
+
+
+def test_het_han_dan_lai_hoa_don_khong_bi_cong_doi():
+    """Sau câu hỏi, người dùng dán lại cả hoá đơn kèm ngày: đó là tin mới, hỏi mức xong không được ghép thành bốn dòng."""
+    goc = "Dầu nhớt Caltex: 1.000.000\nMỡ bôi trơn: 500.000\nchưa gồm VAT"
+    cau, args, hoi, ly_do = _hai_luot(goc, goc + "\nhoá đơn lập ngày 01/12/2026", "8%")
+    assert (hoi, ly_do) == (None, "ok") and [i["price"] for i in args["items"]] == [1_000_000, 500_000]
+    assert cau.count("Mỡ bôi trơn") == 1
+
+
+def test_het_han_muc_chon_sau_cung_duoc_giu_cho_hoa_don_sau():
+    lich_su = [{"role": "user", "content": CAU_HET_HAN}, {"role": "assistant", "content": cau_hoi_bang_het_han(HOM_NAY_2027, False)},
+               {"role": "user", "content": "8%"}, {"role": "assistant", "content": cau_hoi_bang_het_han(HOM_NAY_2027, False)},
+               {"role": "user", "content": "theo mức 10% nhé"}, {"role": "assistant", "content": "Đã tính."}]
+    assert thue_suat_nguoi_dung_da_noi(lich_su) == "10"

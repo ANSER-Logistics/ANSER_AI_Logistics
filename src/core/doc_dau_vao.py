@@ -301,6 +301,73 @@ CAU_HOI_THUE = (
 )
 
 
+# Câu hỏi "bảng tra đã hết hạn" (`cau_hoi_bang_het_han`) — MỐC để nhận ra câu trả lời ở lượt sau (#395).
+MOC_HOI_BANG_HET_HAN = "nên tôi không dùng nó để gợi ý mức 8%"
+# Câu trả lời cho câu hỏi đó được viết lại thành dòng chuẩn trước khi ghép với hoá đơn, vì hai lẽ: ngày trả lời trơn ("01/12/2026") không
+# kèm từ "lập hoá đơn" nên `ngay_lap_tu_cau` bỏ qua; và lời trả lời SAU phải thắng mức hay ngày đã ghi trong hoá đơn gốc, không thì hai
+# giá trị trái nhau và Brain hỏi lại mãi.
+_DONG_NGAY_DA_CHON = "Người dùng cho biết hoá đơn lập ngày "
+_DONG_MUC_DA_CHON = "Người dùng chọn thuế suất "
+_RE_NGAY_DA_CHON = re.compile(rf"^{_DONG_NGAY_DA_CHON}(\d{{2}})/(\d{{2}})/(\d{{4}})$", re.MULTILINE)
+_RE_MUC_DA_CHON = re.compile(rf"^{_DONG_MUC_DA_CHON}(8|10)%$", re.MULTILINE)
+# Số 8 hay 10 trong câu trả lời chỉ là mức thuế khi kèm "%" hoặc đứng ngay sau chữ chỉ mức, hay cả câu chỉ có nó. "tháng 10", "ngày 10" không phải.
+_MUC_TRONG_TRA_LOI = re.compile(
+    r"(?<!\w)(?:mức|muc|suất|suat|thuế|thue|vat|gtgt|tính|tinh|áp|ap|chọn|chon|lấy|lay|dùng|dung|theo|còn|con)\s*(8|10)(?!\d|[.,]\d)"
+    r"(?:\s*(?:%|phần\s+trăm|phan\s+tram))?"
+    r"|(?<![\d.,])(8|10)(?!\d|[.,]\d)\s*(?:%|phần\s+trăm|phan\s+tram)"
+    r"|^\s*(8|10)(?=\s*[.!]?\s*$)",
+    re.IGNORECASE,
+)
+_NGAY_TRA_LOI_CHU = re.compile(r"(?<!\d)(\d{1,2})\s*(?:tháng|thang)\s*(\d{1,2})\s*(?:năm|nam)\s*(\d{4})(?!\d)", re.IGNORECASE)
+# Ngày thiếu năm ("1/12", "ngày 10 tháng 10", "1/12/26", "hôm nay"): nhận là đang trả lời nhưng chưa đủ, để hỏi lại mà không mất hoá đơn.
+_NGAY_THIEU = re.compile(
+    r"(?<![\d/.\-])\d{1,2}\s*[/.\-]\s*\d{1,4}(?:\s*[/.\-]\s*\d{2})?(?![\d/])(?!\s*%)"
+    r"|(?<!\w)(?:ngày|ngay|hôm|hom|mùng|mồng|tháng|thang)\s*\d{1,2}(?!\d)(?!\s*(?:%|phần|phan))"
+    r"|(?<!\w)(?:năm|nam)\s*\d{2,4}(?!\d)"
+    r"|(?<!\w)(?:hôm|hom)\s+(?:nay|qua)(?!\w)",
+    re.IGNORECASE,
+)
+# "giảm" chỉ là chữ đệm khi đi ngay với thuế hay mức: "giảm cho mình 10%" là xin chiết khấu, không phải chọn mức thuế.
+_GIAM_THUE = re.compile(r"(?<!\w)(?:giảm|giam)(?=\s+(?:thuế|thue|vat|gtgt|còn|con|8|10))", re.IGNORECASE)
+# Chữ được phép đi kèm một câu trả lời. Còn chữ nào khác thì coi là câu mới, không ghép: một hoá đơn khác dán vào không được nhập vào hoá
+# đơn cũ, và "không phải 10%" không được đọc thành "10%".
+_CHU_DEM_TRA_LOI = re.compile(
+    r"(?<!\w)(?:hoá|hóa|hoa|đơn|don|hđ|hd|này|nay|đó|do|trên|tren|lập|lap|xuất|xuat|ghi|vào|vao|ngày|ngay|hôm|hom|tháng|thang|năm|nam"
+    r"|thuế|thue|suất|suat|vat|gtgt|mức|muc|tính|tinh|áp|ap|theo|dùng|dung|lấy|lay|chọn|chon|còn|con|phần|phan|trăm|tram|là|la|thì|thi|được|duoc"
+    r"|của|cua|tôi|toi|mình|minh|em|anh|chị|chi|bạn|ban|giúp|giup|cho|với|voi|cứ|cu|thế|the|thôi|thoi|nhé|nhe|nha|nhá|ạ|dạ|da|ừ|uh|um|vâng|vang"
+    r"|ok|oke|okie|đi|di|luôn|luon|vậy|vay|ơi|oi|cảm|cám|cam|ơn|on)(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def _doc_tra_loi_bang_het_han(cau: str) -> str | None:
+    """
+    Câu trả lời cho `cau_hoi_bang_het_han` -> các dòng chuẩn để ghép vào hoá đơn.
+
+    None: không phải câu trả lời. Chuỗi rỗng: đang trả lời nhưng ngày thiếu năm, không thêm gì (hoá đơn gốc sẽ được hỏi lại).
+    Nhận một ngày lập, một mức 8% hoặc 10%, hoặc cả hai, kèm chữ đệm. Hai ngày, hai mức, ngày không có thật hay còn chữ khác thì không nhận.
+    """
+    q = unicodedata.normalize("NFC", cau or "")
+    ngay: set[date] = set()
+    for mau, thu_tu in ((_NGAY_TRA_LOI_CHU, "dmy"), (_NGAY_THANG_NAM, "dmy"), (_NGAY_ISO, "ymd")):
+        for m in mau.finditer(q):
+            a, b, c = (int(g) for g in m.groups())
+            d, mo, y = (a, b, c) if thu_tu == "dmy" else (c, b, a)
+            try:
+                ngay.add(date(y, mo, d))
+            except ValueError:
+                return None
+        q = mau.sub(" ", q)
+    q, thieu_nam = _NGAY_THIEU.subn(" ", q)
+    q = _GIAM_THUE.sub(" ", q)
+    muc = {next(g for g in m.groups() if g) for m in _MUC_TRONG_TRA_LOI.finditer(q)}
+    con_lai = _CHU_DEM_TRA_LOI.sub(" ", _MUC_TRONG_TRA_LOI.sub(" ", q))
+    if re.sub(r"[\s,.;:!?()\"'\-]+", "", con_lai) or len(ngay) > 1 or len(muc) > 1 or not (ngay or muc or thieu_nam):
+        return None
+    dong = [f"{_DONG_NGAY_DA_CHON}{d:%d/%m/%Y}" for d in ngay] + [f"{_DONG_MUC_DA_CHON}{m}%" for m in muc]
+    return "\n".join(dong)
+
+
 def co_so_thue(cau: str) -> str | None:
     """
     "chua_gom" | "da_gom" | None. None = câu không nói, hoặc nói cả hai chiều
@@ -317,8 +384,8 @@ def co_so_thue(cau: str) -> str | None:
 
 def noi_tra_loi_hoi_thue(cau: str, history: list[dict] | None) -> str | None:
     """
-    Lượt trước Brain hỏi `CAU_HOI_THUE` (giá đã gồm VAT chưa) hoặc câu hỏi thuế suất (8% hay 10%), lượt
-    này người dùng trả lời -> ghép với tin nhắn hoá đơn của lượt trước (và mọi câu trả lời trước đó
+    Lượt trước Brain hỏi `CAU_HOI_THUE` (giá đã gồm VAT chưa), câu hỏi thuế suất (8% hay 10%) hoặc câu
+    "bảng tra đã hết hạn" (ngày lập hay 10%), lượt này người dùng trả lời -> ghép với tin nhắn hoá đơn của lượt trước (và mọi câu trả lời trước đó
     trong cùng chuỗi hỏi), để `vat` chạy lại trên ĐỦ dữ liệu. None khi không phải câu trả lời cho
     câu hỏi đó: trả lời "8%" cho câu hỏi "đã gồm VAT chưa" không phải là trả lời.
     """
@@ -329,26 +396,36 @@ def noi_tra_loi_hoi_thue(cau: str, history: list[dict] | None) -> str | None:
         if ds[i].get("role") != "assistant":
             continue
         noi = str(ds[i].get("content") or "")
-        if MOC_HOI_THUE in noi:
-            tra_loi_dung = co_so_thue(cau) is not None
+        tra_loi: str | None
+        if MOC_HOI_BANG_HET_HAN in noi:
+            tra_loi = _doc_tra_loi_bang_het_han(cau)
+        elif MOC_HOI_THUE in noi:
+            tra_loi = cau if co_so_thue(cau) is not None else None
         elif MOC_HOI_THUE_SUAT in noi:
-            tra_loi_dung = noi_thue_suat(cau) is not None
+            tra_loi = cau if noi_thue_suat(cau) is not None else None
         else:
             return None
-        if not tra_loi_dung:
+        if tra_loi is None:
             return None
         # Đi ngược qua các cặp (người dùng, câu hỏi lại) liền nhau để tới tin nhắn hoá đơn gốc.
-        phan: list[str] = [cau]
+        phan: list[str] = [tra_loi]
         j = i - 1
         while j >= 0:
             if ds[j].get("role") == "user":
-                phan.append(str(ds[j].get("content") or ""))
+                cu = str(ds[j].get("content") or "")
                 truoc = ds[j - 1] if j >= 1 else None
                 noi_truoc = str(truoc.get("content") or "") if truoc and truoc.get("role") == "assistant" else ""
-                if MOC_HOI_THUE in noi_truoc or MOC_HOI_THUE_SUAT in noi_truoc:
+                if MOC_HOI_BANG_HET_HAN in noi_truoc:
+                    da_doc = _doc_tra_loi_bang_het_han(cu)
+                    if da_doc is None:      # không phải câu trả lời: là một tin mới (hoá đơn khác), chuỗi bắt đầu từ đây
+                        phan.append(cu)
+                        return "\n".join(p for p in reversed(phan) if p)
+                    cu = da_doc
+                phan.append(cu)
+                if any(moc in noi_truoc for moc in (MOC_HOI_THUE, MOC_HOI_THUE_SUAT, MOC_HOI_BANG_HET_HAN)):
                     j -= 2
                     continue
-                return "\n".join(reversed(phan))
+                return "\n".join(p for p in reversed(phan) if p)
             j -= 1
         return None
     return None
@@ -383,6 +460,11 @@ def ngay_lap_tu_cau(cau: str) -> str | None:
     """
     import datetime as _dt
 
+    for d_, mo_, y_ in reversed(_RE_NGAY_DA_CHON.findall(unicodedata.normalize("NFC", cau or ""))):
+        try:
+            return _dt.date(int(y_), int(mo_), int(d_)).isoformat()
+        except ValueError:
+            continue
     ra: set[str] = set()
     tho = cau or ""
     thap = tho.lower()
@@ -501,6 +583,9 @@ def noi_thue_suat(cau: str) -> str | None:
     "chiết khấu 10%" trong một hoá đơn không phải thuế suất.
     """
     q = unicodedata.normalize("NFC", cau or "")
+    da_chon = _RE_MUC_DA_CHON.findall(q)
+    if da_chon:          # trả lời cho câu "bảng tra đã hết hạn": thắng mức ghi trong hoá đơn gốc (#395)
+        return da_chon[-1]
     co8 = bool(_THUE_8.search(q))
     co10 = bool(_THUE_10.search(q))
     for dong in re.split(r"[\n;]", q):
@@ -538,8 +623,8 @@ def cau_hoi_bang_het_han(ngay: date, co_ngay_lap: bool) -> str:
     goc = f"lập ngày {ngay.strftime('%d/%m/%Y')}" if co_ngay_lap else f"(chưa ghi ngày lập, tôi lấy hôm nay {ngay.strftime('%d/%m/%Y')})"
     return (
         f"Bảng tra thuế suất của hệ thống chỉ có hiệu lực đến hết {date.fromisoformat(HIEU_LUC_DEN).strftime('%d/%m/%Y')}, "
-        f"còn hoá đơn này {goc}, nên tôi không dùng nó để gợi ý mức 8%. "
-        "Bạn cho tôi biết ngày lập hoá đơn (nếu lập đến hết ngày đó thì mức 8% vẫn áp được), hoặc trả lời \"10%\" "
+        f"còn hoá đơn này {goc}, {MOC_HOI_BANG_HET_HAN}. "
+        "Bạn cho tôi biết ngày lập hoá đơn, đủ ngày tháng năm (nếu lập đến hết ngày đó thì mức 8% vẫn áp được), hoặc trả lời \"10%\" "
         "để tôi tính theo mức 10%. Mức thuế áp từ ngày đó kế toán cần xác nhận."
     )
 
@@ -556,11 +641,16 @@ def thue_suat_nguoi_dung_da_noi(history: list[dict] | None) -> str | None:
     Hỏi "8% hay 10%?" ở mọi hoá đơn là làm phiền: đã chọn một lần thì giữ trong hội thoại. Lượt hiện
     tại nói khác thì lời ở lượt hiện tại thắng (`noi_thue_suat(cau) or ...`). Chỉ đọc tin của NGƯỜI DÙNG.
     """
-    for m in reversed([m for m in (history or []) if isinstance(m, dict)][-12:]):
-        if m.get("role") == "user":
-            muc = noi_thue_suat(str(m.get("content") or ""))
-            if muc is not None:
-                return muc
+    ds = [m for m in (history or []) if isinstance(m, dict)][-12:]
+    for i in range(len(ds) - 1, -1, -1):
+        if ds[i].get("role") != "user":
+            continue
+        noi = str(ds[i].get("content") or "")
+        if i and ds[i - 1].get("role") == "assistant" and MOC_HOI_BANG_HET_HAN in str(ds[i - 1].get("content") or ""):
+            noi = _doc_tra_loi_bang_het_han(noi) or noi      # "theo mức 10% nhé" trả lời câu hết hạn cũng là đã chọn mức
+        muc = noi_thue_suat(noi)
+        if muc is not None:
+            return muc
     return None
 
 
@@ -922,6 +1012,7 @@ def tham_so_chon_nha_xe(cau: str) -> dict | None:
 
 __all__ = [
     "CAU_HOI_THUE",
+    "MOC_HOI_BANG_HET_HAN",
     "MOC_HOI_THUE",
     "MOC_HOI_THUE_SUAT",
     "TOOL_DOC_TU_CAU",
