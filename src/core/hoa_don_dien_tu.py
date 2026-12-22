@@ -1,7 +1,8 @@
 """
 src/core/hoa_don_dien_tu.py — đọc XML hoá đơn điện tử, kiểm số học, khớp mã hàng, dựng BẢN NHÁP phiếu nhập kho.
+PDF có sẵn chữ được đọc ở `hoa_don_pdf.py` thành cùng một dict, rồi đi chung phần kiểm và bản nháp.
 
-Toàn bộ bằng mã (R1): số lấy nguyên từ XML (`Decimal`), không có mô hình nào đọc hay tính. Giai đoạn 1 KHÔNG ghi vào kho: mọi bản nháp chờ người duyệt.
+Toàn bộ bằng mã (R1): số lấy nguyên từ tệp (`Decimal`), không có mô hình nào đọc hay tính. Giai đoạn 1 KHÔNG ghi vào kho: mọi bản nháp chờ người duyệt.
 
 CĂN CỨ CẤU TRÚC THẺ
     Quyết định 1450/QĐ-TCT (07/10/2021), Quy định về thành phần chứa dữ liệu nghiệp vụ hoá đơn điện tử, XML phiên bản 2.0.0. ĐÃ ĐỐI CHIẾU ngày 05/12/2026
@@ -38,6 +39,8 @@ TOI_DA_DONG = 2000
 TOI_DA_MUC_BANG = 100      # bảng thuế suất và bảng phí: hoá đơn thật chỉ có vài mục; mỗi mục thuế lại duyệt mọi dòng hàng
 LUU_Y_CHUNG = ("Chưa kiểm chữ ký số và chưa tra trạng thái hoá đơn trên cổng thuế: bản nháp không chứng minh hoá đơn hợp lệ.",
                "Người duyệt đối chiếu với hoá đơn gốc trước khi ghi sổ.")
+LUU_Y_PDF = ("Bản PDF không phải tệp gốc của hoá đơn: có tệp XML thì nên dùng tệp XML.",
+             "Bộ đọc PDF chưa được đối chiếu với mọi bố cục: kiểm từng số với bản gốc trước khi duyệt.")
 HANG_HOA, KHUYEN_MAI, CHIET_KHAU, GHI_CHU = 1, 2, 3, 4
 TINH_CHAT_MOI = 5      # có trong chuẩn 2026 theo bài tóm tắt, chưa đọc được nghĩa: không cộng, không lập phiếu, người duyệt xử lý
 # Phiên bản định dạng đã gặp trong văn bản đọc được. Phiên bản khác vẫn đọc nhưng cảnh báo: tên thẻ có thể đã đổi.
@@ -176,13 +179,14 @@ def _nhan_suat(nhan: str) -> str:
     return nhan.upper().replace(" ", "")
 
 
-def kiem_so_hoc(hd: dict[str, Any]) -> list[dict[str, Any]]:
+def kiem_so_hoc(hd: dict[str, Any], nguon: str = "xml") -> list[dict[str, Any]]:
+    """`nguon`: "xml" hoặc "pdf" (PDF không có phiên bản định dạng và không kiểm được chữ ký số)."""
     with localcontext() as ngu_canh:
         ngu_canh.prec = _DO_CHINH_XAC
-        return _kiem_so_hoc(hd)
+        return _kiem_so_hoc(hd, nguon)
 
 
-def _kiem_so_hoc(hd: dict[str, Any]) -> list[dict[str, Any]]:
+def _kiem_so_hoc(hd: dict[str, Any], nguon: str) -> list[dict[str, Any]]:
     ra: list[dict[str, Any]] = []
     sai_so = Decimal(1) if hd["tien_te"] in (None, "VND") else Decimal("0.01")
 
@@ -208,7 +212,7 @@ def _kiem_so_hoc(hd: dict[str, Any]) -> list[dict[str, Any]]:
             bao("line_amount_mismatch", "cao", f"Dòng {d['stt']}: thành tiền không bằng số lượng × đơn giá trừ chiết khấu",
                 {"số_lượng": d["so_luong"], "đơn_giá": d["don_gia"], "chiết_khấu": d["chiet_khau"], "thành_tiền": d["thanh_tien"], "tính_lại": tinh},
                 "Đối chiếu dòng này với hoá đơn gốc.", abs(tinh - d["thanh_tien"]), product=d["ten"], code=d["ma"] or None)
-    if hd["phien_ban"] not in PHIEN_BAN_DA_BIET:
+    if nguon == "xml" and hd["phien_ban"] not in PHIEN_BAN_DA_BIET:
         bao("xml_version_unknown", "trung bình", "Phiên bản định dạng hoá đơn chưa được đối chiếu", {"phiên_bản": hd["phien_ban"][:20] or "không ghi"},
             "Đối chiếu các số đọc được với bản in của hoá đơn.")
     moi = [d["stt"] for d in dong if d["tinh_chat"] == TINH_CHAT_MOI]
@@ -302,8 +306,8 @@ def _kiem_so_hoc(hd: dict[str, Any]) -> list[dict[str, Any]]:
             if noi_dung:
                 bao("vat_reduction_period", muc, "Mức thuế 8% cần kiểm theo ngày lập", {"chi_tiết": noi_dung}, "Kế toán xác nhận thuế suất.")
     if not hd["co_chu_ky_nguoi_ban"]:
-        bao("seller_signature_missing", "trung bình", "Không thấy chữ ký số của người bán trong tệp", {},
-            "Tải tệp XML đã ký từ phần mềm hoá đơn hoặc cổng thuế.")
+        tieu_de = "Không kiểm được chữ ký số của người bán từ tệp PDF" if nguon == "pdf" else "Không thấy chữ ký số của người bán trong tệp"
+        bao("seller_signature_missing", "trung bình", tieu_de, {}, "Tải tệp XML đã ký từ phần mềm hoá đơn hoặc cổng thuế.")
     return sap_xep(ra)
 
 
@@ -355,6 +359,8 @@ def _dung_nhap(hd: dict[str, Any], chieu: Optional[str], co_loi_nang: bool) -> t
             ghi_chu.append("Thành tiền âm: người duyệt xử lý.")
         elif d["thanh_tien"] is not None and d["so_luong"] is not None and d["so_luong"] > 0:
             gia_von = (d["thanh_tien"] / d["so_luong"]).quantize(Decimal("0.01"))
+        if not d["ten"]:
+            ghi_chu.append("Không đọc được tên hàng: xem hoá đơn gốc.")
         if d["so_luong"] is None or d["so_luong"] <= 0:
             ghi_chu.append("Số lượng thiếu hoặc không dương: không nhập được kho.")
         dong.append({"stt": d["stt"], "ma_ben_ban": d["ma"], "ten": d["ten"], "don_vi": d["don_vi"], "so_luong": _so_ra(d["so_luong"]),
@@ -370,10 +376,17 @@ def _dung_nhap(hd: dict[str, Any], chieu: Optional[str], co_loi_nang: bool) -> t
 
 
 def doc_va_kiem(du: bytes, ma_so_thue_cong_ty: str = "") -> dict[str, Any]:
-    """Một lượt đủ cho route: đọc, kiểm, xác định chiều, dựng nháp. Không ghi gì."""
-    hd = doc_hoa_don_xml(du)
+    """Một lượt đủ cho route: đọc, kiểm, xác định chiều, dựng nháp. Không ghi gì. Loại tệp nhận theo nội dung, không theo đuôi."""
+    nguon = "pdf" if du.lstrip()[:5] == b"%PDF-" else "xml"
+    if nguon == "pdf":
+        # import muộn: module PDF dùng hằng số của module này
+        from src.core.hoa_don_pdf import doc_hoa_don_pdf
+
+        hd = doc_hoa_don_pdf(du)
+    else:
+        hd = doc_hoa_don_xml(du)
     chieu, ly_do = xac_dinh_chieu(hd, ma_so_thue_cong_ty)
-    phat_hien = kiem_so_hoc(hd)
+    phat_hien = kiem_so_hoc(hd, nguon)
     if chieu == "mua":
         tong = hd["tong_thanh_toan"]
         nhac = vat_catalog.canh_bao_khong_tien_mat(None if tong is None else float(tong), hd["ngay_lap"] or None, hd["tien_te"])
@@ -384,6 +397,8 @@ def doc_va_kiem(du: bytes, ma_so_thue_cong_ty: str = "") -> dict[str, Any]:
     with localcontext() as ngu_canh:
         ngu_canh.prec = _DO_CHINH_XAC
         nhap, ly_do_khong = _dung_nhap(hd, chieu, co_loi_nang)
+    if nhap is not None and nguon == "pdf":
+        nhap["canh_bao"].append("Đọc từ PDF, không phải tệp gốc: kiểm từng số với bản gốc trước khi duyệt.")
 
     def ra(v: Any) -> Any:
         if isinstance(v, Decimal):
@@ -395,7 +410,8 @@ def doc_va_kiem(du: bytes, ma_so_thue_cong_ty: str = "") -> dict[str, Any]:
     # Mã băm cho nơi lưu trữ: cùng khoá mà khác mã băm là hai tệp khác nhau của một số hoá đơn (xung đột, người xử lý).
     return {"ok": True, "hoa_don": ra(hd), "khoa": khoa_hoa_don(hd), "ma_bam_tep": hashlib.sha256(du).hexdigest(),
             "chieu": chieu, "ly_do_chieu": ly_do, "findings": phat_hien,
-            "co_loi_nang": co_loi_nang, "nhap": nhap, "ly_do_khong_nhap": ly_do_khong, "luu_y": list(LUU_Y_CHUNG)}
+            "co_loi_nang": co_loi_nang, "nhap": nhap, "ly_do_khong_nhap": ly_do_khong,
+            "luu_y": list(LUU_Y_CHUNG) + (list(LUU_Y_PDF) if nguon == "pdf" else [])}
 
 
 # ---------------------------------------------------------------------------
