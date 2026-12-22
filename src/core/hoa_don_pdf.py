@@ -29,6 +29,8 @@ logger = logging.getLogger("projecta.hoa_don_pdf")
 
 TOI_DA_TRANG = 20
 TOI_DA_CHU_MOI_TRANG = 100_000      # trang có toạ độ chữ bất thường làm chế độ layout sinh chuỗi khổng lồ: từ chối thay vì đọc
+TOI_DA_NOI_DUNG_TRANG = 1_000_000  # byte lệnh vẽ sau giải nén; dựng chữ tốn CPU và RAM theo số này, nên chặn TRƯỚC khi dựng
+TOI_DA_NOI_DUNG = 2_000_000        # cả tệp (tệp hư cấu lớn nhất trong bộ test: 15 KB một trang)
 _CHU_TOI_THIEU = 50                 # trung bình ký tự mỗi trang, dưới mức này là PDF scan
 _XIN_XML = "Hãy tải tệp XML gốc của hoá đơn (từ phần mềm hoá đơn hoặc cổng thuế)."
 
@@ -93,6 +95,18 @@ def _dong_co_toa_do(trang: Any) -> list[tuple[str, float, float]]:
     return ra
 
 
+def _co_noi_dung(trang: Any) -> int:
+    """Số byte lệnh vẽ của một trang sau giải nén."""
+    from pypdf.generic import ArrayObject
+
+    noi_dung = trang.get("/Contents")
+    if noi_dung is None:
+        return 0
+    noi_dung = noi_dung.get_object()
+    cac = noi_dung if isinstance(noi_dung, ArrayObject) else [noi_dung]
+    return sum(len(c.get_object().get_data()) for c in cac)
+
+
 def _doc_trang(du: bytes) -> list[list[Dong]]:
     """Mỗi trang là danh sách dòng. Ném `ValueError` (kèm việc cần làm) với tệp không đọc được."""
     from pypdf import PdfReader
@@ -112,6 +126,9 @@ def _doc_trang(du: bytes) -> list[list[Dong]]:
             raise ValueError("PDF không có trang nào.")
         if so_trang > TOI_DA_TRANG:
             raise ValueError(f"PDF có {so_trang} trang, vượt trần {TOI_DA_TRANG}. Tải từng hoá đơn một. {_XIN_XML}")
+        co = [_co_noi_dung(p) for p in reader.pages]
+        if max(co) > TOI_DA_NOI_DUNG_TRANG or sum(co) > TOI_DA_NOI_DUNG:
+            raise ValueError(f"PDF có trang vẽ quá nặng, không đọc. {_XIN_XML}")
         trang: list[list[Dong]] = []
         tong = 0
         for so, p in enumerate(reader.pages):
@@ -185,11 +202,11 @@ _COT = (
     ("ma", r"^ma\b"),
     ("don_gia", r"don gia|unit price"),
     ("so_luong", r"so luong|quantity|^sl\b"),
-    ("ck_ty_le", r"(ty le|%).*chiet khau|chiet khau.*%"),
-    ("chiet_khau", r"chiet khau|discount"),
+    ("ck_ty_le", r"(ty le|%).*(chiet khau|\bck\b)|(chiet khau|\bck\b).*%"),
+    ("chiet_khau", r"chiet khau|discount|\bck\b"),
     ("sau_thue", r"sau thue|co thue|gom thue"),
     ("tien_thue", r"tien thue|vat amount"),
-    ("thue_suat", r"thue suat|vat rate|%"),
+    ("thue_suat", r"thue suat|vat rate|(thue|gtgt|vat)\b.*%|%.*\b(thue|gtgt|vat)"),
     ("thanh_tien", r"thanh tien|amount"),
     ("don_vi", r"don vi|dvt|^unit\b"),
     ("ten", r"\bten\b|hang hoa|description|dien giai"),
@@ -198,8 +215,9 @@ _COT_SO = ("so_luong", "don_gia", "ck_ty_le", "chiet_khau", "thanh_tien", "thue_
 _HET_BANG = re.compile(
     r"^(cong tien|cong:|cong thanh tien|tong cong|tong tien|tong so tien|tong thanh toan|thue suat|tien thue|chiet khau thuong mai|"
     r"so tien viet|nguoi mua hang|ky boi|bang tong hop|loai thue)")
-_BO_QUA = re.compile(r"trang \d+\s*/\s*\d+|cong chuyen trang|mang sang|tiep theo|chuyen trang sau")
+_BO_QUA = re.compile(r"trang \d+\s*/\s*\d+|cong chuyen trang|mang sang|tiep theo trang|trang tiep theo|\(tiep theo\)|chuyen trang sau")
 _KHUYEN_MAI = re.compile(r"khuyen mai|hang tang|khong thu tien")
+_CO_NHOM_NGHIN = re.compile(r"\d{1,3}(\.\d{3})+")
 
 
 def _cot_cua(chu_bd: str) -> str:
@@ -250,12 +268,16 @@ class _Bang:
     """Đọc bảng hàng của cả tệp: các dòng hàng và chỗ kết thúc bảng."""
 
     def __init__(self, cot: list[tuple[str, OChu]], doc_so: _DocSoPdf, hong: list[dict[str, str]]) -> None:
-        self.cot = cot
-        self.ten = [t for t, _ in cot]
         self.so = doc_so
         self.hong = hong
         self.dong: list[dict[str, Any]] = []
         self.stt: list[int] = []
+        self.dat_cot(cot)
+
+    def dat_cot(self, cot: list[tuple[str, OChu]]) -> None:
+        """Tiêu đề bảng của trang đang đọc (trang sau có thể ít cột hơn trang trước): mọi thứ suy từ cột phải đổi theo."""
+        self.cot = cot
+        self.ten = [t for t, _ in cot]
         self.cot_so = [j for j, t in enumerate(self.ten) if t in _COT_SO]
         if not {"so_luong", "don_gia", "thanh_tien"} <= set(self.ten):
             raise ValueError(f"Không nhận ra đủ các cột số lượng, đơn giá, thành tiền trong bảng hàng của PDF. {_XIN_XML}")
@@ -325,7 +347,8 @@ class _Bang:
 
         so_luong, don_gia, thanh_tien = doc("so_luong"), doc("don_gia"), doc("thanh_tien")
         chiet_khau = doc("chiet_khau")
-        khuyen_mai = bool(_KHUYEN_MAI.search(_bo_dau(ten))) and not thanh_tien
+        con_tien = not gia and any(_CO_NHOM_NGHIN.search(c.chu) for c in duoi)     # ô có tiền mà lệch cột: không phải dòng tặng
+        khuyen_mai = bool(_KHUYEN_MAI.search(_bo_dau(ten))) and not thanh_tien and not con_tien
         if not gia and not khuyen_mai:
             self.hong.append({"chỗ": cho, "thẻ": "PDF: dòng hàng", "giá_trị": " | ".join(c.chu for c in o)[:40]})
         du = so_luong is not None and don_gia is not None and thanh_tien is not None
@@ -350,8 +373,11 @@ class _Bang:
     def dung(self, muc: list[tuple[Optional[int], Dong]]) -> list[dict[str, Any]]:
         """`muc`: theo thứ tự trên giấy, (chỉ số dòng hàng, dòng chữ) hoặc (None, dòng chữ) với dòng tên xuống hàng."""
         _ghep_ten(self.dong, muc)
+        if not self.dong:
+            self.hong.append({"chỗ": "bảng hàng", "thẻ": "PDF: dòng hàng", "giá_trị": "không đọc được dòng hàng nào"})
+        lech_cot = {h["chỗ"] for h in self.hong if h["thẻ"] == "PDF: dòng hàng"}
         for d in self.dong:     # chữ "khuyến mại" có thể nằm ở dòng tên thứ hai
-            if _KHUYEN_MAI.search(_bo_dau(d["ten"])) and not d["thanh_tien"]:
+            if _KHUYEN_MAI.search(_bo_dau(d["ten"])) and not d["thanh_tien"] and f"dòng {d['stt']}" not in lech_cot:
                 d["tinh_chat"] = KHUYEN_MAI
         if self.stt != list(range(1, len(self.stt) + 1)):
             self.hong.append({"chỗ": "bảng hàng", "thẻ": "PDF: STT", "giá_trị": "số thứ tự không liên tục: có thể mất dòng"})
@@ -451,15 +477,15 @@ def _doc_bang(trang: list[list[Dong]], doc_so: _DocSoPdf, hong: list[dict[str, s
                 if bang is None:
                     bang = _Bang(cot, doc_so, hong)
                 else:
-                    bang.cot = cot
+                    bang.dat_cot(cot)
             elif bang is None:
                 dau.append(d)
                 i += 1
             else:
                 i += 1
-                if _BO_QUA.search(d.bd) or _la_dong_danh_so(d.o):
-                    continue
                 m = re.match(r"\s*(\d{1,4})(?=\s|$)", d.chu)
+                if _la_dong_danh_so(d.o) or (not m and _BO_QUA.search(d.bd)):    # dòng có STT thì không bao giờ bỏ qua vì chữ trong tên
+                    continue
                 if m:
                     o = list(d.o)
                     if o[0].chu == m.group(1):
@@ -479,6 +505,13 @@ def _doc_bang(trang: list[list[Dong]], doc_so: _DocSoPdf, hong: list[dict[str, s
                     hong.append({"chỗ": "bảng hàng", "thẻ": "PDF: dòng không có số thứ tự", "giá_trị": d.chu.strip()[:40]})
     if bang is None:
         raise ValueError(f"Không nhận ra bảng hàng hoá trong PDF. {_XIN_XML}")
+    # Đã gặp dấu hết bảng (vd. "Chiết khấu thương mại") mà phía sau còn dòng mang số thứ tự kế tiếp và có tiền: các dòng đó chưa được đọc.
+    ke = max(bang.stt, default=0) + 1
+    for d in sau:
+        m = re.match(r"\s*(\d{1,4})\s", d.chu)
+        if m and int(m.group(1)) == ke and any(_la_gia_tri(c) and _CO_NHOM_NGHIN.search(c.chu) for c in d.o):
+            hong.append({"chỗ": "bảng hàng", "thẻ": "PDF: dòng nằm sau phần tổng", "giá_trị": d.chu.strip()[:40]})
+            break
     return dau, bang.dung(muc), sau
 
 
@@ -571,10 +604,23 @@ def _ma_so_thue(vung: list[Dong]) -> str:
     return cac.pop() if len(cac) == 1 else ""
 
 
+_NHAN_LAP = (r"ma so thue|\bmst\b", r"dia chi\s*(?:\([^)]*\))?\s*:", r"ten don vi\s*(?:\([^)]*\))?\s*:")
+
+
+def _in_hai_cot(dau: list[Dong]) -> bool:
+    """Bên bán và bên mua in cạnh nhau: tách theo hàng ngang sẽ gán mã số thuế của bên này cho bên kia."""
+    for d in dau:
+        if any(len(re.findall(mau, d.bd)) > 1 for mau in _NHAN_LAP):
+            return True
+        if any(_NHAN_MUA.match(c.bd) or re.match(r"(don vi|nguoi) ban( hang)?\b.*:", c.bd) for c in d.o[1:]):
+            return True
+    return False
+
+
 def _hai_ben(dau: list[Dong]) -> tuple[dict[str, str], dict[str, str]]:
     moc = next((n for n, d in enumerate(dau) if any(_NHAN_MUA.match(c.bd) for c in d.o)), None)
     trong = {"ten": "", "ma_so_thue": "", "dia_chi": ""}
-    if moc is None:
+    if moc is None or _in_hai_cot(dau):
         return dict(trong), dict(trong)
     ban, mua = dau[:moc], dau[moc:]
     ten_ban = _truong(ban, r"don vi ban( hang)?|ten (don vi |nguoi )ban( hang)?|nguoi ban( hang)?")

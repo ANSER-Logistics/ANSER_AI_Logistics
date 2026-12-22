@@ -277,6 +277,15 @@ def _kiem_so_hoc(hd: dict[str, Any], nguon: str) -> list[dict[str, Any]]:
         if du_suat and cung and so_lan[nhan] == 1:
             lech("rate_group_mismatch", f"Tiền hàng mức {b['thue_suat']} khác tổng các dòng cùng mức", b["thanh_tien"], _tong(d["thanh_tien"] for d in cung))
 
+    # Không có bảng thuế suất thì tiền thuế phải được tính lại từ các dòng, hoặc nói rõ là chưa kiểm.
+    if not bang and hd["tong_thue"] is not None and hang:
+        if du_suat:
+            tinh = sum((d["thanh_tien"] * doc_thue_suat(d["thue_suat"]) / 100 for d in hang), Decimal(0))
+            lech("tax_amount_mismatch", "Tiền thuế không khớp thuế suất ghi trên các dòng", hd["tong_thue"], tinh, sai_so * len(hang))
+        else:
+            bao("tax_unverified", "trung bình", "Chưa kiểm được tiền thuế: không có bảng thuế suất và không tính lại được từ các dòng",
+                {"tổng_thuế": hd["tong_thue"]}, "Người duyệt tính lại tiền thuế theo hoá đơn gốc.")
+
     tien_phi = _tong(p["tien"] for p in hd["phi"])
     thieu = [t for t, v in (("tổng trước thuế", hd["tong_chua_thue"]), ("tổng thuế", hd["tong_thue"]), ("tổng thanh toán", hd["tong_thanh_toan"]),
                             ("tiền phí", tien_phi)) if v is None]
