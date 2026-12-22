@@ -51,9 +51,17 @@ def test_kho_khong_co_thi_noi_khong_co_chu_khong_doan(router_that, monkeypatch):
     assert _hoi("mức phụ cấp ăn trưa cho tài xế bên mình là bao nhiêu") == KHONG_CO_TAI_LIEU
 
 
-def test_xin_tu_van_ma_kho_khong_co_thi_van_duoc_gop_y(router_that, monkeypatch):
+def test_go_khong_dau_thi_nhac_go_co_dau_truoc_khi_doi_tai_lieu(router_that, monkeypatch):
+    """Câu không dấu hay tìm sót tài liệu ĐÃ CÓ; chỉ nói "tải văn bản lên" là chỉ sai việc."""
+    _dat_kho(monkeypatch, [])
+    tra_loi = _hoi("phi ship noi thanh ben minh la bao nhieu")
+    assert tra_loi.startswith(KHONG_CO_TAI_LIEU) and "gõ lại có dấu" in tra_loi
+
+
+@pytest.mark.parametrize("cau", ["làm thế nào để khách của mình quay lại nhiều hơn", "bạn nhớ tên của tôi không"])
+def test_khong_hoi_quy_dinh_ma_kho_khong_co_thi_van_tra_loi_nhu_thuong(router_that, monkeypatch, cau):
     kho = _dat_kho(monkeypatch, [])
-    assert _hoi("làm thế nào để khách của mình quay lại nhiều hơn") == "Góp ý chung của trợ lý."
+    assert _hoi(cau) == "Góp ý chung của trợ lý."
     assert len(kho.calls) == 1
 
 
@@ -66,7 +74,7 @@ def test_prompt_tra_tai_lieu_khong_cho_dung_kien_thuc_rieng():
     p = " ".join(Prompts.RETRIEVAL_SYSTEM.split())
     assert "dùng kiến thức của bạn" not in p and "Không bình luận về việc tài liệu" not in p
     assert "CHỈ trả lời bằng thông tin có trong TÀI LIỆU" in p
-    assert "tài liệu hiện có chưa nói về việc này" in p
+    assert "tài liệu tìm được chưa nói về việc này" in p
 
 
 @pytest.mark.asyncio

@@ -135,7 +135,7 @@ class Prompts:
         + _KHONG_TU_TINH
         + dedent("""\
             CHỈ trả lời bằng thông tin có trong TÀI LIỆU dưới đây.
-            TÀI LIỆU không có câu trả lời thì nói rõ là tài liệu hiện có chưa nói về
+            TÀI LIỆU không có câu trả lời thì nói rõ là tài liệu tìm được chưa nói về
             việc này, rồi dừng. Không đoán, không lấy kiến thức chung thay cho quy
             định, giá hay số liệu của cửa hàng.
             Không xuất JSON. Không viết code.

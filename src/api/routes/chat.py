@@ -55,10 +55,10 @@ from src.core.engine import TASK_REGISTRY
 from src.core.grounding import LOI_SUY_BIEN, guard_answer, kiem_suy_bien
 from src.core.ket_qua_gan_nhat import KetQuaGanNhat, khoi_giai_thich, la_khoi_giai_thich
 from src.core.retrieval_policy import (
-    KHONG_CO_TAI_LIEU,
+    cau_khong_co_tai_lieu,
     decide_web_fallback,
     ghi_chu_nguon,
-    la_cau_xin_tu_van,
+    phai_noi_khong_co_tai_lieu,
     tach_nguon_web,
 )
 from src.core.sanitize import che_cho_model, che_json
@@ -1166,13 +1166,14 @@ async def chat_endpoint(
                         f"[KẾT QUẢ TÌM KIẾM]\n{doc_cho_mo_hinh}" if web_results else ""
                     )
                     chu_thich_nguon = ghi_chu_nguon([], nguon_tra_cuu, not web_results)
-                elif metric.router_method == "noi_bo" and la_cau_xin_tu_van(user_msg):
-                    # Xin ý kiến ("bên mình nên làm gì để giữ khách"): kho không có gì thì vẫn trả lời như hội thoại thường.
+                elif metric.router_method == "noi_bo" and not phai_noi_khong_co_tai_lieu(user_msg):
+                    # Router chuyển câu này sang tra kho cho chắc. Kho không có mà câu cũng không hỏi quy định hay con số của cửa hàng
+                    # ("có cách nào giữ khách của mình không") thì trả lời như hội thoại thường.
                     resp = dem.cong(await runtime.manager.answer_general(user_msg, history=history))
                 else:
                     # Câu tất định — đây là lúc hệ thống thú nhận không biết, và
                     # câu thú nhận đó không được nhờ model diễn đạt lại.
-                    resp = KHONG_CO_TAI_LIEU
+                    resp = cau_khong_co_tai_lieu(user_msg)
                     metric.asked_back = True
 
             if not resp:
