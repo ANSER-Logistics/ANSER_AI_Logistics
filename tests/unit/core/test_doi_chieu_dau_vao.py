@@ -107,7 +107,7 @@ def test_ky_cua_so_lay_tu_tham_so_roi_tieu_de_roi_du_lieu():
 
 
 def test_hai_tep_cung_mot_hoa_don_chi_so_mot_lan():
-    kq = doi_chieu([hd(1), hd(1), hd(2, tong=5), hd(2, tong=6)], bang(dong(1), dong(2, gia_tri=5, thue=0)))
+    kq = doi_chieu([hd(1), hd(1), hd(2, tong=5, thue=0), hd(2, tong=6, thue=0)], bang(dong(1), dong(2, gia_tri=5, thue=0)))
     assert so_cua(kq["trung"]) == ["1", "2"]
     assert any("KHÁC NHAU" in m["ly_do"] for m in kq["trung"])
     assert kq["tong_ket"]["khop"] == 2
@@ -328,4 +328,68 @@ def test_dong_chan_bang_khong_che_mat_lech_tien():
     for nhan in ("Số dòng = 1", "Tổng cộng cuối kỳ"):
         chan[0] = nhan
         assert len(bang(dong(1), chan).dong) == 1, nhan
+
+
+# ---------------------------------------------------------------------------
+# Review PR #390 ngày 22/12
+# ---------------------------------------------------------------------------
+def _bang_sat(*dau_tep, dong_so=()):
+    """Bảng không có dòng trống giữa phần đầu tệp và tiêu đề cột."""
+    return doc_bang_mua([["SỔ CHI TIẾT MUA HÀNG"], *[[x] for x in dau_tep], list(SO_CHI_TIET), *[list(d) for d in dong_so]])
+
+
+@pytest.mark.parametrize("dong_ky", [KY, "Tháng 12 năm 2026", "Từ ngày 01 tháng 12 năm 2026 đến ngày 31 tháng 12 năm 2026"])
+def test_dong_ky_nam_sat_tieu_de_cot_van_duoc_doc(dong_ky):
+    b = _bang_sat(dong_ky, dong_so=[dong(1, ngay=5)])
+    assert b.ky == (_ngay(1), _ngay(31))
+    kq = doi_chieu([hd(1, ngay=5), hd(2, ngay=20)], b)
+    assert so_cua(kq["thieu_trong_so"]) == ["2"] and kq["ngoai_khoang"] == []
+
+
+def test_ngay_cua_thong_tu_khong_phai_ky():
+    b = _bang_sat("(Ban hành theo Thông tư số 99/2025/TT-BTC ngày 27 tháng 10 năm 2025)", "Tháng 12 năm 2026", dong_so=[dong(1)])
+    assert b.ky == (_ngay(1), _ngay(31))
+    assert _bang_sat("(Ban hành ngày 27 tháng 10 năm 2025)", dong_so=[dong(1)]).ky is None
+
+
+def _bo_truong(dong_so: list, *cot: str) -> list:
+    for c in cot:
+        dong_so[SO_CHI_TIET.index(c)] = None
+    return dong_so
+
+
+@pytest.mark.parametrize("cot", [("Ngày hóa đơn", "Ký hiệu hóa đơn"), ("Mã số thuế/CCCD", "Ngày hóa đơn"), ("Số hóa đơn",),
+                                 ("Mã số thuế/CCCD", "Ngày hóa đơn", "Ký hiệu hóa đơn")])
+def test_dong_so_thieu_truong_thi_khong_goi_la_sot(cot):
+    kq = doi_chieu([hd(7)], bang(_bo_truong(dong(7), *cot)))
+    assert kq["thieu_trong_so"] == [] and so_cua(kq["khong_du_thong_tin"]) == ["7"] and len(kq["khong_du_thong_tin"]) == 1
+    assert kq["khong_du_thong_tin"][0]["ref"] == "hd7.xml" and kq["khong_du_thong_tin"][0]["dong_so"]
+
+
+def test_dong_so_thieu_truong_cua_nguoi_ban_khac_khong_che_hoa_don_sot():
+    khac = _bo_truong(dong(7, ncc="B", gia_tri=5, thue=0), "Ngày hóa đơn", "Ký hiệu hóa đơn")
+    kq = doi_chieu([hd(7)], bang(khac))
+    assert so_cua(kq["thieu_trong_so"]) == ["7"]
+
+
+def test_tong_khop_nhung_tien_thue_khac_thi_bao_lech():
+    kq = doi_chieu([hd(1, tong=1_100_000, thue=100_000)], bang(dong(1, gia_tri=1_020_000, thue=80_000)))
+    assert kq["tong_ket"]["khop"] == 0 and so_cua(kq["lech_tien"]) == ["1"]
+    assert "tiền thuế GTGT khác" in kq["lech_tien"][0]["ly_do"] and "80000" in kq["lech_tien"][0]["ly_do"]
+
+
+def test_so_ghi_ngay_khac_thi_khong_tinh_la_khop():
+    d = dong(1)
+    d[SO_CHI_TIET.index("Ngày hóa đơn")] = dt.date(2025, 3, 5)
+    kq = doi_chieu([hd(1)], bang(d))
+    assert kq["tong_ket"]["khop"] == 0 and "05/03/2025" in kq["khong_du_thong_tin"][0]["ly_do"] and kq["thieu_trong_so"] == []
+
+
+def test_so_khong_co_cot_ky_hieu_hai_hoa_don_cung_so_khong_bao_lech_gia():
+    bo = SO_CHI_TIET.index("Ký hiệu hóa đơn")
+    tieu_de = SO_CHI_TIET[:bo] + SO_CHI_TIET[bo + 1:]
+    dong_so = [d[:bo] + d[bo + 1:] for d in (dong(1, gia_tri=1_000_000, thue=100_000), dong(1, gia_tri=2_000_000, thue=200_000, ct="NK2"))]
+    kq = doi_chieu([hd(1), hd(1, tong=2_200_000, thue=200_000, ky_hieu="C26TBB")], bang(*dong_so, tieu_de=tieu_de))
+    assert kq["lech_tien"] == kq["thieu_trong_so"] == kq["khong_co_tep"] == []
+    assert len(kq["khong_du_thong_tin"]) == 2 and all(m["chenh"] is None for m in kq["khong_du_thong_tin"])
 
