@@ -50,7 +50,12 @@ from src.core.config import (
     MAX_HISTORY_TURNS,
     Config,
 )
-from src.core.doc_dau_vao import noi_thue_suat, noi_tra_loi_hoi_thue, thue_suat_ghi_tren_hoa_don
+from src.core.doc_dau_vao import (
+    dong_in_8,
+    noi_thue_suat,
+    noi_tra_loi_hoi_thue,
+    thue_suat_ghi_tren_hoa_don,
+)
 from src.core.engine import TASK_REGISTRY
 from src.core.grounding import LOI_SUY_BIEN, guard_answer, kiem_suy_bien
 from src.core.ket_qua_gan_nhat import KetQuaGanNhat, khoi_giai_thich, la_khoi_giai_thich
@@ -441,7 +446,7 @@ def _tien_viet(x: float) -> str:
     return f"{round(x):,}".replace(",", ".")
 
 
-def _dong_tong_dung(kq: dict, da_bo_dau: str, hoa_don_ghi_8: bool) -> str:
+def _dong_tong_dung(kq: dict, da_bo_dau: str, hoa_don_ghi_8: bool, in_8: tuple[bool, ...] = ()) -> str:
     """Một dòng cho MỘT kết quả `vat` bị lệch. "" khi không lệch, không tính lại được, hoặc câu trả lời đã nêu đúng con số là tổng đúng."""
     if kq.get("is_valid") is not False or "calculated_total" not in kq or not kq.get("stated_total"):
         return ""
@@ -456,7 +461,8 @@ def _dong_tong_dung(kq: dict, da_bo_dau: str, hoa_don_ghi_8: bool) -> str:
     chieu = "cao hơn" if kq["stated_total"] > dung else "thấp hơn"
     ra = (f"Tính lại bằng mã từ {len(dong)} dòng hàng (thuế GTGT {suat}): tổng đúng là {_tien_viet(dung)} đồng, "
           f"số đang kiểm là {_tien_viet(kq['stated_total'])} đồng, lệch {_tien_viet(kq['difference'])} đồng (số đang kiểm {chieu}).")
-    if hoa_don_ghi_8 and any(d["tax_rate"] != 0.08 for d in dong):
+    theo_dong = in_8 if len(in_8) == len(tat_ca) else (False,) * len(tat_ca)      # lệch số dòng thì không đoán dòng nào
+    if any(d.get("base") and d["tax_rate"] != 0.08 and (hoa_don_ghi_8 or co) for d, co in zip(tat_ca, theo_dong)):
         ra += " Hoá đơn ghi thuế suất 8% nhưng có dòng tôi tính 10% vì chưa đủ căn cứ áp mức giảm cho mặt hàng đó. Cần kế toán xác nhận."
     if kq.get("warnings"):
         ra += " Chưa chắc: " + " ".join(str(c) for c in kq["warnings"])
@@ -477,8 +483,9 @@ def _cau_so_dung(du_lieu_neo: str, tra_loi: str, cau: str = "") -> str:
         return ""
     da_bo_dau = re.sub(r"(?<=\d)[., ](?=\d{3})", "", tra_loi)
     ghi_8 = thue_suat_ghi_tren_hoa_don(cau) == "8" and noi_thue_suat(cau) == "8"   # người dùng nói 10% thì không nhắc
+    in_8 = tuple(dong_in_8(cau))                                                 # tờ nhiều mức: đúng những dòng in 8%
     cac_dong = [
-        _dong_tong_dung(m["result"], da_bo_dau, ghi_8)
+        _dong_tong_dung(m["result"], da_bo_dau, ghi_8, in_8)
         for m in quan_sat
         if isinstance(m, dict) and m.get("tool") == "vat" and isinstance(m.get("result"), dict)
     ]

@@ -190,3 +190,105 @@ def test_nguoi_dung_noi_10_thi_khong_nhac_hoa_don_ghi_8():
     kq = MCPServer.validate_invoice_total(DONG, 3_672_000, default_is_reduced=False)
     neo = json.dumps([{"tool": "vat", "result": kq}], ensure_ascii=False)
     assert "Hoá đơn ghi thuế suất 8%" not in _cau_so_dung(neo, "Có sai.", '{"vat_rate": 8}\n10%')
+
+
+# ---------------------------------------------------------------------------
+# Review PR #363 ngày 22/12: mức của dòng này không được áp sang dòng khác, mức 10 in trên tờ đang kiểm thắng lựa chọn cũ
+# ---------------------------------------------------------------------------
+def _hoa_don(*dong, stated, **chung) -> str:
+    """dong = (tên, giá, mức) — mức None thì dòng không ghi."""
+    items = [{"name": t, "price": g, "quantity": 1, **({} if m is None else {"vat_rate": m})} for t, g, m in dong]
+    return "Kiểm hoá đơn lập ngày 01/12/2026, giá chưa gồm VAT: " + json.dumps({"items": items, "stated_total": stated, **chung}, ensure_ascii=False)
+
+
+def _chay(cau: str, stated: int, history=None):
+    from src.core.doc_dau_vao import chot_dau_vao
+    args, hoi, ly_do = chot_dau_vao("vat", {"items": [], "stated_total": stated}, cau, history=history)
+    if hoi:
+        return None, hoi, ly_do, ""
+    kq = MCPServer.validate_invoice_total(args["items"], args["stated_total"], prices_include_vat=args["prices_include_vat"])
+    return kq, hoi, ly_do, _cau_so_dung(json.dumps([{"tool": "vat", "result": kq}], ensure_ascii=False), "Xong.", cau)
+
+
+NOI_DIA, QUOC_TE, NUOC = "Cước vận chuyển nội địa", "Cước vận chuyển quốc tế", "Nước sạch"
+
+
+@pytest.mark.parametrize("muc_1, ten_2, muc_2, tong", [(8, QUOC_TE, 0, 6_080_000), (8, NUOC, 5, 6_330_000), (10, QUOC_TE, 0, 6_100_000),
+                                                     (8, QUOC_TE, "KCT", 6_080_000), (8, QUOC_TE, "0%", 6_080_000)])
+def test_co_muc_khac_8_va_10_thi_khong_tinh_lai_va_khong_bao_lech(muc_1, ten_2, muc_2, tong):
+    cau = _hoa_don((NOI_DIA, 1_000_000, muc_1), (ten_2, 5_000_000, muc_2), stated=tong)
+    _, hoi, ly_do, dong = _chay(cau, tong)
+    assert ly_do == "thue_suat_khac" and "không tính lại" in hoi and dong == ""
+
+
+@pytest.mark.parametrize("chung, muc", [({"vat_rate": 10}, None), ({}, 10)])
+def test_muc_10_in_tren_hoa_don_dang_kiem_thang_lua_chon_cu(chung, muc):
+    ls = [{"role": "user", "content": HOA_DON_A}, {"role": "assistant", "content": "..."}, {"role": "user", "content": "8%"}]
+    cau = _hoa_don((TU_VAN, 1_000_000, muc), stated=1_100_000, **chung)
+    kq, _, ly_do, dong = _chay(cau, 1_100_000, history=ls)
+    assert ly_do == "ok" and kq["is_valid"] is True and dong == ""
+
+
+def test_hai_muc_8_va_10_tinh_theo_tung_dong():
+    cau = _hoa_don((NOI_DIA, 1_000_000, 8), (TU_VAN, 1_000_000, 10), stated=2_180_000)
+    kq, _, ly_do, _ = _chay(cau, 2_180_000)
+    assert ly_do == "ok" and kq["is_valid"] is True
+    # Người dùng trả lời một mức cho cả tờ: dòng đã in 10% vẫn tính 10%.
+    kq, _, ly_do, _ = _chay(cau + "\n8%", 2_180_000)
+    assert ly_do == "ok" and kq["is_valid"] is True
+
+
+def test_dong_in_8_ma_chua_du_can_cu_trong_to_nhieu_muc_thi_noi_ro():
+    cau = _hoa_don((TU_VAN, 1_000_000, 8), ("Phí hồ sơ", 1_000_000, 10), stated=2_180_000)
+    kq, _, ly_do, dong = _chay(cau, 2_180_000)
+    assert ly_do == "ok" and kq["is_valid"] is False and "Hoá đơn ghi thuế suất 8%" in dong
+
+
+@pytest.mark.parametrize("gia_tri, muc", [(80_000, None), ("80.000", None), ("800000", None), (0.08, "8"), (0.1, "10"), ("8 %", "8"), (None, None)])
+def test_khoa_vat_co_the_la_tien_thue(gia_tri, muc):
+    from src.core.doc_dau_vao import thue_suat_ghi_tren_hoa_don
+    cau = json.dumps({"vat": gia_tri})
+    assert thue_suat_ghi_tren_hoa_don(cau) == muc
+    # Số tiền thuế không được làm tờ bị coi là "mức khác". (Lưới số bỏ sót vẫn có thể hỏi lại về số đó, việc này không đổi.)
+    assert _chay(_hoa_don((TU_VAN, 1_000_000, None), stated=1_100_000, vat=gia_tri), 1_100_000)[2] != "thue_suat_khac"
+
+
+@pytest.mark.parametrize("khoa", ["vatRate", "taxRate", "thuế suất"])
+def test_ten_khoa_thue_viet_kieu_khac_cung_duoc_doc(khoa):
+    cau = json.dumps({"items": [{"name": NOI_DIA, "price": 1, khoa: 8}, {"name": QUOC_TE, "price": 1, khoa: 0}]}, ensure_ascii=False)
+    from src.core.doc_dau_vao import muc_in_theo_dong
+    assert muc_in_theo_dong(cau) == ["8", "khac"]
+
+
+@pytest.mark.parametrize("muc_1, muc_2, tra_loi, tong", [(10, None, "8%", 2_180_000), (8, None, "8%", 2_160_000), (8, None, "10%", 2_200_000)])
+def test_to_ghi_dong_co_dong_khong_thi_cau_tra_loi_khong_de_muc_10_da_in(muc_1, muc_2, tra_loi, tong):
+    cau = _hoa_don((NOI_DIA, 1_000_000, muc_1), ("Dầu nhớt", 1_000_000, muc_2), stated=tong)
+    kq, _, ly_do, _ = _chay(cau + "\n" + tra_loi, tong)
+    assert ly_do == "ok" and kq["calculated_total"] == tong
+
+
+def test_bang_tra_het_han_nguoi_dung_chon_10_thi_tinh_duoc_to_hai_muc():
+    cau = _hoa_don((NOI_DIA, 1_000_000, 8), ("Dầu nhớt", 1_000_000, 10), stated=2_200_000).replace("01/12/2026", "05/01/2027")
+    kq, _, ly_do, _ = _chay(cau + "\ntính 10%", 2_200_000)
+    assert ly_do == "ok" and kq["calculated_total"] == 2_200_000
+
+
+def test_hai_dong_trung_ten_khong_bi_ghi_chu_nham():
+    cau = _hoa_don((NOI_DIA, 1_000_000, 8), (NOI_DIA, 1_000_000, 10), stated=2_500_000)
+    _, _, _, dong = _chay(cau, 2_500_000)
+    assert "2.180.000" in dong and "Hoá đơn ghi thuế suất 8%" not in dong
+
+
+@pytest.mark.parametrize("gia_tri, muc", [("VAT 8%", "8"), ("8% VAT", "8"), ("8 phần trăm", "8"), ("thuế 10%", "10"), ("N/A", None), ("-", None),
+                                          ("80.000 đ", None), ("KCT", "khac"), ("Không chịu thuế", "khac"), ("0", "khac"), ("5%", "khac")])
+def test_cach_viet_muc_thue(gia_tri, muc):
+    from src.core.doc_dau_vao import muc_in_theo_dong
+    cau = json.dumps({"items": [{"name": NOI_DIA, "price": 1, "vat_rate": gia_tri}]}, ensure_ascii=False)
+    assert muc_in_theo_dong(cau) == ([muc] if muc else None)
+
+
+@pytest.mark.parametrize("khoa", ["vat_percent", "tax", "thue_gtgt", "thue_suat_gtgt", "VAT rate"])
+def test_them_ten_khoa_thue_gap_0_thi_khong_tinh(khoa):
+    cau = json.dumps({"items": [{"name": QUOC_TE, "price": 5_000_000, khoa: 0}]}, ensure_ascii=False)
+    assert _chay("Kiểm hoá đơn: " + cau, 5_000_000)[2] == "thue_suat_khac"
+
