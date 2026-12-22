@@ -125,3 +125,19 @@ def test_trang_ve_qua_nang_bi_tu_choi_truoc_khi_dung_chu(monkeypatch, moi_trang,
     monkeypatch.setattr(pdf, "_dong_co_toa_do", lambda _t: pytest.fail("phải từ chối trước khi dựng chữ"))
     with pytest.raises(ValueError, match="quá nặng"):
         pdf.doc_hoa_don_pdf(buf.getvalue())
+
+
+@pytest.mark.parametrize("tieu_de_cot", ["TS (%)", "TS%", "%", "Thuế (%)"])
+def test_cac_cach_ghi_cot_thue_suat(monkeypatch, tieu_de_cot):
+    tieu_de = dong("STT", "Tên hàng hóa, dịch vụ", "ĐVT", "Số lượng", "Đơn giá", tieu_de_cot, "Thành tiền")
+    kq = chay(monkeypatch, [*dau_to(), tieu_de, dong("1", "Dầu mẫu A", "can", "2", "1.000.000", "8%", "2.000.000"), *chan("2.000.000", "160.000", "2.160.000")])
+    assert [(d["thue_suat"], d["thanh_tien"]) for d in kq["hoa_don"]["dong"]] == [("8%", 2_000_000)] and not loai(kq)
+
+
+@pytest.mark.parametrize("sua", [
+    lambda d: [x.replace("Mã số thuế:", "Mã số thuế (MST):") for x in d],
+    lambda d: [x.replace("Đơn vị bán hàng:", "MAUBRAND     Đơn vị bán hàng:") for x in d],
+])
+def test_nhan_mst_co_chu_viet_tat_va_logo_canh_nhan_khong_bi_coi_la_hai_cot(monkeypatch, sua):
+    kq = chay(monkeypatch, [*sua(dau_to()), TIEU_DE, hang(1, "Dầu mẫu A", "2", "1.000.000", "2.000.000"), *chan("2.000.000", "160.000", "2.160.000")])
+    assert kq["chieu"] == "mua" and kq["nhap"] is not None and not loai(kq)

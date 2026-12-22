@@ -206,7 +206,7 @@ _COT = (
     ("chiet_khau", r"chiet khau|discount|\bck\b"),
     ("sau_thue", r"sau thue|co thue|gom thue"),
     ("tien_thue", r"tien thue|vat amount"),
-    ("thue_suat", r"thue suat|vat rate|(thue|gtgt|vat)\b.*%|%.*\b(thue|gtgt|vat)"),
+    ("thue_suat", r"thue suat|vat rate|(thue|gtgt|vat)\b.*%|%.*\b(thue|gtgt|vat)|\bts\b|^\(?\s*%\s*\)?$"),
     ("thanh_tien", r"thanh tien|amount"),
     ("don_vi", r"don vi|dvt|^unit\b"),
     ("ten", r"\bten\b|hang hoa|description|dien giai"),
@@ -604,7 +604,8 @@ def _ma_so_thue(vung: list[Dong]) -> str:
     return cac.pop() if len(cac) == 1 else ""
 
 
-_NHAN_LAP = (r"ma so thue|\bmst\b", r"dia chi\s*(?:\([^)]*\))?\s*:", r"ten don vi\s*(?:\([^)]*\))?\s*:")
+_NHAN_LAP = (r"(?:ma so thue|\bmst\b)[^:]{0,20}:", r"dia chi\s*(?:\([^)]*\))?\s*:", r"ten don vi\s*(?:\([^)]*\))?\s*:")
+_NHAN_BEN_BAN = re.compile(r"(don vi|nguoi) ban( hang)?\b.*:")
 
 
 def _in_hai_cot(dau: list[Dong]) -> bool:
@@ -612,7 +613,10 @@ def _in_hai_cot(dau: list[Dong]) -> bool:
     for d in dau:
         if any(len(re.findall(mau, d.bd)) > 1 for mau in _NHAN_LAP):
             return True
-        if any(_NHAN_MUA.match(c.bd) or re.match(r"(don vi|nguoi) ban( hang)?\b.*:", c.bd) for c in d.o[1:]):
+        # Ô đầu phải là một nhãn có dấu hai chấm: chữ logo đứng cạnh "Đơn vị bán hàng:" không tính.
+        dau_o = d.o[0].bd if d.o else ""
+        if (":" in dau_o and (_NHAN_MUA.match(dau_o) or _NHAN_BEN_BAN.match(dau_o) or _NHAN.match(dau_o))
+                and any(_NHAN_MUA.match(c.bd) or _NHAN_BEN_BAN.match(c.bd) for c in d.o[1:])):
             return True
     return False
 
