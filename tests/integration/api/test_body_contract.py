@@ -149,16 +149,16 @@ def test_inventory_audit_nhan_dung_hinh_dang_body_gui():
         "period_start": "2026-01-01",
         "period_end": "2026-07-24",
         "lines": [{
-            "code": "VT00059", "name": "Diesel CI4/SL 15W40", "unit": "Lít",
-            "opening_qty": 87, "opening_value": 5_016_459,
-            "in_qty": 4400, "in_value": 254_755_000,
-            "out_qty": 4508, "out_value": 260_989_815,
-            "closing_qty": -21, "closing_value": -1_218_356,
+            "code": "MAU01", "name": "Dầu mẫu 15W40", "unit": "Lít",
+            "opening_qty": 80, "opening_value": 4_000_000,
+            "in_qty": 1_000, "in_value": 50_000_000,
+            "out_qty": 1_100, "out_value": 55_000_000,
+            "closing_qty": -20, "closing_value": -1_000_000,
         }],
     })
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["period"]["days"] == 204
+    assert body["period"]["days"] == 205
     assert "negative_stock" in {f["kind"] for f in body["findings"]}
 
 
@@ -181,24 +181,37 @@ def test_partner_audit_nhan_dung_hinh_dang_body_gui():
     resp = client.post("/tools/partner-audit", json={
         "customers": [
             {"code": "KH00001", "name": "CÔNG TY CỔ PHẦN MẪU MỘT",
-             "balance": 1_129_540_864, "tax_id": "9902000029"},
-            {"code": "KH00021", "name": "CÔNG TY TNHH THƯƠNG MẠI VÀ DỊCH VỤ MẪU HAI",
-             "balance": -28_962_041, "tax_id": "9906000069"},
+             "balance": 100_000_000, "tax_id": "9902000029"},
+            {"code": "DTMAU21", "name": "CÔNG TY TNHH THƯƠNG MẠI VÀ DỊCH VỤ MẪU HAI",
+             "balance": -28_000_000, "tax_id": "9906000069"},
         ],
         "suppliers": [
-            {"code": "KH00021", "name": "CÔNG TY TNHH THƯƠNG MẠI VÀ DỊCH VỤ MẪU HAI",
+            {"code": "DTMAU21", "name": "CÔNG TY TNHH THƯƠNG MẠI VÀ DỊCH VỤ MẪU HAI",
              "balance": 0, "tax_id": "9906000069"},
         ],
-        "cogs_per_day": 35_128_650,
+        "cogs_per_day": 1_000_000,
     })
     assert resp.status_code == 200, resp.text
+    assert "phải_thu_quy_ra_ngày" not in resp.json()["summary"]         # chỉ có giá vốn thì không quy ra ngày
     body = resp.json()
     kinds = {f["kind"] for f in body["findings"]}
     assert "negative_receivable" in kinds
-    assert "partner_both_roles" in kinds
-    assert body["summary"]["tổng_phải_thu"] == 1_129_540_864
+    # Khách âm cũng là nhà cung cấp: một phát hiện, không thêm dòng thứ hai cho cùng số tiền.
+    assert "partner_both_roles" not in kinds
+    am = next(f for f in body["findings"] if f["kind"] == "negative_receivable")
+    assert am["evidence"]["mã_nhà_cung_cấp"] == "DTMAU21"
+    assert body["summary"]["tổng_phải_thu"] == 100_000_000
     # Body hiển thị dòng này; mất nó là người đọc tưởng đã có phân tích tuổi nợ.
     assert body["summary"]["không_phân_tích_được"]
+
+
+def test_partner_audit_co_doanh_thu_thi_quy_phai_thu_ra_so_ngay():
+    resp = client.post("/tools/partner-audit", json={
+        "customers": [{"code": "KH1", "name": "CÔNG TY A", "balance": 300_000_000, "tax_id": "9902000029"}], "revenue_per_day": 3_000_000})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["summary"]["phải_thu_quy_ra_ngày"] == 100
+    [f] = [f for f in resp.json()["findings"] if f["kind"] == "receivable_days_high"]
+    assert f["severity"] == "thấp"                          # tin kinh doanh, không phải lỗi sổ
 
 
 def test_partner_so_du_null_KHONG_bi_coi_la_0():
@@ -217,7 +230,7 @@ def test_vat_catalog_nhan_dung_hinh_dang_body_gui(monkeypatch):
         "products": [
             {"code": "VT00001", "name": "Dầu nhớt động cơ 4 kỳ SJ-40 (0.8Lx24)",
              "vat_flag": "Chưa xác định", "group": "HH", "unit": "Lít"},
-            {"code": "KM00025", "name": "Bia 333", "vat_flag": "Chưa xác định"},
+            {"code": "MAU25", "name": "Bia mẫu", "vat_flag": "Chưa xác định"},
         ],
     })
     assert resp.status_code == 200, resp.text
@@ -236,24 +249,24 @@ def test_period_diff_nhan_dung_hinh_dang_body_gui():
             "warehouse": "KHO HÀNG HÓA",
             "period_start": "2026-01-01", "period_end": den,
             "lines": [{
-                "code": "VT00059", "name": "Diesel CI4/SL 15W40", "unit": "Lít",
-                "opening_qty": 87, "opening_value": 5_016_459,
-                "in_qty": 4400, "in_value": 254_755_000,
+                "code": "MAU59", "name": "Dầu mẫu 15W40", "unit": "Lít",
+                "opening_qty": 80, "opening_value": 4_800_000,
+                "in_qty": 1000, "in_value": 60_000_000,
                 "out_qty": out_qty, "out_value": out_value,
                 "closing_qty": closing_qty, "closing_value": closing_value,
             }],
         }
 
     resp = client.post("/tools/period-diff", json={
-        "truoc": ky(4508, 260_989_815, -21, -1_218_356, "2026-07-24"),
-        "sau": ky(4400, 254_723_980, 87, 5_047_479, "2026-08-11"),
+        "truoc": ky(1100, 66_000_000, -20, -1_200_000, "2026-07-24"),
+        "sau": ky(1000, 60_000_000, 80, 4_800_000, "2026-08-11"),
     })
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["warnings"] == []
     assert body["summary"]["có_sửa_hồi_tố"] is True
     assert body["findings"][0]["kind"] == "history_decreased"
-    assert body["findings"][0]["money_impact"] == 6_265_835
+    assert body["findings"][0]["money_impact"] == 6_000_000
 
 
 def test_period_diff_tu_choi_so_thi_bao_bang_warnings_chu_khong_500():

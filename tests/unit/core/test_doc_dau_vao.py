@@ -408,3 +408,12 @@ def test_mot_dong_hoac_dong_thieu_so_luong_khong_sinh_tong():
     cau = "mua A 500.000 và B 700.000, tổng 1.200.000"
     assert 1_200_000 in so_tien_bi_bo_sot(cau, {"items": [{"price": 500_000}, {"price": 700_000}]})
     assert 500_000 in so_tien_bi_bo_sot("giá 500.000 và 3.000.000", {"items": [{"price": 3_000_000, "qty": 1}]})
+
+
+@pytest.mark.parametrize("cau,muc", [
+    ("vẫn 8%", "8"), ("vẫn muốn 8%", "8"), ("8% nhé", "8"), ("đúng, 8%", "8"), ("dạ 10% ạ", "10"),
+    ("chiết khấu 10%", None), ("mua 8 thùng", None), ("lấy 8 thùng", None),
+])
+def test_tra_loi_muc_thue_bang_loi_noi_tu_nhien(cau, muc):
+    from src.core.doc_dau_vao import noi_thue_suat
+    assert noi_thue_suat(cau) == muc

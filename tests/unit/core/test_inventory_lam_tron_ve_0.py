@@ -80,6 +80,7 @@ def test_canh_bao_khong_sua_so_va_khong_doi_cac_phat_hien_khac():
 
 @pytest.mark.parametrize("gia_tri_xuat, la_hang_chet", [(300_000.0, False), (0.0, True), (None, True)])
 def test_xuat_co_gia_tri_ma_so_luong_0_thi_khong_goi_la_hang_chet(gia_tri_xuat, la_hang_chet):
-    d = dong(in_qty=0.0, in_value=0.0, out_qty=0.0, out_value=gia_tri_xuat, closing_qty=10.0, closing_value=700_000.0)
+    d = dong(in_qty=0.0, in_value=0.0, out_qty=0.0, out_value=gia_tri_xuat, closing_qty=10.0)
+    d.closing_value = (d.opening_value or 0) - (gia_tri_xuat or 0)       # dòng phải tự cân, nếu không mọi phép soát khác dừng lại
     kq = audit_inventory([d], period_start="2026-01-01", period_end="2026-12-31")
     assert bool(tim(kq, "dead_stock")) is la_hang_chet

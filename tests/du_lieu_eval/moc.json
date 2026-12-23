@@ -1,11 +1,6 @@
 {
  "ton_kho": [
   [
-   "costing_method_mixed",
-   "",
-   522244
-  ],
-  [
    "dead_stock",
    "VT00009",
    45408459
@@ -491,11 +486,6 @@
  "doi_tac": [
   [
    "customer_concentration",
-   "",
-   2613174492
-  ],
-  [
-   "customer_concentration",
    "KH00001",
    1129540864
   ],
@@ -553,11 +543,6 @@
    "negative_receivable",
    "KH00094",
    4955580
-  ],
-  [
-   "partner_both_roles",
-   "KH00021",
-   28962041
   ],
   [
    "receivable_days_high",
