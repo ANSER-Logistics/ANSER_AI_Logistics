@@ -215,6 +215,8 @@ def test_ten_luat_va_sac_thue_viet_hoa_tung_chu_di_nguyen_van(cau):
 @pytest.mark.parametrize("cau, ten", [
     ("anh Quyết Định nợ thuế bị phạt không", "Quyết"), ("Công Văn nợ thuế bị phạt không", "Công Văn"), ("Trung Thành nợ thuế môn bài không", "Trung"),
     ("cửa hàng Môn Bài nợ thuế thì sao", "Môn"), ("công ty Bảo Hiểm Xã Hội nợ thuế", "Hiểm"),
+    ("Trần Nghị Quyết nợ thuế bị phạt không", "Quyết"), ("Nguyễn Văn Thông Tư nợ thuế bị phạt không", "Thông"),
+    ("Lê Doanh Nghiệp nợ thuế bị phạt không", "Nghiệp"), ("Hoa Hồng Điện Tử nợ thuế bị phạt không", "Điện"),
 ])
 def test_ten_rieng_giong_ten_van_ban_van_khong_di(cau, ten):
     assert ten not in loc_truy_van_web(cau)

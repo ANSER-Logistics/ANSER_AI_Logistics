@@ -723,7 +723,11 @@ def _chi_giu_tu_cong_khai(cau: str) -> str:
                 viet_hoa = False
             cum = tuple(loi[i : i + dai])
             truoc_so = cum in _VAN_BAN_CAN_SO and i + dai < len(tho) and (loi[i + dai] == "số" or goc[i + dai][:1].isdigit())
-            giu[i : i + dai] = [not viet_hoa or cum in _TEN_RIENG_CONG_KHAI or cum in _TEN_VAN_BAN_THUE or truoc_so] * dai
+            # Nối liền sau một từ viết hoa vừa bị bỏ thì là đuôi của một tên riêng ("Trần Nghị Quyết", "Hoa Hồng Điện Tử").
+            noi_ten = i > 0 and not giu[i - 1] and goc[i - 1][:1].isupper() and tho[i - 1][-1] not in _DAU_CAU
+            co_so = i + dai < len(tho) and goc[i + dai][:1].isdigit()
+            van_ban = cum in _TEN_VAN_BAN_THUE and (not noi_ten or co_so)
+            giu[i : i + dai] = [not viet_hoa or cum in _TEN_RIENG_CONG_KHAI or van_ban or truoc_so] * dai
             i += dai
             continue
         t = goc[i]
