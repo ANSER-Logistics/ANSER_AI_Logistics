@@ -74,14 +74,15 @@ def test_dem_mot_ma_lech_thi_phieu_dem_sau_uu_tien_ma_ben_kia():
     ton = {d.code: d.closing_qty for d in lines}
     kv = lap_viec(lines, [], KiemKe(so_dem={"BL0": ton["BL0"] + 12}), ma_chon=["BL0"], so_ma_dem=4, dau_vet=dau_vet_phieu(so, lines))
     assert [x["ma"] for x in kv.can_dem][0] == "BL3" and "BL0" not in [x["ma"] for x in kv.can_dem]
-    kv = lap_viec(lines, [], KiemKe(so_dem={"BL0": ton["BL0"] + 12, **{x["ma"]: ton[x["ma"]] - (12 if x["ma"] == "BL3" else 0) for x in kv.can_dem}}))
+    kv = lap_viec(lines, [], KiemKe(so_dem={"BL0": ton["BL0"] + 12, **{x["ma"]: ton[x["ma"]] - (12 if x["ma"] == "BL3" else 0) for x in kv.can_dem}}), dau_vet=dau_vet_phieu(so, lines))
     assert kv.viec[0]["cap_ma"][0] == {"so_ghi_thua": "BL3", "so_ghi_thieu": "BL0", "so_luong": 12} and kv.viec[0]["chac_chan"] == KHOP
 
 
 def test_hai_ma_cung_thieu_mot_so_thi_khong_noi_chac():
     lines, _ = _kho([], TEN)
-    mot = cap_tu_so_dem(lines, {"BL0": 15.0, "BL1": -15.0})
-    hai = cap_tu_so_dem(lines, {"BL0": 15.0, "BL1": -15.0, "BL2": -15.0})
+    het = dict.fromkeys(TEN, 0.0)
+    mot = cap_tu_so_dem(lines, {**het, "BL0": 15.0, "BL1": -15.0})
+    hai = cap_tu_so_dem(lines, {**het, "BL0": 15.0, "BL1": -15.0, "BL2": -15.0})
     assert [c.khop for c in mot] == [True] and [c.khop for c in hai] == [False]
 
 
@@ -98,3 +99,31 @@ def test_thieu_nhieu_ma_ma_anh_em_chua_dem_thi_hoi_dem_not():
     assert cap_mot_ben_thieu(dm, {"BL0": 3.0}, {"BL0": -3.0}) == {}                                   # hao hụt thường ngày
     v = next(v for v in lap_viec(lines, [], KiemKe(so_dem={"BL0": 80.0})).viec if v["cap_ma"])
     assert v["chac_chan"] != KHOP and "Đếm thêm giúp" in v["cau_hoi"] and any("Mất" in n for n in v["nguyen_nhan"])
+
+
+def test_moi_dem_hai_ma_khong_co_phieu_thi_khong_noi_chac():
+    lines, _ = _kho([], TEN)
+    assert [c.khop for c in cap_tu_so_dem(lines, {"BL0": 15.0, "BL1": -15.0})] == [False]              # mười mã giống vậy còn chưa đếm
+
+
+def test_kho_nhieu_ma_lech_vat_thi_khong_ghep_cap_lung_tung():
+    lines, _ = _kho([], TEN)
+    vat = {m: (1.0 if i % 2 else -1.0) * (1 + i % 3) for i, m in enumerate(TEN)}
+    cap = cap_tu_so_dem(lines, vat)
+    assert len(cap) <= 1 and not any(c.khop for c in cap)
+    ro = cap_tu_so_dem(lines, {**vat, "BL0": 40.0, "BL1": -40.0})
+    assert ro[0].so_luong == 40 and {ro[0].so_ghi_thua, ro[0].so_ghi_thieu} == {"BL0", "BL1"}
+
+
+def test_go_nham_ma_ten_khac_han_van_neu_nhung_khong_noi_chac():
+    ten = {**TEN, "SN1": "Sơn dầu trắng bóng lon 800ml"}
+    lines, _ = _kho([], ten)
+    c = cap_tu_so_dem(lines, {**dict.fromkeys(ten, 0.0), "BL4": 25.0, "SN1": -25.0})[0]
+    assert {c.so_ghi_thua, c.so_ghi_thieu} == {"BL4", "SN1"} and c.so_luong == 25 and not c.khop
+
+
+def test_chi_biet_it_nhat_thi_bo_thoi_quen_cua_khach():
+    lines, so = _kho(_ban(), TEN)
+    dv = dau_vet_phieu(so, lines)
+    p = next(p for p in so.phieu if p.ma == "BL0" and p.doi_tuong == "An")
+    assert dv._xuat_nham(p, "BL3", "BL0", biet_so=True) != dv._xuat_nham(p, "BL3", "BL0", biet_so=False)

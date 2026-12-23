@@ -27,6 +27,8 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 from src.core.bieu_mau import _luong, _tien
 from src.core.cap_ma_hang import (
+    LECH_RO,
+    THUONG_TOI_THIEU,
     CapMa,
     DanhMuc,
     anh_em,
@@ -37,6 +39,7 @@ from src.core.cap_ma_hang import (
     cap_tu_ton_am,
     cung_ho,
     lech_vat,
+    so_ma_lech_co_do,
 )
 from src.core.dau_vet_phieu import DauVet
 from src.core.findings import MUC_DO
@@ -58,7 +61,7 @@ _GIA_LIT_GAP = 3.0          # cùng thứ hàng mà giá một lít giữa hai b
 _GIA_LIT_XA = 8.0           # rẻ hay đắt hơn mức giữa của cả bảng tám lần
 _GOI_NHO = 0.5                   # chai phụ gia 180 ml đắt gấp mười dầu phuy tính theo lít là chuyện thường
 _GIA_LIT_TOI_THIEU_MA = 5
-_LECH_KHO_LON = 0.01        # tiền lệch kho từ 1% giá trị tồn thì là việc nặng
+_LECH_KHO_LON = 0.02        # tiền lệch kho từ 2% giá trị tồn thì là việc nặng; giả định hao hụt nửa năm của cửa hàng bán lẻ có thể tới 1%, chưa đo trên sổ thật
 _BAO_BI_DE_NHAM = 0.5       # mời đếm một cặp mã khi hai bao bì cùng cỡ hoặc gần cỡ; can 18 lít với phuy 200 lít thì không ai bốc nhầm
 _DEM_LECH_VAT = 2.0          # thừa tới hai đơn vị thì nhờ đếm lại trước, kể cả mã tồn ít
 _TOI_DA_NHO_DEM = 15         # nhắn người kho: kể tên tới chừng này mã, phần còn lại nằm trong bảng đối chiếu
@@ -746,6 +749,7 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
         ra.lech = so_voi_so_sach(lines, kiem_ke, cuoi_ky)
         lech = {m: d for m, d in ra.lech.lech.items() if m in dm.dong}
         con = {m: d for m, d in ra.lech.lech.items() if abs(d) > _QTY_TOL}
+        dm.ti_le_lech = (1 + sum(1 for m, d in lech.items() if _QTY_TOL < abs(d))) / (10 + len(lech))
         for d in lines:
             if d.code in lech and (v := _viec_sai_don_vi(d, lech[d.code]) or _viec_sai_don_vi_theo_phieu(d, lech[d.code], (phieu_nhap or {}).get(d.code, []))
                                       or _viec_sai_don_vi_mot_phieu(d, lech[d.code])) is not None:
@@ -765,6 +769,7 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
             trong = {m for c in nhom for m in (c.so_ghi_thua, c.so_ghi_thieu)}
             ho = () if nhom[0].doi_bao_bi or all(c.khop for c in nhom) else tuple(m for m in con if m in dong and m not in trong and m not in trong_cap and any(cung_ho(dm, m, k) for k in trong))
             ra.viec.append(_viec_cap_khop(nhom, dong, lech, ho))
+            ra.viec[-1]["thuong"] = min(c.thuong for c in nhom)
             ra.viec[-1]["ca_nhom"] = len(trong | set(ho)) > 2 and ra.viec[-1]["chac_chan"] != KHOP and not nhom[0].doi_bao_bi
             da_co |= trong | set(ho)
             for c in nhom:
@@ -791,14 +796,20 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
             con.pop(d.code, None)
             ra.viec.append(_viec_ton_am(d, [] if dong[d.code] is not d else ung_vien.get(d.code, []), dong, lech.get(d.code), tien_am.get(d.code)))
     if ra.lech is not None:
-        mot_ben = cap_mot_ben(dm, {m: d for m, d in con.items() if d > _QTY_TOL}, lech)
-        for m in sorted(mot_ben, key=lambda m: (-con[m] * (gia_von(dong[m]) or 0), m))[:TOI_DA_THUA_CHUA_DOI]:
-            ra.viec.append(_viec_thua_chua_doi(dong[m], mot_ben[m], dong, con.pop(m)))
-            da_co.add(m)
-        ben_thieu = cap_mot_ben_thieu(dm, {m: -d for m, d in con.items() if d < -_QTY_TOL and m in dong and m not in da_co}, lech)
-        for m in sorted(ben_thieu, key=lambda m: (con[m] * (gia_von(dong[m]) or 0), m))[:TOI_DA_THUA_CHUA_DOI]:
-            ra.viec.append(_viec_thieu_chua_doi(dong[m], ben_thieu[m], dong, -con.pop(m)))
-            da_co.add(m)
+        # Lệch cỡ mà nhiều mã khác cũng lệch thì là hao hụt, đếm sót: để ở danh sách đếm lại, không kéo thêm một mã nữa vào câu hỏi. Mã khách tự chọn thì luôn hỏi.
+        thuong = {m: so_ma_lech_co_do(dm, m, abs(d), lech) for m, d in con.items() if m in dm.dong}
+        dang_hoi = {m: con[m] for m, t in thuong.items() if m not in da_co and (m in chon or t < THUONG_TOI_THIEU)}
+        thua_ra = cap_mot_ben(dm, {m: d for m, d in dang_hoi.items() if d > _QTY_TOL}, lech)
+        thieu_ra = cap_mot_ben_thieu(dm, {m: -d for m, d in dang_hoi.items() if d < -_QTY_TOL}, lech)
+        mot_ben = {**thua_ra, **thieu_ra}
+        # Lệch nhiều mà không mã nào khác lệch cỡ đó thì mã nào cũng hỏi; còn lệch vừa vừa thì chỉ hỏi MỘT, và chỉ khi chưa có đôi nào khác để hỏi.
+        ro = {m for m in mot_ben if m in chon or (thuong[m] == 0 and abs(con[m]) >= LECH_RO)}
+        thu_tu = sorted(mot_ben, key=lambda m: (m not in ro, thuong[m], mot_ben[m][0].yeu, -abs(con[m]) * (gia_von(dong[m]) or 0), m))
+        for m in thu_tu[:2 * TOI_DA_THUA_CHUA_DOI]:
+            if m in ro or not any(v["cap_ma"] for v in ra.viec):
+                ra.viec.append(_viec_thua_chua_doi(dong[m], mot_ben[m], dong, con.pop(m)) if m in thua_ra else _viec_thieu_chua_doi(dong[m], mot_ben[m], dong, -con.pop(m)))
+                ra.viec[-1]["thuong"] = thuong[m]
+                da_co.add(m)
         ton = sum(d.closing_value for d in lines if d.closing_value is not None and d.closing_value > 0)
         ra.viec += _viec_lech_kho(con, lech, ra.lech, dong, ton)
 
@@ -855,7 +866,7 @@ def _gom_ho(nhom: list[list[CapMa]], dm: DanhMuc) -> list[list[CapMa]]:
 
 
 def _thu_tu(v: dict[str, Any]) -> tuple[Any, ...]:
-    return (_NHOM.index(v["nhom"]), MUC_DO.index(v["muc_do"]), v["chac_chan"] != KHOP, v["loai"] != "sai_don_vi", -(v["tien"] or 0), v["loai"], v["ma"])
+    return (_NHOM.index(v["nhom"]), MUC_DO.index(v["muc_do"]), v["chac_chan"] != KHOP, v["loai"] != "sai_don_vi", v.get("thuong", 0), -(v["tien"] or 0), v["loai"], v["ma"])
 
 
 def _khop_ma_chon(ma_chon: Iterable[str], dm: DanhMuc) -> tuple[list[str], list[str]]:

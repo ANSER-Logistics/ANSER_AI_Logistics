@@ -33,9 +33,11 @@ if TYPE_CHECKING:
 _TOL = 0.01
 _NEN = 0.02                 # nhầm nhiều lần nhỏ, hoặc sổ thiếu phiếu: không thấy phiếu khớp vẫn còn chừng này khả năng
 _HAI_PHIEU = 0.15           # hai phiếu cùng khách cộng lại mới đúng số lệch: có thể, nhưng hiếm hơn một phiếu
-_QUEN = 8.0                 # khách lạ thì coi như mua theo mặt bằng chung của cả kho; chừng này lần mua thì mới tin thói quen riêng
+_MUC_TIN = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 256.0, 1e6)     # khách (hoặc mã) phải có chừng này phiếu thì mới tin thói quen riêng; mức nào do CHÍNH SỔ ĐÓ quyết
 _TRAN_THOI_QUEN = 60.0       # khách quen tới mấy cũng có lúc mua thứ khác: một phiếu lạ không được đè hết phần tên hàng
-_DO_TAN_GIA = 0.05
+_DO_TAN_GIA = 0.05          # giá nhập của một mã trôi chừng này giữa các lần; có đủ phiếu thì đo từ chính sổ đó
+_DO_TAN_TOI_THIEU = 0.02
+_DU_PHIEU_GIA = 20
 _TRAI_NGAY = 0.15           # sổ có lúc không đủ hàng cho giả thiết này: vẫn có thể, vì phiếu hay ghi muộn ngày, nhưng khó hơn nhiều
 _TI_LE_NHAP = 0.5           # một phiếu nhập ghi nhầm so với một phiếu xuất ghi nhầm
 
@@ -52,6 +54,9 @@ class DauVet:
         self._lay: Counter[tuple[str, str]] = Counter()
         self._khach: Counter[str] = Counter()
         self._ma: Counter[str] = Counter()
+        self._ban: Counter[tuple[str, str]] = Counter()
+        self._nha_cung_cap: Counter[str] = Counter()
+        self._ma_nhap: Counter[str] = Counter()
         for p in phieu:
             if p.xuat > _TOL:
                 self._xuat[p.ma].append(p)
@@ -61,6 +66,10 @@ class DauVet:
                     self._khach[p.doi_tuong] += 1
             elif p.nhap > _TOL:
                 self._nhap[p.ma].append(p)
+                self._ma_nhap[p.ma] += 1
+                if p.doi_tuong:
+                    self._ban[p.doi_tuong, p.ma] += 1
+                    self._nha_cung_cap[p.doi_tuong] += 1
         self._duoi: dict[str, tuple[list[dt.date], list[float]]] = {}
         self._bat_dau_am: dict[str, dt.date] = {}
         for d in lines:
@@ -68,6 +77,22 @@ class DauVet:
                 self._duoi[ma] = self._thap_nhat_ve_sau(ma, d.opening_qty)
         self._tong = max(sum(self._ma.values()), 1)
         self._so_ma = max(len(self._gia), 1)
+        xuat = [p for ds in self._xuat.values() for p in ds]
+        self._sl = Counter(round(p.xuat, 2) for p in xuat)
+        self._sl_ma = Counter((p.ma, round(p.xuat, 2)) for p in xuat)
+        # Có kho khách nào cũng mua đủ thứ, có kho mỗi khách chỉ lấy vài mã. Thử từng mức tin, lấy mức đoán đúng nhất phiếu này từ các phiếu còn lại.
+        self._quen_khach = _muc_tin([(self._lay[p.doi_tuong, p.ma] - 1, self._khach[p.doi_tuong] - 1, self._nen_ma(p.ma, 1)) for p in xuat if p.doi_tuong])
+        self._quen_sl = _muc_tin([(self._sl_ma[p.ma, round(p.xuat, 2)] - 1, self._ma[p.ma] - 1, self._nen_sl(p.xuat, 1)) for p in xuat])
+        nhap = [p for ds in self._nhap.values() for p in ds if p.doi_tuong]
+        self._quen_ban = _muc_tin([(self._ban[p.doi_tuong, p.ma] - 1, self._ma_nhap[p.ma] - 1, self._nha_cung_cap[p.doi_tuong] / len(nhap)) for p in nhap])
+        lech_gia = sorted(abs(math.log(p.tien_nhap / p.nhap / goc)) for ds in self._nhap.values() for p in ds if p.tien_nhap and p.tien_nhap > 0 and (goc := self._gia.get(p.ma)))
+        self._tan_gia = max(_DO_TAN_TOI_THIEU, 1.5 * lech_gia[len(lech_gia) // 2]) if len(lech_gia) >= _DU_PHIEU_GIA else _DO_TAN_GIA
+
+    def _nen_ma(self, ma: str, bot: int) -> float:
+        return (self._ma[ma] - bot + 0.5) / (self._tong + 0.5 * self._so_ma)
+
+    def _nen_sl(self, sl: float, bot: int) -> float:
+        return (self._sl[round(sl, 2)] - bot + 0.5) / (self._tong + 0.5 * (len(self._sl) + 1))
 
     def _thap_nhat_ve_sau(self, ma: str, dau: float) -> tuple[list[dt.date], list[float]]:
         """Từng ngày có phiếu, và mức tồn sổ thấp nhất kể từ cuối ngày đó tới hết kỳ. Có phiếu thiếu ngày thì không nói gì về mã này."""
@@ -100,27 +125,37 @@ class DauVet:
 
     def _hay_lay(self, khach: str, ma: str, bot: int) -> float:
         """Xác suất một dòng của khách này là mã này. `bot` = 1 khi bỏ chính phiếu đang xét ra."""
-        nen = (self._ma[ma] - bot + 0.5) / (self._tong + 0.5 * self._so_ma)
+        nen = self._nen_ma(ma, bot)
         if not khach:
             return nen
-        return (self._lay[khach, ma] - bot + _QUEN * nen) / (self._khach[khach] - bot + _QUEN)
+        return (self._lay[khach, ma] - bot + self._quen_khach * nen) / (self._khach[khach] - bot + self._quen_khach)
 
     def _hop_so_luong(self, a: str, b: str, sl: float) -> float:
         """Số lượng này có quen với mã `a` hơn mã `b` không ("lần nào cũng lấy 12")."""
         def quen(ma: str, bot: int) -> float:
-            ds = self._xuat.get(ma, [])
-            return (sum(1 for p in ds if abs(p.xuat - sl) <= _TOL) - bot + 1.0) / (len(ds) - bot + 10.0)
+            return (self._sl_ma[ma, round(sl, 2)] - bot + self._quen_sl * self._nen_sl(sl, 1)) / (self._ma[ma] - bot + self._quen_sl)
         return quen(a, 0) / quen(b, 1)
 
-    def _xuat_nham(self, p: "Phieu", a: str, b: str) -> float:
+    def _xuat_nham(self, p: "Phieu", a: str, b: str, *, biet_so: bool = True) -> float:
+        """`biet_so` = False: chỉ biết lệch ÍT NHẤT chừng này nên phiếu nào của `b` cũng có thể là phiếu sai. Thói quen khách khi đó là trung bình của nhiều phiếu không liên quan, nên bỏ, chỉ còn ngày tháng."""
+        if not biet_so:
+            return self._hop_ngay(p, a, b)
         return min(self._hay_lay(p.doi_tuong, a, 0) / self._hay_lay(p.doi_tuong, b, 1) * self._hop_so_luong(a, b, p.xuat), _TRAN_THOI_QUEN) * self._hop_ngay(p, a, b)
 
+    def _hay_ban(self, p: "Phieu", ma: str, bot: int) -> float:
+        """Nhà cung cấp của phiếu này trước giờ có bán mã `ma` không."""
+        nen = self._nha_cung_cap[p.doi_tuong] / max(sum(self._nha_cung_cap.values()), 1)
+        return (self._ban[p.doi_tuong, ma] - bot + self._quen_ban * nen) / (self._ma_nhap[ma] - bot + self._quen_ban)
+
     def _nhap_nham(self, p: "Phieu", a: str, b: str) -> float:
+        return self._gia_nham(p, a, b) * (min(self._hay_ban(p, b, 0) / self._hay_ban(p, a, 1), _TRAN_THOI_QUEN) if p.doi_tuong else 1.0)
+
+    def _gia_nham(self, p: "Phieu", a: str, b: str) -> float:
         ga, gb = self._gia.get(a), self._gia.get(b)
         if not p.tien_nhap or not ga or not gb:
             return _TI_LE_NHAP * self._hop_ngay(p, a, b)
         g = p.tien_nhap / p.nhap
-        xa = lambda goc: min(abs(math.log(g / goc)) / _DO_TAN_GIA, 3.0)      # noqa: E731
+        xa = lambda goc: min(abs(math.log(g / goc)) / self._tan_gia, 3.0)      # noqa: E731
         return _TI_LE_NHAP * self._hop_ngay(p, a, b) * math.exp((xa(ga) ** 2 - xa(gb) ** 2) / 2)
 
     def ti_so(self, a: str, b: str, sl: float, *, it_nhat: bool = False) -> Optional[float]:
@@ -132,7 +167,7 @@ class DauVet:
             return None
         hop = (lambda q: q >= sl - _TOL) if it_nhat else (lambda q: abs(q - sl) <= _TOL)
         diem = _NEN
-        diem += sum(self._xuat_nham(p, a, b) for p in self._xuat.get(b, []) if hop(p.xuat))
+        diem += sum(self._xuat_nham(p, a, b, biet_so=not it_nhat) for p in self._xuat.get(b, []) if hop(p.xuat))
         diem += sum(self._nhap_nham(p, a, b) for p in self._nhap.get(a, []) if hop(p.nhap))
         if not it_nhat:
             theo: dict[str, list[Phieu]] = defaultdict(list)
@@ -143,6 +178,11 @@ class DauVet:
                 for i, p in enumerate(ds):
                     diem += _HAI_PHIEU * max(((self._xuat_nham(p, a, b) * self._xuat_nham(k, a, b)) ** 0.5 for k in ds[i + 1:] if abs(p.xuat + k.xuat - sl) <= _TOL), default=0.0)
         return diem
+
+
+def _muc_tin(ds: list[tuple[int, int, float]]) -> float:
+    """Mức tin làm cho các phiếu dễ xảy ra nhất. `ds`: (số lần trùng ở phiếu khác, số phiếu khác, xác suất nền)."""
+    return max(_MUC_TIN, key=lambda k: sum(math.log((n + k * nen) / (tong + k)) for n, tong, nen in ds))
 
 
 __all__ = ["DauVet"]
