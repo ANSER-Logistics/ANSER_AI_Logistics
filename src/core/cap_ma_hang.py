@@ -25,6 +25,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import lru_cache
+from itertools import zip_longest
 from statistics import median
 from typing import Iterable, Optional
 
@@ -47,6 +48,7 @@ _DEM_SOT_TOI_DA = 0.1           # nhưng năm phuy mà đếm ra bốn thì khô
 _HAO_HUT = 3                    # vài đơn vị mất, vỡ, đếm sót chồng lên một lần nhầm mã là chuyện thường; chỉ làm mã đang thiếu thiếu thêm
 _SAI_SO_DOI_BAO_BI = 0.05       # mở phuy chiết can luôn hao một ít
 _TOI_DA_UNG_VIEN = 3
+_TOI_DA_CUNG_SO = 4             # phiếu đếm quanh một mã: chừng này chỗ cho mã cùng số hiệu, còn lại cho mã giống tên nhất
 _BU_TOI_THIEU = 0.2             # thiếu 100 mà mã kia thừa 3 thì không giải thích được gì cho nhau
 
 _BAO_BI = frozenset(
@@ -465,11 +467,17 @@ def _hai_ma_bu_mot(dm: DanhMuc, ma: str, lech: float, kia: dict[str, float]) -> 
 
 
 def anh_em(dm: DanhMuc, ma: str, toi_da: int = 2) -> list[str]:
-    """Các mã dễ nhầm với `ma` nhất, để đếm cùng lúc. Cùng số hiệu đứng trước, kể cả khi tên giống dưới ngưỡng: "6205-2RS" với "6205-ZZ" chỉ giống 0,44."""
+    """
+    Các mã dễ nhầm với `ma` nhất, để đếm cùng lúc. Hai cách nhìn xen kẽ nhau: cùng số hiệu, kể cả khi tên giống dưới ngưỡng ("6205-2RS" với "6205-ZZ" chỉ giống 0,44),
+    và tên giống nhất. Không để số hiệu chiếm hết chỗ: "100 yard", "3x120", "DN100" cũng là số chung mà cả kho cùng mang.
+    """
     if ma not in dm.dong:
         return []
-    diem = sorted(((not (_chung_so_hieu(dm, ma, k) or cung_ho(dm, ma, k)), -dm.giong(ma, k), k) for k in dm.dong if k != ma))
-    return [k for khac_so, d, k in diem[:toi_da] if not khac_so or -d >= NGUONG_GIONG]
+    theo_ten = sorted((k for k in dm.dong if k != ma), key=lambda k: (-dm.giong(ma, k), k))
+    cung_so = [k for k in theo_ten if _chung_so_hieu(dm, ma, k) or cung_ho(dm, ma, k)]
+    giong = [k for k in theo_ten if dm.giong(ma, k) >= NGUONG_GIONG]
+    xen_ke = [k for cap in zip_longest(cung_so[:_TOI_DA_CUNG_SO], giong) for k in cap if k is not None]
+    return list(dict.fromkeys([*xen_ke, *cung_so]))[:toi_da]
 
 
 __all__ = ["CapMa", "DanhMuc", "NGUONG_GIONG", "anh_em", "cap_mot_ben", "cap_tu_so_dem", "cap_tu_ton_am", "cung_ho", "lech_vat", "quy_cach"]

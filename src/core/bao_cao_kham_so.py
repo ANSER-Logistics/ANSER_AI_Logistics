@@ -452,7 +452,7 @@ def _chia_lech(lech: list[tuple[inv.InventoryLine, float]], viec: list[dict[str,
     thuoc: dict[str, str] = {}
     for loai, ten in _CHIA:
         for v in viec:
-            if v["loai"] == loai:
+            if v["loai"] == loai and not v.get("chua_ro"):
                 for m in v["ma"]:
                     thuoc.setdefault(khoa_ma(m), ten)
     dong: dict[str, list[float]] = {}
@@ -484,6 +484,8 @@ def _bang_lech(lines: list[inv.InventoryLine], kv: KetQuaViec, kk: Optional[Kiem
     lech = [(so[khoa_ma(m)], x) for m, x in kv.lech.lech.items() if abs(x) > 0.01 and khoa_ma(m) in so]
     lech.sort(key=lambda t: (-abs(t[1]) * (gia_von(t[0]) or 0), t[0].code))
     khoi: list[_Khoi] = [("p", chot)]
+    if kk and kk.ghi_chu:
+        khoi += [("p", "Người đếm ghi trên phiếu:"), ("ds", [f"{m}: {ghi}" for m, ghi in kk.ghi_chu.items()])]
     if lech:
         dong = []
         for d, x in lech[:TOI_DA_PHAT_HIEN]:

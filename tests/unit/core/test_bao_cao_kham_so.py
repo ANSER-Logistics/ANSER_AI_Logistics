@@ -390,3 +390,23 @@ def test_cli_hai_kho_va_ma_khach_chon(tmp_path):
         cli.main([*lenh, "--ton-kho-2", "x.xlsx"])
     with pytest.raises(SystemExit):
         cli.main([*lenh[:5], "2026-06-30", "--ra", str(tmp_path)])
+
+
+def test_bao_cao_ke_du_ghi_chu_va_ma_so_khong_co():
+    """Điều đã hứa bằng giấy: lời người đếm ghi được chép lại, mã nào chưa so được thì có tên, kể cả khi việc đó không lên màn đầu."""
+    dem = tu_cac_dong([("NX08", "", "chai", 38), ("NX10", "", "chai", 62), *((f"LA{i:02}", "", "cái", 5) for i in range(30))], dt.date(2026, 6, 30))
+    dem.ghi_chu = {"NX08": "hàng khuyến mại chưa ghi phiếu", "LA29": "khách gửi"}
+    kq = lap_bao_cao(ngay=NGAY, ton_kho=_hai_co_chai(), kiem_ke=dem)
+    assert "NX08: hàng khuyến mại chưa ghi phiếu" in kq["html"] and "LA29: khách gửi" in kq["html"]
+    [dong] = [x for x in kq["chua_kiem"] if "sổ không có" in x]
+    assert all(f"LA{i:02}" in dong for i in range(30))
+
+
+def test_ma_thua_chua_ro_vi_sao_khong_xep_vao_nghi_lan_ma():
+    def d(ma, ten):
+        return InventoryLine(code=ma, name=ten, unit="vòng", opening_qty=80, opening_value=8_000_000, out_qty=30, out_value=3_000_000, closing_qty=50, closing_value=5_000_000)
+    kho = ParseResult(lines=[d("A42", "Dây đai thang bản A A42"), d("A45", "Dây đai thang bản A A45"), d("B55", "Dây đai thang bản B B55"), *(d(f"H{i}", f"Hàng khác số {i}") for i in range(5))],
+                      period_start="2026-01-01", period_end="2026-06-30")
+    dem = tu_cac_dong([("A42", "", "vòng", 62), ("A45", "", "vòng", 50)], dt.date(2026, 6, 30))
+    kq = lap_bao_cao(ngay=NGAY, ton_kho=kho, kiem_ke=dem)
+    assert "A42, chưa rõ vì sao" in kq["html"] and "Nghi lẫn mã với nhau" not in kq["html"] and "Chưa ghép được với gì" in kq["html"]

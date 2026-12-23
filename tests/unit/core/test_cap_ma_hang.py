@@ -170,3 +170,11 @@ def test_ma_cung_so_hieu_dung_dau_phieu_dem_du_ten_giong_duoi_nguong():
 ])
 def test_cung_ho_la_cung_thu_hang_khac_hang(a, b, dung):
     assert cung_ho(DanhMuc.tu([_d("A", a), _d("B", b)]), "A", "B") is dung
+
+
+def test_so_chung_cua_ca_kho_khong_chiem_het_phieu_dem():
+    """Cả kho cùng mang "100 yard": mã giống tên nhất (cùng loại, cùng khổ, 80 yard) vẫn phải có trên phiếu."""
+    loai, kho_rong, dai = ("trong", "đục", "vải", "in chữ"), (12, 24, 36, 48, 60, 72), (80, 100, 200)
+    dm = DanhMuc.tu([_d(f"{lo}{w}x{y}", f"Băng dính {lo} {w}mm x {y} yard", dvt="cuộn") for lo in loai for w in kho_rong for y in dai])
+    for y, kia in ((100, 80), (80, 100), (200, 100)):
+        assert f"trong48x{kia}" in anh_em(dm, f"trong48x{y}", 19)[:6]

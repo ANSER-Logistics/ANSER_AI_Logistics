@@ -16,6 +16,7 @@ from src.core.viec_can_hoi import (
     SO_CAN_SUA,
     TIN,
     KhoKhac,
+    _phieu_sai_don_vi,
     hoi_truoc,
     lap_viec,
     tin_nhan_ke_toan,
@@ -469,3 +470,21 @@ def test_tin_ke_toan_noi_con_bao_nhieu_cho_chua_hoi():
     viec = [{"nhom": "so_can_sua", "loai": "x", "hoi_ai": "kế toán", "tieu_de": f"Chỗ {i}", "cau_hoi": f"Câu {i}?", "chac_chan": KHOP, "muc_do": "cao", "tien": 1.0, "ma": [str(i)]} for i in range(7)]
     tin = tin_nhan_ke_toan(viec)
     assert "Có 5 chỗ nhờ anh/chị xem giúp trước." in tin and "Còn 2 chỗ nữa để sau, chưa cần trả lời: Chỗ 5; Chỗ 6." in tin
+
+
+def test_ghi_chu_cua_nguoi_dem_khong_dua_ten_khach_vao_tin_nhan():
+    """Ghi chú có thể có tên khách: nguyên lời chỉ nằm trong báo cáo, hai tin nhắn chép sẵn chỉ nhắc là có ghi chú."""
+    kho = _kho()
+    for so in (32, 2):
+        kq = lap_viec(kho, [], KiemKe(so_dem={"MB3": so}, ghi_chu={"MB3": "anh Tú chưa lấy 20"}, ngay=CUOI), CUOI)
+        tin = tin_nhan_kho(kq.viec) + tin_nhan_ke_toan(kq.viec)
+        assert "ghi chú ở MB3" in tin and "anh Tú" not in tin and any("anh Tú" in x for v in kq.viec for x in v["so_lieu"])
+
+
+def test_ma_moi_phieu_sai_don_vi_dong_hon_phieu_dung():
+    """Mã mới không có giá đầu kỳ, nhập ba lần, hai lần ghi thùng (24 hộp) thành hộp."""
+    d = _d("KT", "Khẩu trang hộp", 120, dvt="hộp")
+    d = type(d)(**{**d.__dict__, "opening_qty": 0, "opening_value": 0})
+    phieu = [(5, 5 * 24 * 40_000.0), (240, 240 * 40_500.0), (10, 10 * 24 * 41_000.0)]
+    assert _phieu_sai_don_vi(d, 15 * 23, phieu)[0] == [0, 2]
+    assert _phieu_sai_don_vi(d, 200, phieu) is None

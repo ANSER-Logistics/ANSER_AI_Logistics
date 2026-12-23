@@ -309,7 +309,9 @@ def so_voi_so_sach(lines: list[InventoryLine], kk: KiemKe, cuoi_ky: Optional[dt.
         ra.lech[ten_ma[k]] = round(sl - so[k], 6)
     ra.chua_dem = [ten_ma[k] for k, v in so.items() if k not in da_dem and abs(v) > _QTY_TOL]
     if ra.khac_dvt:
-        ra.ghi_chu.append(f"Đơn vị tính ở bảng đếm khác ở sổ nên chưa so: {ke_ma(ra.khac_dvt)}.")
+        ra.ghi_chu.append(f"Đơn vị tính ở bảng đếm khác ở sổ nên chưa so: {ke_ma(ra.khac_dvt, len(ra.khac_dvt))}.")
+    if ra.ngoai_so:         # kể đủ: ở phần việc cần hỏi chỉ kể vài mã đầu
+        ra.ghi_chu.append(f"Mã đếm được mà sổ không có nên không so được: {ke_ma(sorted(ra.ngoai_so), len(ra.ngoai_so))}.")
     if kk.ngay and cuoi_ky and kk.ngay != cuoi_ky:
         ra.ghi_chu.append(
             f"Đếm kho ngày {kk.ngay:%d/%m/%Y} mà sổ xuất đến {cuoi_ky:%d/%m/%Y}: hàng nhập, xuất giữa hai ngày đó sẽ hiện thành lệch. Xuất lại bảng đến đúng ngày đếm thì mới chắc.")
