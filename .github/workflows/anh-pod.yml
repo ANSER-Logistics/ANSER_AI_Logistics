@@ -1,0 +1,131 @@
+# Dựng ảnh pod RunPod (deploy/Dockerfile.pod, #325) và đẩy lên GHCR (#374).
+#
+# Vì sao trên Actions: ảnh nền vLLM giải nén ra khoảng 20 GB, máy dev không đủ chỗ (lượt build tay 23/12 làm đầy ổ và
+# sập Docker). Runner dọn bớt công cụ cài sẵn thì đủ.
+#
+# Ảnh chỉ chứa mã của repo này (đã công khai) và gói cài từ requirements.lock. KHÔNG có khoá, `.env` hay trọng số (R2b):
+# checkout của Actions không có `.env`, và `.dockerignore` loại `src/data/ai_metrics_log.jsonl`. Đăng nhập GHCR bằng
+# GITHUB_TOKEN của chính lượt chạy, không dùng secret nào.
+#
+# Thẻ ảnh là SHA ngắn của commit, cố định: không đẩy `latest`, để pod luôn ghi được đang chạy đúng commit nào.
+# Bản vLLM lấy từ compose qua chay_pod.py (R4), không ghi ở đây.
+name: Ảnh pod
+
+on:
+  push:
+    branches:
+      - feat/325-pod-mot-container
+      - feat/workflow-format-and-deterministic-core
+      - main
+    paths:
+      - deploy/Dockerfile.pod
+      - deploy/Dockerfile
+      - deploy/docker-compose.yml
+      - requirements.txt
+      - requirements.lock
+      - src/**
+      - offline_training/**
+      - .dockerignore
+      - .github/workflows/anh-pod.yml
+  workflow_dispatch:
+
+concurrency:
+  group: anh-pod-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Dọn đĩa runner (ảnh nền vLLM khoảng 20 GB khi giải nén)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                      /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          docker image prune -af > /dev/null
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tên ảnh, thẻ và bản vLLM (lấy từ compose)
+        id: anh
+        run: |
+          pip install pyyaml==6.0.4
+          echo "vllm=$(python offline_training/chay_pod.py anh-vllm)" >> "$GITHUB_OUTPUT"
+          echo "ten=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/anser-brain-pod:${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Dựng ảnh
+        run: |
+          docker build -f deploy/Dockerfile.pod \
+            --build-arg VLLM_IMAGE=${{ steps.anh.outputs.vllm }} \
+            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            --label org.opencontainers.image.revision=${{ github.sha }} \
+            --label org.opencontainers.image.description="ANSER Brain + vLLM + Redis, mot container cho pod RunPod (#325)" \
+            -t ${{ steps.anh.outputs.ten }} .
+          docker image ls ${{ steps.anh.outputs.ten }}
+          df -h /
+
+      - name: Kiểm ảnh trước khi đẩy
+        env:
+          ANH: ${{ steps.anh.outputs.ten }}
+        run: |
+          set -eu
+          # Không có bí mật hay nhật ký hỏi đáp trong ảnh (R2, R2b).
+          docker run --rm --entrypoint sh "$ANH" -c \
+            'test ! -e /app/.env && test ! -e /app/deploy/.env && test ! -e /app/src/data/ai_metrics_log.jsonl'
+          # Brain: torch bản CPU theo tệp khoá, không kéo gói nvidia vào venv (review #337 của Thành).
+          docker run --rm --entrypoint /opt/brain/bin/python "$ANH" -c \
+            "import torch; print('brain torch', torch.__version__); assert torch.__version__.endswith('+cpu')"
+          docker run --rm --entrypoint sh "$ANH" -c '! /opt/brain/bin/pip list 2>/dev/null | grep -i "^nvidia-"'
+          # vLLM: Python hệ thống của ảnh nền, không bị cài đè.
+          docker run --rm --entrypoint python3 "$ANH" -m pip show vllm | head -2
+          # Hai điểm #337 chưa kiểm được trên pod thật (#374 mục 3): HOME của `anser` và chặn biến RunPod.
+          docker run --rm -i -e RUNPOD_API_KEY=gia -e RUNPOD_POD_ID=gia -e PUBLIC_KEY=gia \
+            --entrypoint /opt/brain/bin/python -w /app "$ANH" - <<'PY'
+          import os, subprocess, sys
+          sys.path.insert(0, "/app")
+          from offline_training import chay_pod as cp
+
+          env = cp._bien_nen(os.environ, set())
+          lot = sorted(k for k in env if k.startswith("RUNPOD_") or k == "PUBLIC_KEY")
+          assert not lot, f"biến RunPod lọt sang service: {lot}"
+          kw = cp._ha_quyen("anser", env)
+          r = subprocess.run(["sh", "-c", 'id -un; id -G; echo "$HOME"; touch "$HOME/.thu_ghi" && echo ghi-duoc'],
+                             env=env, capture_output=True, text=True, **kw)
+          print(r.stdout, r.stderr)
+          ten, nhom, home, ghi = r.stdout.split("\n")[:4]
+          assert ten == "anser" and home == "/home/anser" and ghi == "ghi-duoc", r.stdout
+          assert nhom.split() == [str(kw["group"])], f"còn nhóm phụ: {nhom}"
+          print("OK: HOME=/home/anser ghi được, không nhóm phụ, không biến RunPod")
+          PY
+          # Tham số mặc định của ảnh dựng được kế hoạch với compose trong ảnh.
+          docker run --rm -e API_TOKEN=gia -e TEXT_MODEL_DIR=anser-v5 \
+            --entrypoint /opt/brain/bin/python -w /app "$ANH" offline_training/chay_pod.py ke-hoach \
+            --du-lieu /tmp/du_lieu --profile vision --bo tunnel --brain-venv /opt/brain
+
+      - name: Đẩy lên GHCR
+        env:
+          ANH: ${{ steps.anh.outputs.ten }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$ANH"
+          {
+            echo "### Ảnh pod"
+            echo ""
+            echo "- Ảnh: \`$ANH\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Nền: \`${{ steps.anh.outputs.vllm }}\`"
+            echo "- Kích thước (giải nén): $(docker image inspect "$ANH" --format '{{.Size}}' | numfmt --to=iec)"
+          } >> "$GITHUB_STEP_SUMMARY"

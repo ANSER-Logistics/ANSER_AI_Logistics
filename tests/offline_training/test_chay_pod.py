@@ -210,6 +210,19 @@ def test_dockerfile_pod_cai_theo_tep_khoa_nhu_dockerfile_brain():
     assert not re.search(r"whl/cpu torch(\s|$)", van_ban), "torch không ghim thì ảnh pod lệch bộ gói CI"
 
 
+def test_workflow_anh_pod_lay_ban_vllm_tu_compose_va_the_co_dinh():
+    """Workflow dựng ảnh không ghi tay bản vLLM (R4), không đẩy `latest`, không dùng secret ngoài GITHUB_TOKEN (#374)."""
+    van_ban = (GOC / ".github" / "workflows" / "anh-pod.yml").read_text(encoding="utf-8")
+    wf = yaml.safe_load(van_ban)
+    assert "offline_training/chay_pod.py anh-vllm" in van_ban
+    assert "vllm/vllm-openai:" not in van_ban, "bản vLLM chỉ sống ở compose"
+    assert ":latest" not in van_ban and "${GITHUB_SHA::7}" in van_ban
+    assert set(re.findall(r"secrets\.(\w+)", van_ban)) == {"GITHUB_TOKEN"}
+    assert wf["permissions"] == {"contents": "read"}, "quyền ghi package chỉ cấp cho job build"
+    buoc = [b.get("name", "") for b in wf["jobs"]["build"]["steps"]]
+    assert buoc.index("Kiểm ảnh trước khi đẩy") < buoc.index("Đẩy lên GHCR")
+
+
 def test_tham_so_mac_dinh_cua_anh_dung_duoc_voi_compose_hien_tai(tmp_path):
     """Service trong --bo, --profile, --bat-buoc-manifest của ảnh phải có thật trong compose."""
     a = cp._tham_so(_tham_so_mac_dinh_cua_anh())

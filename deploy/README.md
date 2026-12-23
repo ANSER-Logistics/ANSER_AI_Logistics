@@ -251,7 +251,13 @@ Compose dịch sang một container như sau:
 
 ### 9.1. Dựng ảnh (một lần mỗi phiên bản mã)
 
-Cần một máy có Docker, **build từ bản clone sạch** (`COPY src/` chép cả `src/data/` của máy build, R2). Bản
+**Thường không cần dựng tay.** Workflow [`.github/workflows/anh-pod.yml`](../.github/workflows/anh-pod.yml) dựng ảnh
+mỗi khi mã liên quan đổi trên nhánh `feat/325-pod-mot-container`, nhánh tích hợp và `main`. Nó kiểm ảnh trước khi đẩy:
+torch bản CPU, không có `.env`, `HOME` của `anser`, chặn biến `RUNPOD_*`, `ke-hoach` chạy được. Sau đó nó đẩy
+`ghcr.io/anser-logistics/anser-brain-pod:<SHA 7 ký tự>`, không có thẻ `latest`. Tên ảnh và kích thước nằm ở phần
+Summary của lượt chạy. Registry là GHCR, chế độ công khai (người làm #374 chọn, 24/12/2026).
+
+Dựng tay thì ảnh nền vLLM giải nén ra khoảng 20 GB; cần chừng 30 GB trống ở ổ chứa dữ liệu Docker. Cần một máy có Docker, **build từ bản clone sạch** (`COPY src/` chép cả `src/data/` của máy build, R2). Bản
 vLLM lấy từ compose, không ghi tay:
 
 ```bash
