@@ -79,12 +79,15 @@ def moi_truong(monkeypatch):
     return manager
 
 
-def _hoi(cau: str) -> str:
-    """Gửi một câu vào /chat rồi lấy câu trả lời cuối."""
+def _hoi(cau: str, history: list[dict] | None = None) -> str:
+    """Gửi một câu vào /chat rồi lấy câu trả lời cuối. `history` là lịch sử Body gửi kèm; bỏ trống = không gửi."""
     # `X-User-Id` ở cả hai lượt: từ 15/08/2026 chỉ chủ của task đọc được kết
     # quả, vì kết quả là câu trả lời đầy đủ của AI. Body gửi header này sẵn.
     ai = {"X-User-Id": "1", "X-Store-Id": "1"}
-    resp = client.post("/chat", headers=ai, json={"user_id": 1, "store_id": 1, "message": cau})
+    noi_dung = {"user_id": 1, "store_id": 1, "message": cau}
+    if history is not None:
+        noi_dung["history"] = history
+    resp = client.post("/chat", headers=ai, json=noi_dung)
     assert resp.status_code == 200
     task_id = resp.json()["task_id"]
     ket_qua = client.get(f"/api/v1/task/{task_id}", headers=ai).json()

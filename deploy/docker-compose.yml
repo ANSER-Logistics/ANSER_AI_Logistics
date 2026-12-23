@@ -202,6 +202,9 @@ services:
       # `tests/contracts/test_deploy_config.py` khoá lại chuyện này: nó đọc chính file
       # compose và đối chiếu với tên biến mà code gọi os.getenv.
       API_AUTH_TOKEN: ${API_TOKEN:?thiếu API_TOKEN trong .env}
+      # Số luồng CPU cho torch (embedder và reranker của kho tri thức, #214). torch đếm lõi của MÁY CHỦ, không đếm phần được cấp:
+      # pod 7,65 lõi mà mở 48 luồng, nhúng kho 1173 giây; đặt 8 còn 424 giây. Đặt bằng số lõi được cấp cho máy đang chạy.
+      OMP_NUM_THREADS: ${BRAIN_CPU_THREADS:-8}
       VLLM_API_KEY: ${VLLM_API_KEY:-}
       # HMAC từng yêu cầu (A6, src/api/hmac_auth.py). off = như cũ; log = vẫn bắt token cũ, chỉ ghi nhận chữ ký; enforce = bắt
       # buộc chữ ký, token cũ hết là đường vào. Khoá mỗi bên gọi một biến API_HMAC_KEY_<ID> (key id = <id> chữ thường, "_" thành
@@ -231,13 +234,16 @@ services:
       # Phải KHỚP `BRAIN_KB_WORKSPACE` bên Body. Lệch thì tra sai kho tri
       # thức — xem cảnh báo đầu src/api/routes/knowledge.py.
       KB_WORKSPACE_ID: ${KB_WORKSPACE_ID:-default}
+      # Điểm tối thiểu (0..1) để một đoạn tài liệu được đưa vào câu trả lời (#34, src/core/config.py::kb_relevance_threshold).
+      # RỖNG = mặc định trong mã, nên con số chỉ sống ở MỘT nơi (R4). Ngoài khoảng 0..1 thì kho tri thức không dựng được và báo lỗi.
+      KB_RELEVANCE_THRESHOLD: ${KB_RELEVANCE_THRESHOLD:-}
       # Trần số đoạn mỗi tài liệu nạp vào kho tri thức (#210, src/core/config.py::kb_max_chunks_per_doc).
       # Vượt trần thì /knowledge/* trả 4xx thay vì nhúng hàng giờ trên CPU. RỖNG = mặc định trong mã (500),
       # nên con số chỉ sống ở MỘT nơi (R4). Ngoài 1..20000 hay không phải số nguyên thì dịch vụ không khởi động.
       # Biến này cũng co giãn trần TỔNG KÝ TỰ nhúng mỗi tài liệu: trần đoạn x 3 x 1.201 (src/core/knowledge.py), 500 -> 1.801.500 ký tự.
       KB_MAX_CHUNKS_PER_DOC: ${KB_MAX_CHUNKS_PER_DOC:-}
       # Số token tối đa mỗi cặp (câu hỏi, đoạn) vào reranker (#214, src/core/config.py::kb_reranker_max_length). RỖNG/0 = mặc
-      # định của model, hành vi như cũ. Thành đo 384: p95 search() 12,7 -> 7,3 giây trên CPU, chưa đo recall (#34) nên chưa bật.
+      # định của model. `.env.example` đặt 384 (số đo ở đó).
       KB_RERANKER_MAX_LENGTH: ${KB_RERANKER_MAX_LENGTH:-}
       # Workflow n8n THẬT của Body (#20), tải bằng
       #   python offline_training/dong_bo_n8n_body.py tai   -> deploy/n8n-body/
