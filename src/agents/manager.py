@@ -36,6 +36,7 @@ import numpy as np
 
 from src.agents.base import BaseAgent
 from src.core.prompts import Prompts
+from src.core.retrieval_policy import phai_tim_trong_kho
 from src.core.utils import loai_loi
 
 logger = logging.getLogger("projecta.agents.manager")
@@ -104,7 +105,8 @@ _KEYWORD_RULES = [
         # tool_planner.py), không phải yêu cầu báo cáo. Bắt nó ở đây thì câu
         # "nhà xe chào 12,5 triệu, biên lợi nhuận 8%" bị trả về báo cáo lãi lỗ
         # (BR-05, 28/10/2026: 6/6 câu như vậy).
-        r"|(lãi|lỗ|(?<!biên )lợi nhuận|(?<!bien )loi nhuan|lai lo)"
+        # `lỗ\b`: thiếu ranh giới thì "lỗi" cũng khớp, và "sản phẩm bị lỗi được đổi mới không" thành báo cáo lãi lỗ (22/12/2026).
+        r"|(lãi|lỗ\b|(?<!biên )lợi nhuận|(?<!bien )loi nhuan|lai lo)"
         r"|(doanh thu|chi phí|chi phi).{0,25}(quý|nửa năm|cả năm|theo (kỳ|quý|năm))"
         r"|mặt hàng nào (lãi|lời|có lãi|sinh lời)"
         r"|(so sánh|so sanh).{0,20}(quý|kỳ|năm)",
@@ -395,7 +397,18 @@ class SemanticRouter:
         """
         Trả về dict: {route, score, margin, method}
         `method` cho biết quyết định đến từ đâu — hữu ích khi debug log.
+
+        GENERAL là hội thoại tự do, không đọc tài liệu nào. Câu hỏi về chính doanh nghiệp khách mà rơi vào đó thì chuyển sang
+        RETRIEVAL (`method="noi_bo"`). Chỉ xét câu ĐỊNH đi GENERAL, nên nhánh nào đã nhận câu thì vẫn giữ.
         """
+        kq = self._chon_nhanh(query, threshold, margin)
+        if kq["route"] == "GENERAL" and phai_tim_trong_kho(query):
+            logger.info("Router: RETRIEVAL (câu hỏi nội bộ, thay cho GENERAL/%s)", kq["method"])
+            return {**kq, "route": "RETRIEVAL", "method": "noi_bo"}
+        return kq
+
+    def _chon_nhanh(self, query: str, threshold: Optional[float], margin: Optional[float]) -> dict:
+        """Ba lớp từ khoá, embedding, biên. Chỗ gọi dùng `route_with_score`."""
         threshold = self.DEFAULT_THRESHOLD if threshold is None else threshold
         margin = self.DEFAULT_MARGIN if margin is None else margin
 
@@ -587,10 +600,15 @@ class ManagerAgent(BaseAgent):
 
     async def answer_retrieval(self, task: str, context: str = "",
                                history: list[dict] | None = None):
-        """Trả lời dựa trên tài liệu nội bộ hoặc kết quả tìm kiếm web."""
-        system = self._get_prompt("RETRIEVAL_SYSTEM")
-        ctx = context or "(không có tài liệu liên quan)"
-        system = system.format(context=ctx)
+        """
+        Trả lời CHỈ dựa trên tài liệu nội bộ hoặc kết quả tìm kiếm web trong `context`.
+
+        `context` rỗng chỉ xảy ra với câu kiến thức công khai mà tra web không ra gì (`chat.py` gắn sẵn lưu ý "dựa vào kiến thức của
+        mô hình"). Không có tài liệu thì không dùng prompt "chỉ theo tài liệu".
+        """
+        if not context:
+            return await self.answer_general(task, history=history)
+        system = self._get_prompt("RETRIEVAL_SYSTEM").format(context=context)
         return await self.generate_chat(
             system=system,
             user=task,

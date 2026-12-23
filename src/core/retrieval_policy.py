@@ -29,6 +29,8 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from src.core.tool_planner import _bo_dau, _la_khong_dau, _Mau
+
 logger = logging.getLogger(__name__)
 
 # Dấu hiệu người hỏi đang nói về CHÍNH DOANH NGHIỆP MÌNH. Có bất kỳ dấu hiệu nào
@@ -77,6 +79,194 @@ class WebDecision:
 def is_internal_question(query: str) -> bool:
     """Câu hỏi về hồ sơ/quy định của chính doanh nghiệp khách."""
     return bool(_INTERNAL_MARKERS.search(query or ""))
+
+
+# ---------------------------------------------------------------------------
+# Câu nào phải tìm trong kho trước, và khi kho không có thì câu nào được từ chối
+# ---------------------------------------------------------------------------
+# Hai quyết định tách rời, vì giá của chúng khác nhau. TÌM thừa một câu chỉ tốn một lượt tra kho, nên luật tìm viết rộng. TỪ CHỐI thừa
+# một câu là bảo người dùng "tải tài liệu lên" giữa lúc họ đang trò chuyện, nên luật từ chối viết hẹp: phải nói rõ là cửa hàng của mình
+# ("bên mình", "shop mình") VÀ hỏi một quy định hay một con số. Không tới mức đó thì trả lời như hội thoại thường.
+#
+# Không đụng tới quyết định tra web (`_INTERNAL_MARKERS`). Mẫu dùng `_Mau` nên nhận cả câu gõ hoàn toàn không dấu.
+_NGUOI_NHA = r"(?:chúng |bọn |tụi )?(?:mình|em|tôi|ta)"
+_NOI_KINH_DOANH = r"(?:công ty|cty|shop|cửa hàng|tiệm|quán|kho|xưởng|đại lý|chi nhánh|văn phòng|doanh nghiệp)"
+_CUA_HANG_MINH = _Mau(
+    rf"\b(?:bên|chỗ|phía)\s+(?:{_NGUOI_NHA}|anh|chị|công ty|cty|shop)\b"
+    rf"|\b{_NOI_KINH_DOANH}\s+(?:của\s+)?{_NGUOI_NHA}\b"
+    r"|\b(?:bọn|tụi)\s+(?:mình|em|tôi)\b"
+    rf"|\b(?:khách|khách hàng|nhân viên|tài xế|nhà xe|đối tác|nhà cung cấp)\s+(?:của\s+)?{_NGUOI_NHA}\b"
+    r"|\bnội bộ\b",
+    re.IGNORECASE,
+)
+# Chính sách bán hàng: người ta hỏi thẳng "phí ship nội thành bao nhiêu", không kèm "bên mình". Đủ để TÌM trong kho, không đủ để từ chối:
+# "iPhone bảo hành mấy năm" cũng có dạng đó.
+_CHINH_SACH_BAN_HANG = _Mau(
+    r"\bphí (?:ship|giao hàng|vận chuyển|cà thẻ|quẹt thẻ)\b|\b(?:miễn phí|free) ?(?:ship|giao hàng|vận chuyển)\b"
+    r"|\b(?:đổi|trả|hoàn) (?:hàng|trả|tiền)\b|\bbảo hành\b|\btích (?:điểm|lũy|luỹ)\b|\b(?:khách|thành viên) hạng\b",
+    re.IGNORECASE,
+)
+# Tên một loại giấy tờ, quy định: gọi tên là đủ để coi như đang hỏi ("chính sách công nợ bên mình").
+_TEN_GIAY_TO = r"\b(?:chính sách|quy định|quy trình|quy chế|nội quy|điều khoản|hợp đồng|bảng giá|biểu phí|hạn mức|định mức|phụ cấp|mức phạt)\b"
+# Thêm các khoản chỉ có câu trả lời đúng trong hồ sơ của doanh nghiệp, nhưng hay xuất hiện cả trong lời kể ("khách vừa trả hàng").
+_TEN_QUY_DINH = (
+    _TEN_GIAY_TO + r"|\b(?:ngưỡng|phụ thu|chiết khấu|hoa hồng|đặt cọc|tạm ứng|bảo hành|đổi hàng|trả hàng|đổi trả|hoàn tiền)\b"
+)
+_GOI_TEN_QUY_DINH = _Mau(_TEN_QUY_DINH, re.IGNORECASE)
+_GOI_TEN_GIAY_TO = _Mau(_TEN_GIAY_TO, re.IGNORECASE)
+# "ai" chỉ nhận chữ thường và "Ai" đầu câu: "cửa hàng của mình muốn dùng AI" không phải câu hỏi người nào.
+_TU_HOI = (
+    r"\?|\b(?:bao nhiêu|bao lâu|bao giờ|mấy|nào|gì|sao|đâu)\b|\b(?-i:[Aa]i)\b|\b(?:không|ko|chưa)\s*[.!]*\s*$"
+    # "phí ship 30.000 hay 50.000", "mỗi đơn 30.000 à". `\u00e0` là chữ "à": viết mã để dạng bỏ dấu của mẫu không thành "a", vốn khớp cả "ạ".
+    r"|\d[\w.,]*(?: \w+)? hay \d|\b(?:\u00e0|hả|nhỉ)\W*$"
+)
+_CO_TU_HOI = _Mau(_TU_HOI, re.IGNORECASE)
+_HOI = _Mau(_TU_HOI + "|" + _TEN_GIAY_TO, re.IGNORECASE)
+_HOI_QUY_DINH = _Mau(
+    r"\b(?:bao nhiêu|bao lâu|bao giờ|mấy|khi nào|(?:ngày|giờ|bước|loại|đơn vị) nào)\b"
+    r"|\b(?:có|được) (?:cho|được|phải|thu|tính|áp dụng)\b|\b(?:phí|mức|giảm|duyệt|trình|ký|phạt|thưởng|lương)\b|" + _TEN_QUY_DINH,
+    re.IGNORECASE,
+)
+# Hỏi con số đang có trong sổ (đơn, doanh số, công nợ, tồn), không hỏi văn bản nào: mời "tải văn bản lên" ở đây là chỉ sai chỗ.
+_KY = r"(?:(?:hôm|sáng|chiều|tối) (?:nay|qua)|(?:tuần|tháng|quý|năm) (?:này|trước|nay|qua|ngoái)|hiện (?:tại|giờ|nay)|bây giờ|lúc này)"
+_KY_TRONG_CAU = _Mau(rf"\b{_KY}\b", re.IGNORECASE)
+_DEM_DUOC = r"(?:bao nhiêu|mấy) (?:đơn|hoá đơn|hóa đơn|phiếu|khách|tiền|chuyến|sản phẩm|mặt hàng|thùng)"
+_SO_TRONG_SO = _Mau(
+    r"\bcòn (?:lại )?(?:bao nhiêu|mấy|hàng)\b|\b(?:đang|còn) nợ\b|\btồn (?:kho )?(?:hiện|hôm nay)"
+    # "công nợ bên mình bao nhiêu" là số trong sổ, "công nợ bên mình bao nhiêu ngày" là quy định.
+    r"|\b(?:doanh thu|doanh số|lợi nhuận|công nợ|tồn kho|số dư|dư nợ|giá vốn)\b.{0,40}\b(?:bao nhiêu|mấy|thế nào|ra sao)\b(?! (?:ngày|tuần|tháng)\b)"
+    r"|\bnợ\b.{0,30}\bbao nhiêu\b(?! (?:ngày|tuần|tháng)\b)"
+    rf"|\b(?:có|được) {_DEM_DUOC}\b|\b{_KY}\b.{{0,60}}\b{_DEM_DUOC}\b|\b{_DEM_DUOC}\b.{{0,60}}\b{_KY}\b",
+    re.IGNORECASE,
+)
+# Có một trong các từ này thì con số trong câu là điều kiện hay mức của quy định: "còn nợ bao nhiêu thì bị dừng giao hàng".
+_MUC_QUY_DINH = _Mau(r"\b(?:phí|mức|giảm|phạt|thưởng|lương|thì|tối đa|tối thiểu|(?:được|cho) (?:\w+ ){0,2}nợ)\b", re.IGNORECASE)
+# Nhờ SOẠN hay XỬ LÝ một đoạn chữ, hỏi trợ lý làm được gì, hỏi nghĩa của từ. Nhờ soạn thì neo ở ĐẦU câu: "bên mình viết phiếu nhập theo quy trình
+# nào" là câu hỏi quy trình.
+_KHONG_HOI_TAI_LIEU = _Mau(
+    r"^\s*(?:(?:hãy|giúp|nhờ|cho|em|bạn|anh|chị|mình|tôi|ơi|với|muốn|cần|vui lòng|làm ơn)[\s,]+)*"
+    r"(?:viết|soạn|dịch|đặt tên|sáng tác|tóm tắt|rút gọn|sửa (?:giúp|hộ|lại|câu|lỗi chính tả)|tính (?:giúp|hộ))\b"
+    r"|\bbạn\s+(?:có thể\s+)?(?:giúp|làm)\s+(?:được\s+)?(?:những\s+)?gì\b|\bbạn (?:là ai|tên)\b"
+    r"|^\s*(?:\S+\s+){1,3}(?:nghĩa\s+)?là gì\W*$",      # hỏi nghĩa của từ: "bảo hành là gì"
+    re.IGNORECASE,
+)
+_XIN_TU_VAN = _Mau(
+    r"\bnên\b|\btư vấn (?:giúp|cho|thêm)\b|\b(?:gợi ý|ý tưởng|góp ý)\b|\bcó ý nghĩa gì\b"
+    r"|\bmuốn (?:làm|mở|bắt đầu|triển khai|áp dụng|xây dựng|thử)\b"
+    # Hỏi CÁCH làm tốt hơn. "làm sao để được đổi hàng" vẫn là hỏi điều kiện trong quy định.
+    r"|\b(?:làm (?:sao|thế nào|cách nào)|có cách nào|cách)(?: để)? (?:giảm|tăng|bớt|hạn chế|tiết kiệm|cải thiện|tối ưu|tránh|giữ|thu hút)\b",
+    re.IGNORECASE,
+)
+# Nghiệp vụ kế toán chung, trừ khi câu gọi tên giấy tờ của cửa hàng ("quy trình hạch toán bên mình").
+_NGHIEP_VU_KE_TOAN = _Mau(r"\b(?:hạch toán|định khoản|bút toán)\b", re.IGNORECASE)
+# Tin nhắn dài hơn mức này là văn bản dán vào để xử lý ("tóm tắt giúp tôi hợp đồng này: ..."), không phải câu hỏi tra cứu.
+_CAU_HOI_DAI_NHAT = 400
+
+
+def phai_tim_trong_kho(query: str) -> bool:
+    """
+    Câu hỏi về cửa hàng, công ty của người hỏi: tìm trong kho tài liệu trước khi trả lời.
+
+    Router gọi hàm này cho câu mà nó định đưa vào hội thoại tự do. Hội thoại tự do không đọc tài liệu nào: đo 22/12/2026, 13 trong 15
+    câu tự nhiên có đáp án trong kho bị đưa vào đó, và model tự trả lời về quy định của khách mà không có nguồn.
+
+    CÒN SÓT: luật này là một danh sách từ. Câu hỏi quy định mà không nhắc tới cửa hàng và không có từ nào ở `_CHINH_SACH_BAN_HANG`
+    ("tài xế chạy tuyến Long An được phụ cấp ăn bao nhiêu") vẫn vào hội thoại tự do.
+    """
+    q = (query or "").strip()
+    return (
+        len(q) <= _CAU_HOI_DAI_NHAT
+        and bool(_CUA_HANG_MINH.search(q) or _CHINH_SACH_BAN_HANG.search(q) or is_internal_question(q))
+        and bool(_HOI.search(q))
+        and not _KHONG_HOI_TAI_LIEU.search(q)
+    )
+
+
+def hoi_so_trong_so(query: str) -> bool:
+    """Câu hỏi con số đang chạy của cửa hàng (đơn hôm nay, công nợ, tồn kho). Con số đó ở sổ sách, không ở tài liệu nào."""
+    q = query or ""
+    la_quy_dinh = _GOI_TEN_QUY_DINH.search(q) or _CHINH_SACH_BAN_HANG.search(q) or _MUC_QUY_DINH.search(q)
+    return bool(_SO_TRONG_SO.search(q)) and not la_quy_dinh
+
+
+def _hoi_quy_dinh(q: str) -> bool:
+    """Hỏi một quy định hay một mức cụ thể; không phải xin ý kiến, hỏi luật chung hay nghiệp vụ kế toán."""
+    if _XIN_TU_VAN.search(q) or (is_public_knowledge_question(q) and not _GOI_TEN_QUY_DINH.search(q)):
+        return False
+    if _NGHIEP_VU_KE_TOAN.search(q) and not _GOI_TEN_GIAY_TO.search(q):
+        return False
+    return bool(_HOI_QUY_DINH.search(q) or _CHINH_SACH_BAN_HANG.search(q))
+
+
+def phai_noi_khong_co_tai_lieu(query: str) -> bool:
+    """
+    Kho không có gì cho câu mà `phai_tim_trong_kho` đã nhận: nói thẳng là không có (True), hay trả lời như hội thoại thường (False)?
+
+    True khi câu nói rõ là cửa hàng của người hỏi và hỏi một quy định hay một con số: model không thể biết, nên câu trả lời nào cũng là
+    đoán. Câu nào được nói bằng lời nào thì xem `cau_khi_kho_khong_co`.
+    """
+    q = query or ""
+    return bool(_CUA_HANG_MINH.search(q)) and (hoi_so_trong_so(q) or _hoi_quy_dinh(q))
+
+
+# ---------------------------------------------------------------------------
+# Điều người dùng đã nói ở các lượt trước
+# ---------------------------------------------------------------------------
+_CAT_CAU = re.compile(r"(?<=[.!?;])\s+|\n+")
+_HOI_SO_LUONG = _Mau(r"\b(?:bao nhiêu|mấy)\b", re.IGNORECASE)
+_CO_SO = re.compile(r"\d|\b(?:một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|chục|trăm)\b", re.IGNORECASE)
+_TU_DEM = frozenset(
+    "a ah anh ban bao bay ben bi cac cai can chi cho chung co con cua da dang de den di do duoc em gi gio hien hom i khi khong la lai lam luc "
+    "ma may minh mot muon nao nay nhe nhieu nhu nhung o phai qua ra roi sao tai the thi toi trong truoc tu va vay ve voi vua xin".split()
+)
+# "vừa nãy tôi nói bên mình có mấy kho": lời nhắc lại, không phải nội dung đang hỏi.
+_NHAC_LAI = _Mau(r"\b(?:mình|tôi|em|anh|chị)\s+(?:vừa |đã |có )?(?:nói|kể|bảo|nhắc)\b", re.IGNORECASE)
+_TOI_DA_CAU_DA_NOI = 5
+
+
+def _tu_noi_dung(cau: str) -> list[str]:
+    """Các tiếng mang nội dung của câu, theo thứ tự; bỏ cụm chỉ cửa hàng ("shop mình") và từ đệm."""
+    return [t for t in re.findall(r"\w+", _CUA_HANG_MINH.sub(" ", _NHAC_LAI.sub(" ", cau)).lower()) if _bo_dau(t) not in _TU_DEM]
+
+
+def _noi_cung_viec(query: str, cau: str) -> bool:
+    """
+    Câu kể có nói đúng việc đang hỏi không: chung ít nhất một nửa số tiếng nội dung và một cặp tiếng liền nhau.
+
+    Cặp liền nhau để "tài xế" không khớp "xe tải" khi gõ không dấu. Chỉ bỏ dấu khi một trong hai câu gõ không dấu. Câu hỏi có kỳ ("hôm
+    nay") thì câu kể phải có đúng kỳ đó.
+    """
+    chuan = _bo_dau if _la_khong_dau(query) or _la_khong_dau(cau) else str
+    hoi, ke = ([chuan(t) for t in _tu_noi_dung(c)] for c in (query, cau))
+    ky = _KY_TRONG_CAU.search(query)
+    if not hoi or (ky and chuan(ky.group(0).lower()) not in chuan(cau.lower())):
+        return False
+    chung_cap = len(set(hoi)) == 1 or bool(set(zip(hoi, hoi[1:], strict=False)) & set(zip(ke, ke[1:], strict=False)))
+    return chung_cap and 2 * len(set(hoi) & set(ke)) >= len(set(hoi))
+
+
+def dieu_nguoi_dung_da_noi(query: str, history: list[dict] | None) -> list[str]:
+    """
+    Các câu kể của NGƯỜI DÙNG ở lượt trước có nói tới điều đang hỏi: "shop mình có 3 kho, 12 nhân viên" cho "bên mình có bao nhiêu
+    nhân viên". Câu nào ở đây cũng do chính người dùng nói, nên dùng làm căn cứ trả lời được.
+
+    Không lấy lời của trợ lý: lượt trước model đoán thì lượt này lời đoán đó thành căn cứ. Không lấy câu hỏi: hỏi lại lần hai không phải là
+    đã có câu trả lời. Hỏi "bao nhiêu" thì câu kể phải có con số. So khớp bằng từ nên vẫn có thể nhận nhầm một câu gần giống; khi đó model
+    chỉ được trả lời theo đúng câu đã trích (prompt tra tài liệu) và số tiền vẫn qua chốt neo số.
+    """
+    q = query or ""
+    can_so = bool(_HOI_SO_LUONG.search(q))
+    ra: list[str] = []
+    for tin in history or []:
+        if tin.get("role") != "user":
+            continue
+        for cau in _CAT_CAU.split(str(tin.get("content") or "")):
+            cau = cau.strip()
+            if not cau or len(cau) > _CAU_HOI_DAI_NHAT or _CO_TU_HOI.search(cau) or (can_so and not _CO_SO.search(cau)):
+                continue
+            if _noi_cung_viec(q, cau):
+                ra.append(cau)
+    return ra[-_TOI_DA_CAU_DA_NOI:]
 
 
 def is_public_knowledge_question(query: str) -> bool:
@@ -498,6 +688,45 @@ KHONG_CO_TAI_LIEU = (
     "(hợp đồng, bảng giá, quy định nội bộ) rồi hỏi lại — khi đó tôi trả lời kèm "
     "trích dẫn đúng đoạn."
 )
+# Đo 22/12/2026 trên 15 câu tự nhiên có đáp án: gõ có dấu thì đoạn đúng lọt vào danh sách ứng viên 14 câu, bỏ hết dấu thì còn 5.
+_NHAC_GO_CO_DAU = " Câu hỏi đang gõ không dấu nên dễ tìm sót: bạn thử gõ lại có dấu trước khi tải thêm."
+
+
+# Kho hỏng khác kho không có: bảo người dùng tải thêm tài liệu lúc kho hỏng là chỉ sai việc, vì tài liệu có thể đã nằm sẵn trong đó.
+KHO_KHONG_TRA_DUOC = (
+    "Kho tài liệu đang không tra được nên tôi chưa trả lời câu này, để tránh nói sai. "
+    "Bạn thử lại sau ít phút; nếu vẫn vậy thì báo người quản trị hệ thống giúp tôi."
+)
+SO_KHONG_NAM_TRONG_TAI_LIEU = (
+    "Câu này hỏi số liệu đang có trong sổ của cửa hàng (đơn hàng, doanh số, công nợ, tồn kho), không phải nội dung của tài liệu nào. "
+    "Tôi chưa lấy được con số đó và không tự đoán. Bạn xem trực tiếp trên màn hình báo cáo giúp tôi."
+)
+
+
+def cau_khong_co_tai_lieu(query: str) -> str:
+    """Lời thú nhận ở trên; câu gõ hoàn toàn không dấu thì nhắc gõ lại có dấu, vì tài liệu có thể đã có sẵn."""
+    return KHONG_CO_TAI_LIEU + (_NHAC_GO_CO_DAU if _la_khong_dau(query or "") else "")
+
+
+def cau_khi_kho_khong_co(query: str, *, kho_tra_duoc: bool) -> str:
+    """Lời thay cho câu trả lời khi không có tài liệu nào: nói đúng thứ đang thiếu, để người dùng làm đúng việc tiếp theo."""
+    if hoi_so_trong_so(query):
+        return SO_KHONG_NAM_TRONG_TAI_LIEU
+    return cau_khong_co_tai_lieu(query) if kho_tra_duoc else KHO_KHONG_TRA_DUOC
+
+
+def ghi_chu_kien_thuc_chung(query: str, *, kho_tra_duoc: bool) -> str:
+    """
+    Gắn sau câu trả lời hội thoại cho câu hỏi một mức của chính sách bán hàng mà không nói của ai ("phí ship nội thành là bao nhiêu").
+
+    Có thể người hỏi hỏi chung, cũng có thể họ hỏi cửa hàng mình. Từ chối thì chặn oan trường hợp đầu; trả lời trơn thì trường hợp sau
+    đọc con số chung của model như quy định của cửa hàng.
+    """
+    q = query or ""
+    if not (_CHINH_SACH_BAN_HANG.search(q) and _hoi_quy_dinh(q)):
+        return ""
+    vi_sao = "chưa có văn bản nào nói về việc này" if kho_tra_duoc else "đang không tra được nên tôi chưa đối chiếu"
+    return f"Lưu ý: phần trả lời trên là kiến thức chung, không phải quy định của cửa hàng bạn. Kho tài liệu {vi_sao}."
 
 
 # ---------------------------------------------------------------------------
@@ -563,6 +792,7 @@ def ghi_chu_nguon(noi_bo: list[str], web: list[str], tra_web_khong_ra: bool) -> 
     return KHONG_TRA_DUOC_NGUON if tra_web_khong_ra else ""
 
 
+NGUON_LOI_NGUOI_DUNG = "Nguồn: điều bạn đã nói trước đó trong cuộc trò chuyện này, không phải tài liệu trong kho."
 KHONG_TRA_DUOC_NGUON = ("Lưu ý: không tra được nguồn nào cho câu này. Phần trả lời trên dựa vào kiến thức sẵn có của mô hình, có thể đã cũ; "
                         "đừng dùng làm căn cứ.")
 
@@ -578,5 +808,15 @@ __all__ = [
     "loc_truy_van_web",
     "is_internal_question",
     "is_public_knowledge_question",
+    "phai_noi_khong_co_tai_lieu",
+    "phai_tim_trong_kho",
     "KHONG_CO_TAI_LIEU",
+    "KHO_KHONG_TRA_DUOC",
+    "NGUON_LOI_NGUOI_DUNG",
+    "SO_KHONG_NAM_TRONG_TAI_LIEU",
+    "cau_khi_kho_khong_co",
+    "cau_khong_co_tai_lieu",
+    "dieu_nguoi_dung_da_noi",
+    "ghi_chu_kien_thuc_chung",
+    "hoi_so_trong_so",
 ]

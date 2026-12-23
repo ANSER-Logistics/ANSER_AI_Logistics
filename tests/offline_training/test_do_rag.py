@@ -134,7 +134,7 @@ def test_danh_gia_tren_thu_muc_mau_nho_va_grounding(tmp_path):
     assert kq.recall_15 is not None and kq.recall_20 is not None and kq.mrr is not None
     assert 0.0 <= kq.recall_15 <= kq.recall_20 <= 1.0
     assert 0.0 <= kq.mrr <= 1.0
-    assert len(kq.duong_cong_nguong) == 9
+    assert [d["nguong"] for d in kq.duong_cong_nguong] == sorted({0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, dr.RELEVANCE_THRESHOLD})
 
 
 def test_nhom_co_goi_y_khong_lot_vao_so_chinh(tmp_path):

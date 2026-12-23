@@ -18,10 +18,13 @@ riêng lẻ, sai khi ghép. Nên phải có một test đọc CẢ HAI và đố
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 
 import pytest
+
+from src.api import hmac_auth
 
 GOC = pathlib.Path(__file__).resolve().parents[2]
 COMPOSE = GOC / "deploy" / "docker-compose.yml"
@@ -54,7 +57,10 @@ DOC_QUA_FSTRING = {
 
 # Biến do thư viện/hệ điều hành đọc, không phải code mình.
 # `API_HMAC_KEY_*`: `hmac_auth.nap_khoa()` đọc mọi biến có tiền tố đó (một biến một bên gọi), nên regex `getenv("TÊN")` không thấy.
-NGOAI_CODE = {"ENV", "PYTHONPATH", "PYTHONUNBUFFERED", "TZ", "API_HMAC_KEY_BODY", "API_HMAC_KEY_N8N"}
+# `API_HMAC_TENANTS_*`: `hmac_auth.nap_tenant()` cũng đọc theo tiền tố (#367).
+# `OMP_NUM_THREADS`: OpenMP của torch đọc (#214).
+NGOAI_CODE = {"ENV", "PYTHONPATH", "PYTHONUNBUFFERED", "TZ", "OMP_NUM_THREADS",
+              *(f"API_HMAC_{loai}_{ben}{duoi}" for loai in ("KEY", "TENANTS") for ben in ("BODY", "N8N") for duoi in ("", "_2"))}
 
 
 def _env_cua_brain() -> list[str]:
@@ -453,6 +459,11 @@ DOI_HANH_VI: dict[str, str] = {
         "vượt trần bị từ chối. Compose không truyền thì đặt trong deploy/.env không "
         "có tác dụng, container vẫn dùng 500 (Minh soát ra ở PR #322)."
     ),
+    "KB_RELEVANCE_THRESHOLD": (
+        "Điểm tối thiểu để một đoạn tài liệu được đưa vào câu trả lời (#34). Quyết định "
+        "lúc nào hệ thống nói 'chưa có trong tài liệu'; trước 22/12/2026 compose không "
+        "truyền nên không đổi được khi triển khai."
+    ),
     "KB_RERANKER_MAX_LENGTH": (
         "Số token tối đa mỗi cặp (câu hỏi, đoạn) vào reranker (#214). Đổi độ trễ "
         "search() và có thể đổi recall; compose không truyền thì đặt trong deploy/.env "
@@ -609,3 +620,54 @@ def test_chu_thich_mac_dinh_cu_phai_nam_ngay_tren_mot_khoa():
             if not re.match(r"^[A-Z][A-Z0-9_]*=", sau):
                 treo.append(dau + 1)
     assert not treo, f".env.example có chú thích 32768/0.62 không đi liền một khoá, bắt đầu ở dòng {treo}"
+
+
+# ---------------------------------------------------------------------------
+# HMAC enforce qua compose (#394)
+# ---------------------------------------------------------------------------
+# Container `brain` chỉ thấy biến nào compose chuyển vào. `.env` khai đủ `API_HMAC_TENANTS_BODY` mà compose không chuyển thì
+# `kiem_cau_hinh` vẫn ném lỗi và Brain không khởi động. Test HMAC khác tự đặt biến bằng `monkeypatch` nên không thấy.
+
+def _brain_nhan(env_file: dict[str, str]) -> dict[str, str]:
+    """Biến container `brain` nhận khi `.env` có `env_file`: đọc khối `environment`, thay `${X}`, `${X:-mặc định}`, `${X:?lỗi}`."""
+    text = COMPOSE.read_text(encoding="utf-8")
+    khoi = re.search(r"^  brain:.*?^    environment:\n(.*?)(?=^\s{4}\w|\Z)", text, re.S | re.M)
+    assert khoi, "không tìm thấy khối environment của service 'brain' trong compose"
+
+    def thay(m: re.Match[str]) -> str:
+        return env_file.get(m[1]) or (m[3] if m[2] == ":-" else "")
+
+    return {ten: re.sub(r"\$\{([A-Z_][A-Z0-9_]*)(?:(:[-?])([^}]*))?\}", thay, tho.strip())
+            for ten, tho in re.findall(r"^\s{6}([A-Z_][A-Z0-9_]*):(.*)$", khoi.group(1), re.M)}
+
+
+def _dat_bien_hmac_qua_compose(monkeypatch, env_file: dict[str, str]) -> None:
+    for ten in [t for t in os.environ if t.startswith("API_HMAC_")]:
+        monkeypatch.delenv(ten)
+    for ten, gia_tri in _brain_nhan(env_file).items():
+        if ten.startswith("API_HMAC_"):
+            monkeypatch.setenv(ten, gia_tri)
+
+
+def test_enforce_qua_compose_khoi_dong_duoc_khi_env_khai_du(monkeypatch):
+    """Cả khoá đang dùng lẫn khoá xoay (`_2`) và mã khách của chúng phải tới được container. Bỏ một dòng trong compose là test đỏ."""
+    env_file = {"API_HMAC_MODE": "enforce"}
+    for ben, khach in (("BODY", "*"), ("N8N", "7,abc")):
+        for duoi in ("", "_2"):
+            env_file[f"API_HMAC_KEY_{ben}{duoi}"] = f"{ben}{duoi}".lower() * 16
+            env_file[f"API_HMAC_TENANTS_{ben}{duoi}"] = khach
+    _dat_bien_hmac_qua_compose(monkeypatch, env_file)
+
+    hmac_auth.kiem_cau_hinh()
+
+    assert set(hmac_auth.nap_khoa()) == {"body", "body-2", "n8n", "n8n-2"}
+    assert hmac_auth.nap_tenant() == {"body": None, "body-2": None,
+                                      "n8n": frozenset({"7", "abc"}), "n8n-2": frozenset({"7", "abc"})}
+
+
+def test_enforce_qua_compose_khong_tu_coi_thieu_la_moi_khach(monkeypatch):
+    """`.env` không khai mã khách thì vẫn từ chối khởi động: compose không được đặt mặc định `*` (#367)."""
+    _dat_bien_hmac_qua_compose(monkeypatch, {"API_HMAC_MODE": "enforce", "API_HMAC_KEY_BODY": "k" * 32})
+
+    with pytest.raises(RuntimeError, match="API_HMAC_TENANTS_"):
+        hmac_auth.kiem_cau_hinh()
