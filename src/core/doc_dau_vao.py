@@ -340,6 +340,11 @@ _CHU_DEM_TRA_LOI = re.compile(
 )
 
 
+# "theo kế toán" là chữ đệm; "nên" chỉ là chữ đệm khi đã cho ngày lập và không phải câu hỏi: "nên tính 10%?" không phải đã chọn mức.
+_THEO_KE_TOAN = re.compile(r"(?<!\w)theo\s+(?:kế toán|ke toan)(?!\w)", re.IGNORECASE)
+_NEN = re.compile(r"(?<!\w)(?:nên|nen)(?!\w)", re.IGNORECASE)
+
+
 def _doc_tra_loi_bang_het_han(cau: str) -> str | None:
     """
     Câu trả lời cho `cau_hoi_bang_het_han` -> các dòng chuẩn để ghép vào hoá đơn.
@@ -359,7 +364,9 @@ def _doc_tra_loi_bang_het_han(cau: str) -> str | None:
                 return None
         q = mau.sub(" ", q)
     q, thieu_nam = _NGAY_THIEU.subn(" ", q)
-    q = _GIAM_THUE.sub(" ", q)
+    q = _THEO_KE_TOAN.sub(" ", _GIAM_THUE.sub(" ", q))
+    if ngay and "?" not in q:
+        q = _NEN.sub(" ", q)
     muc = {next(g for g in m.groups() if g) for m in _MUC_TRONG_TRA_LOI.finditer(q)}
     con_lai = _CHU_DEM_TRA_LOI.sub(" ", _MUC_TRONG_TRA_LOI.sub(" ", q))
     if re.sub(r"[\s,.;:!?()\"'\-]+", "", con_lai) or len(ngay) > 1 or len(muc) > 1 or not (ngay or muc or thieu_nam):
@@ -387,6 +394,9 @@ def co_so_thue(cau: str) -> str | None:
 # tiền. Chữ, ngày và vị trí của chúng giữ nguyên, nên ngày lập và mức thuế vẫn đọc như trước. Gõ lại bằng chữ khác thì giữ cách ghép cũ.
 # "thêm", "nữa" trên một dòng không có tiền nghĩa là người dùng đang cộng thêm khoản ("thêm một dòng:"); "thêm VAT", "thêm 10%" là nói về thuế.
 _CONG_THEM = re.compile(r"(?<!\w)(?:thêm|bổ sung|nữa)(?!\w)(?!\s*(?:vat|gtgt|thuế|\d+\s*%))")
+# Một chuyến, đợt, đơn hay xe KHÁC thì các dòng giống hệt là khoản mới. Đòi danh từ đứng trước để "thứ hai" (thứ trong tuần) không bị tính.
+_CHUYEN_KHAC = re.compile(r"(?<!\w)(?:(?:chuyến|đợt)\s+(?:thứ\s+)?(?:[2-9]|hai|ba)|(?:chuyến|đợt|đơn|hoá đơn|hóa đơn|xe)\s+thứ\s+(?:[2-9]|hai|ba|tư|năm))"
+                          r"(?!\w|[.,/]\d)(?!\s*chiều)")
 
 
 def _chuan_dong(dong: str) -> str:
@@ -399,7 +409,7 @@ def _che_tien_da_dan_lai(cu: str, moi: str) -> str:
     dong_cu = re.split(r"([\n;])", cu)          # [dòng, dấu ngăn, dòng, ...]
     con_lai = [c for c in map(_chuan_dong, re.split(r"[\n;]", moi)) if c]
     da_co = set(map(_chuan_dong, dong_cu[::2]))
-    if any(_CONG_THEM.search(c) and c not in da_co and not doc_so_tien(c) for c in con_lai):
+    if any((_CONG_THEM.search(c) or _CHUYEN_KHAC.search(c)) and c not in da_co and not doc_so_tien(c) for c in con_lai):
         return cu
     for i in range(0, len(dong_cu), 2):
         if not doc_so_tien(dong_cu[i]):
