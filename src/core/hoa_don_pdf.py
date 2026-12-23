@@ -75,6 +75,7 @@ def _o(chu: str) -> list[OChu]:
 # ---------------------------------------------------------------------------
 def _dong_co_toa_do(trang: Any) -> list[tuple[str, float, float]]:
     """(dòng chữ kiểu layout, toạ độ dọc, chiều cao chữ) từ trên xuống. Cùng phép dựng với `extract_text(extraction_mode="layout")`."""
+    from pypdf._page import _create_fonts, _get_font_resources, _get_page_resources
     from pypdf._text_extraction import _layout_mode
     from pypdf.generic import ArrayObject, ContentStream, StreamObject
 
@@ -82,7 +83,7 @@ def _dong_co_toa_do(trang: Any) -> list[tuple[str, float, float]]:
     noi_dung = None if noi_dung is None else noi_dung.get_object()
     if not isinstance(noi_dung, (ArrayObject, StreamObject)):
         return []
-    phong = trang._layout_mode_fonts()
+    phong = _create_fonts(_get_font_resources(_get_page_resources(trang)))
     nhom_chu = _layout_mode.text_show_operations(iter(ContentStream(noi_dung, trang.pdf, "bytes").operations), phong, True, None)
     if not nhom_chu:
         return []
