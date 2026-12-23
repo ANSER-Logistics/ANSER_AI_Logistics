@@ -8,7 +8,8 @@
 #   - vLLM: Python hệ thống của chính ảnh vLLM chính thức, đúng bản compose dùng. Không cài lại vLLM:
 #     `vllm` ghim torch CUDA của nó, và cài vào cùng môi trường với Brain thì pip phải chọn một trong hai bộ
 #     torch/transformers (Brain ghim `transformers<5`, xem requirements.txt).
-#   - Brain: venv riêng ở /opt/brain, cài `requirements.txt` y như deploy/Dockerfile (torch bản CPU trước).
+#   - Brain: venv riêng ở /opt/brain, cài `requirements.txt` theo `requirements.lock` y như deploy/Dockerfile
+#     (torch bản CPU trước).
 # Chọn ảnh vLLM làm nền (thay vì ảnh Brain rồi cài vLLM) vì phần nặng và dễ vỡ nhất là CUDA + vLLM, và ảnh
 # chính thức là thứ compose đã ghim.
 #
@@ -38,10 +39,12 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt ./
+# Cài theo `requirements.lock` y như deploy/Dockerfile (#197, review #337 của Thành): ảnh pod ra đúng bộ gói CI đã
+# quét lỗ hổng. torch lấy đúng số trong tệp khoá, từ kho bản CPU: không có `-c` thì bước sau kéo torch CUDA từ PyPI.
+COPY requirements.txt requirements.lock ./
 RUN python3 -m venv /opt/brain \
- && /opt/brain/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch \
- && /opt/brain/bin/pip install -r requirements.txt
+ && /opt/brain/bin/pip install --index-url https://download.pytorch.org/whl/cpu "$(grep -oE '^torch==[0-9.]+' requirements.lock)" \
+ && /opt/brain/bin/pip install -r requirements.txt -c requirements.lock
 
 COPY src/ ./src/
 COPY offline_training/ ./offline_training/

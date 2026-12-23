@@ -201,6 +201,15 @@ def test_dockerfile_pod_chep_dung_hai_tep_chay_pod_doc_va_khong_chep_ca_deploy()
     assert not re.search(r"^COPY \. ", van_ban, re.M)
 
 
+def test_dockerfile_pod_cai_theo_tep_khoa_nhu_dockerfile_brain():
+    """Ảnh pod và ảnh Brain cài cùng một bộ gói: bộ CI đã quét lỗ hổng (#197, review #337)."""
+    van_ban = re.sub(r"\\\n", " ", DOCKERFILE_POD.read_text(encoding="utf-8"))
+    assert re.search(r"^COPY requirements\.txt requirements\.lock \./$", van_ban, re.M)
+    assert "grep -oE '^torch==[0-9.]+' requirements.lock" in van_ban, "torch phải ghim theo tệp khoá, từ kho CPU"
+    assert "-r requirements.txt -c requirements.lock" in van_ban
+    assert not re.search(r"whl/cpu torch(\s|$)", van_ban), "torch không ghim thì ảnh pod lệch bộ gói CI"
+
+
 def test_tham_so_mac_dinh_cua_anh_dung_duoc_voi_compose_hien_tai(tmp_path):
     """Service trong --bo, --profile, --bat-buoc-manifest của ảnh phải có thật trong compose."""
     a = cp._tham_so(_tham_so_mac_dinh_cua_anh())
