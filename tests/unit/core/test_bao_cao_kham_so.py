@@ -8,6 +8,8 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import json
+import re
+from html import escape as html_escape
 from io import BytesIO
 from pathlib import Path
 
@@ -21,10 +23,12 @@ from src.core import metrics
 from src.core.bao_cao_kham_so import TOI_DA_PHAT_HIEN, lap_bao_cao
 from src.core.inventory import InventoryLine
 from src.core.inventory_import import ParseResult, parse_inventory_table
+from src.core.kiem_ke import TEN_COT_DEM, tu_cac_dong
 from src.core.partner_import import KHACH_HANG, NHA_CUNG_CAP, KhoanNo, Partner
 from src.core.vat_catalog import SanPham
 
 docx = pytest.importorskip("docx")
+openpyxl = pytest.importorskip("openpyxl")
 
 NGAY = dt.date(2026, 12, 8)
 # Đáp án: giá trị tồn của đúng hai mã gieo "đứng im" và "bán chậm".
@@ -57,14 +61,15 @@ def test_du_lieu_mau_cho_dung_cac_tong():
     dong_sau = {d.code: d for d in mau.DONG_BAN_SAU}
     dung = round(sum(dong_sau[d.code].ck_value() for d in mau.DONG if set(d.loi_gieo) & {"dead_stock", "slow_moving"}))
     # Bảng mẫu có một dòng không tự cân (DN-BR-18): máy không soát được mã đó, nên tổng phải tự nói là chưa đủ.
-    assert tt["tien_dong_trong_kho"] == dung and "tien_dong_trong_kho" in tt["mot_phan"] and "Chưa kiểm được" in kq["html"]
+    assert tt["tien_dong_trong_kho"] == dung and "tien_dong_trong_kho" in tt["mot_phan"]
+    assert "Chưa kiểm được" in kq["html"]
     assert tt["phai_thu"] == round(sum(p.balance for p in mau.DOI_TAC[KHACH_HANG] if p.balance > 0))
     assert tt["phai_tra"] == round(sum(p.balance for p in mau.DOI_TAC[NHA_CUNG_CAP] if p.balance > 0))
     assert tt["no_qua_han"] is None
     chu = _chu_docx(kq["noi_dung"])
     for ban in (kq["html"], chu):
         assert _chu(dung) in ban and _chu(tt["phai_thu"]) in ban
-        assert "Chứng từ bị sửa sau khi đã xuất báo cáo" in ban
+        assert "Số cũ đã đổi giữa hai lần xuất" in ban
         for ma in mau.LOI_HOI_TO:
             assert ma in ban
 
@@ -139,7 +144,8 @@ def test_route_tra_html_va_docx_cung_so():
 def test_cli_ghi_ngoai_repo_va_tu_choi_ghi_trong_repo(tmp_path, capsys):
     tep = mau.ghi_xlsx(tmp_path / "nxt.xlsx")
     assert cli.main(["--ton-kho", str(tep), "--ra", str(tmp_path / "ra")]) == 0
-    assert len(list((tmp_path / "ra").iterdir())) == 2
+    assert sorted(t.name.split("_2")[0] + t.suffix if t.stem.startswith("kham_so") else t.name for t in (tmp_path / "ra").iterdir()) == [
+        "kham_so.docx", "kham_so.html", "phieu_dem_1.xlsx", "tin_nhan_ke_toan.txt"]
     assert "DN-CAT-20" not in capsys.readouterr().out      # màn hình chỉ có số đếm
     with pytest.raises(SystemExit):
         cli.main(["--ton-kho", str(tep), "--ra", str(cli.GOC_REPO / "ket_qua")])
@@ -167,7 +173,7 @@ def test_ban_cu_rong_khong_sinh_loi_buoc_toi():
     kho = parse_inventory_table(mau.bang())
     rong = ParseResult(warehouse=kho.warehouse, period_start=kho.period_start, period_end="2026-03-31")
     kq = lap_bao_cao(ngay=NGAY, ton_kho=kho, ton_kho_truoc=rong)
-    assert "Chứng từ bị sửa sau khi đã xuất báo cáo" not in kq["html"]
+    assert "Số cũ đã đổi giữa hai lần xuất" not in kq["html"]
     assert any("không có dòng hàng nào" in x for x in kq["chua_kiem"])
 
 
@@ -224,15 +230,12 @@ def test_cli_tep_khong_doc_duoc_thi_ghi_bo_cuc_da_che(tmp_path, capsys):
     assert not any(x in man_hinh for x in ("BIMAT", "Bí Mật", "bí mật", "987654321", "la.xlsx"))
 
 
-def test_tien_dang_ket_cong_hai_phan_va_khong_bien_thieu_thanh_0():
-    chi_kho = lap_bao_cao(ngay=NGAY, ton_kho=parse_inventory_table(mau.bang()))["tom_tat"]
-    assert chi_kho["tien_dang_ket"] == chi_kho["tien_dong_trong_kho"] and "tien_dang_ket" in chi_kho["mot_phan"]
+def test_khong_cong_ton_kho_voi_cong_no_thanh_mot_so():
+    """Tồn kho theo giá vốn, công nợ theo giá bán có thuế: cộng lại ra một số không có nghĩa."""
     khoan = [KhoanNo(code="K", name="K", invoice="1", invoice_date=dt.date(2026, 1, 1), due_date=dt.date(2026, 2, 1), remaining=700)]
-    tu_can = [d for d in mau.DONG if "balance_mismatch" not in d.loi_gieo]          # dòng không tự cân thì tổng nào cũng là một phần
-    ca_hai = lap_bao_cao(ngay=NGAY, ton_kho=parse_inventory_table(mau.bang(dong=tu_can)), hoa_don_no=khoan)
-    tt = ca_hai["tom_tat"]
-    assert tt["tien_dang_ket"] == tt["tien_dong_trong_kho"] + 700 and "tien_dang_ket" not in tt["mot_phan"]
-    assert "Tiền đang kẹt" in ca_hai["html"]
+    kq = lap_bao_cao(ngay=NGAY, ton_kho=parse_inventory_table(mau.bang()), hoa_don_no=khoan)
+    assert kq["tom_tat"]["no_qua_han"] == 700
+    assert "tien_dang_ket" not in kq["tom_tat"] and "Tiền đang kẹt" not in kq["html"]
 
 
 def test_cli_dem_mot_luot_va_co_khong_dem(tmp_path):
@@ -249,3 +252,141 @@ def test_cli_dem_mot_luot_va_co_khong_dem(tmp_path):
     assert cli.main(["--ton-kho", str(kho), "--ra", str(tmp_path / "ra")]) == 0
     muc = json.loads(nhat_ky.read_text(encoding="utf-8"))
     assert muc["duong_dan"] == "/tools/health-report" and muc["so_phat_hien"] > 0 and muc["soat_thieu"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Màn đầu là việc cần hỏi, và số đếm kho
+# ---------------------------------------------------------------------------
+
+def _hai_co_chai(**them):
+    def d(ma, ten, gia):
+        return InventoryLine(code=ma, name=ten, unit="chai", opening_qty=80, opening_value=80 * gia, out_qty=30, out_value=30 * gia, closing_qty=50, closing_value=50 * gia)
+    return ParseResult(lines=[d("NX08", "Nhớt mẫu 4T 20W40 chai 0,8L", 80_000), d("NX10", "Nhớt mẫu 4T 20W40 chai 1L", 95_000)], period_start="2026-01-01", period_end="2026-06-30", **them)
+
+
+def test_man_dau_co_viec_so_mot_bao_nhieu_tien_hoi_ai_hoi_cau_gi():
+    kq = lap_bao_cao(ngay=NGAY, ton_kho=_hai_co_chai(), kiem_ke=tu_cac_dong([("NX08", "", "chai", 38), ("NX10", "", "chai", 62)], dt.date(2026, 6, 30)))
+    [v] = kq["viec"]
+    dau = kq["html"][: kq["html"].index(html_escape(v["cau_hoi"])) + len(v["cau_hoi"]) + 100]
+    assert "Nhớt mẫu 4T 20W40 chai 0,8L" in dau and "960.000" in dau and "kế toán" in dau
+    assert v["cau_hoi"] in kq["tin_nhan_ke_toan"] and v["cau_hoi"] in _chu_docx(kq["noi_dung"])
+    assert not re.search(r"\b(nham_ma|so_can_sua|closing_qty|kind)\b", re.sub(r"<style.*?</style>", "", kq["html"], flags=re.S))
+
+
+def test_so_sach_dung_thi_noi_ro_khong_co_viec_va_khong_co_tin_nhan():
+    kq = lap_bao_cao(ngay=NGAY, ton_kho=_hai_co_chai())
+    assert not [v for v in kq["viec"] if v["nhom"] != "tin_kinh_doanh"] and not kq["tin_nhan_ke_toan"]
+
+
+def test_route_nhan_so_dem_o_trong_la_chua_dem():
+    than = {"inventory": {"lines": [{k: v for k, v in vars(d).items() if v is not None} for d in _hai_co_chai().lines], "period_start": "2026-01-01", "period_end": "2026-06-30"},
+            "stock_count": [{"code": "NX08", "quantity": 38}, {"code": "NX10", "quantity": None}], "stock_count_date": "2026-06-30", "report_date": "2026-12-08"}
+    with TestClient(app) as client:
+        j = client.post("/tools/health-report", json=than).json()
+        assert "sổ ghi 50, đếm được 38" in j["html"] and "đếm được 0" not in j["html"]
+        assert base64.b64decode(j["phieu_dem_base64"])[:2] == b"PK"
+        than["stock_count"][1]["quantity"] = 62
+        [v] = client.post("/tools/health-report", json=than).json()["viec"]
+        assert v["chac_chan"] == "khớp số đếm" and v["cap_ma"][0]["so_luong"] == 12
+        than["stock_count"][0]["quantity"] = -1
+        assert client.post("/tools/health-report", json=than).status_code == 422
+
+
+def test_cli_dien_phieu_dem_roi_nap_lai(tmp_path, capsys):
+    """Một vòng thật: máy in phiếu, người điền số, nạp lại đúng tệp đó; tệp đã điền không bị ghi đè."""
+    from openpyxl import load_workbook
+
+    ra, kho = tmp_path / "ra", str(mau.ghi_xlsx(tmp_path / "nxt.xlsx"))
+    assert cli.main(["--ton-kho", kho, "--ra", str(ra), "--khong-dem"]) == 0
+    phieu = ra / "phieu_dem_1.xlsx"
+    wb = load_workbook(phieu)
+    o = [(r, c) for r in wb.active.iter_rows() for c in r if c.value == TEN_COT_DEM]
+    [(tieu_de, cot)] = o
+    for r in range(tieu_de[0].row + 1, tieu_de[0].row + 4):
+        wb.active.cell(r, cot.column).value = 5
+    wb.save(phieu)
+    truoc = phieu.read_bytes()
+    assert cli.main(["--ton-kho", kho, "--kiem-ke", str(phieu), "--ra", str(ra), "--khong-dem"]) == 0
+    assert phieu.read_bytes() == truoc and "Không dùng được bảng đếm" not in capsys.readouterr().out
+    assert "đếm được 5" in max(ra.glob("*.html"), key=lambda t: t.stat().st_mtime_ns).read_text(encoding="utf-8")
+
+
+def test_cli_bang_dem_hong_thi_van_ra_bao_cao(tmp_path, capsys):
+    (tmp_path / "dem.xlsx").write_bytes(b"khong phai excel")
+    assert cli.main(["--ton-kho", str(mau.ghi_xlsx(tmp_path / "nxt.xlsx")), "--kiem-ke", str(tmp_path / "dem.xlsx"), "--ra", str(tmp_path / "ra"), "--khong-dem"]) == 0
+    assert "Không dùng được bảng đếm kho" in capsys.readouterr().out
+    assert "Bảng đếm kho: đọc không được nên không so" in next((tmp_path / "ra").glob("*.html")).read_text(encoding="utf-8")
+
+
+def test_thang_cuoi_cua_muc_8_phan_tram_thi_nhac_ca_khi_danh_muc_da_dat_du():
+    hang = [SanPham(code="D1", name="Dầu động cơ mẫu 10W40", vat_flag="Có giảm")]
+    assert "31/12/2026" in lap_bao_cao(ngay=dt.date(2026, 12, 23), hang_hoa=hang)["html"]
+    assert "sắp hết hạn" not in lap_bao_cao(ngay=dt.date(2026, 11, 23), hang_hoa=hang)["html"]
+    assert "sắp hết hạn" not in lap_bao_cao(ngay=dt.date(2026, 12, 23), ton_kho=_hai_co_chai())["html"]       # không gửi danh mục hàng thì không nói chuyện thuế
+
+
+def test_bang_khong_co_cot_tien_van_chi_ra_cap_ma():
+    """Khách không muốn đưa giá vốn: xoá các cột tiền rồi gửi. Phép tìm cặp mã chỉ cần số lượng; tiền thì ghi chưa quy ra được, không ghi 0."""
+    def d(ma, ten):
+        return InventoryLine(code=ma, name=ten, unit="chai", opening_qty=80, out_qty=30, closing_qty=50)
+    kho = ParseResult(lines=[d("NX08", "Nhớt mẫu 4T 20W40 chai 0,8L"), d("NX10", "Nhớt mẫu 4T 20W40 chai 1L")], period_start="2026-01-01", period_end="2026-06-30")
+    kq = lap_bao_cao(ngay=NGAY, ton_kho=kho, kiem_ke=tu_cac_dong([("NX08", "", "chai", 38), ("NX10", "", "chai", 62)], dt.date(2026, 6, 30)))
+    [v] = [v for v in kq["viec"] if v["nhom"] != "tin_kinh_doanh"]
+    assert v["chac_chan"] == "khớp số đếm" and v["tien"] is None
+    assert "chưa quy ra tiền được" in kq["html"] and kq["tom_tat"]["ton_kho_cuoi_ky"] is None
+
+
+def test_noi_ro_chung_tu_da_vao_so_den_dau():
+    dem = tu_cac_dong([("NX08", "", "chai", 38), ("NX10", "", "chai", 62)], dt.date(2026, 6, 30))
+    def chua(den):
+        kq = lap_bao_cao(ngay=NGAY, ton_kho=_hai_co_chai(), kiem_ke=dem, chung_tu_den=den)
+        return " ".join(kq["chua_kiem"]), kq
+    assert "chưa hỏi kế toán" in chua(None)[0]
+    assert "mới nhập chứng từ đến 31/05/2026" in chua(dt.date(2026, 5, 31))[0]
+    ghi, kq = chua(dt.date(2026, 6, 30))
+    assert "hỏi kế toán" not in ghi and "nhập chứng từ đến" not in ghi and "đã vào sổ hết chưa" not in kq["tin_nhan_ke_toan"]
+    assert kq["html"].index("Hỏi người giữ kho trước") < kq["html"].index("Rồi hỏi kế toán")
+
+
+def test_cli_hai_kho_va_ma_khach_chon(tmp_path):
+    def nxt(ten, cuoi):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["TỔNG HỢP TỒN KHO"])
+        ws.append(["Kho: Tất cả; Từ ngày 01/01/2026 đến ngày 30/06/2026"])
+        ws.append(["Mã hàng", "Tên hàng", "ĐVT", "Đầu kỳ", None, "Nhập kho", None, "Xuất kho", None, "Cuối kỳ", None])
+        ws.append([None, None, None, *["Số lượng", "Giá trị"] * 4])
+        for ma, h, c in (("NX08", "Nhớt mẫu 4T 20W40 chai 0,8L", cuoi[0]), ("NX10", "Nhớt mẫu 4T 20W40 chai 1L", cuoi[1])):
+            ws.append([ma, h, "chai", c + 30, (c + 30) * 1000, 0, 0, 30, 30_000, c, c * 1000])
+        wb.save(tmp_path / ten)
+        return str(tmp_path / ten)
+
+    def dem(ten, sl):
+        wb = openpyxl.Workbook()
+        for r in (["Ngày đếm 30/06/2026"], ["Mã hàng", TEN_COT_DEM], ["NX08", sl[0]], ["NX10", sl[1]]):
+            wb.active.append(r)
+        wb.save(tmp_path / ten)
+        return str(tmp_path / ten)
+
+    lenh = ["--ton-kho", nxt("a.xlsx", (50, 50)), "--kiem-ke", dem("da.xlsx", (38, 50)), "--chung-tu-den", "30/06/2026", "--dem-them", "NX10,LA", "--khong-dem", "--ra", str(tmp_path / "ra")]
+    assert cli.main([*lenh, "--ton-kho-2", nxt("b.xlsx", (20, 20)), "--kiem-ke-2", dem("db.xlsx", (32, 20))]) == 0
+    html = next((tmp_path / "ra").glob("*.html")).read_text(encoding="utf-8")
+    assert "Nghi chuyển kho mà chưa ghi phiếu" in html and "không có: LA" in html
+    assert "chuyển" in (tmp_path / "ra" / "tin_nhan_kho.txt").read_text(encoding="utf-8")
+    # Phiếu kỳ sau: dài đúng số mã đã chọn, và nhường chỗ cho mã kỳ trước chưa đếm.
+    chung = ["--ton-kho", str(tmp_path / "a.xlsx"), "--khong-dem", "--so-ma-dem", "1"]
+    def phieu(ra, *them):
+        assert cli.main([*chung, *them, "--ra", str(tmp_path / ra)]) == 0
+        ws = openpyxl.load_workbook(tmp_path / ra / "phieu_dem_1.xlsx").active
+        return [str(o.value) for d in ws.iter_rows() for o in d if str(o.value) in ("NX08", "NX10")]
+
+    [dau] = phieu("ky1")
+    wb = openpyxl.Workbook()
+    for r in (["Ngày đếm 31/03/2026"], ["Mã hàng", TEN_COT_DEM], [dau, 50]):
+        wb.active.append(r)
+    wb.save(tmp_path / "cu.xlsx")
+    assert phieu("ky2", "--phieu-ky-truoc", str(tmp_path / "cu.xlsx")) == [{"NX08": "NX10", "NX10": "NX08"}[dau]]
+    with pytest.raises(SystemExit):
+        cli.main([*lenh, "--ton-kho-2", "x.xlsx"])
+    with pytest.raises(SystemExit):
+        cli.main([*lenh[:5], "2026-06-30", "--ra", str(tmp_path)])

@@ -451,11 +451,13 @@ def _check_unit_price_outlier(line: InventoryLine) -> list[dict[str, Any]]:
     cao = i_u > o_u
     lan = i_u / o_u if cao else o_u / i_u
     lan_chu = _thap_phan(lan)
+    # Gấp 48 lần thì không phải gõ thừa số 0: chỉ hỏi chuyện đó khi tỉ lệ gần 10, 100, 1.000.
+    thua_so_0 = "đơn giá có bị gõ thừa hay thiếu số 0 không, " if any(m / 1.3 <= lan <= m * 1.3 for m in (10, 100, 1000)) else ""
     return [_finding(
         "unit_price_outlier", "cao", line,
         f"Đơn giá nhập gấp {lan_chu} lần giá tồn đầu kỳ" if cao else f"Đơn giá nhập chỉ bằng một phần {lan_chu} giá tồn đầu kỳ",
         {"giá_đầu_kỳ": round(o_u), "giá_nhập_trong_kỳ": round(i_u), "số_lượng_nhập": line.in_qty, "giá_trị_nhập_ghi_sổ": round(line.in_value)},
-        "Mở hoá đơn mua của mã này: đơn giá có bị gõ thừa hay thiếu một số 0 không, hay mua theo đơn vị lớn mà nhập kho theo đơn vị lẻ (hoặc ngược lại)?",
+        f"Mở hoá đơn mua của mã này: {thua_so_0}{'mua' if not thua_so_0 else 'hay mua'} theo đơn vị lớn mà nhập kho theo đơn vị lẻ (hoặc ngược lại) phải không?",
         money_impact=abs(line.in_value - line.in_qty * o_u),
     )]
 
