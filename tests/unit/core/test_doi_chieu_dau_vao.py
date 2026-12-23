@@ -418,3 +418,45 @@ def test_dong_so_cung_so_cua_hai_nguoi_ban_khong_bi_cong_don():
 def test_ky_viet_bang_chu_hoac_tron_so_va_chu(dong_ky):
     kq = doi_chieu([hd(1, ngay=1), hd(3, ngay=30)], bang(dong(2, ngay=10), ky=dong_ky))
     assert kq["khoang"]["so_sach"] == ["2026-12-01", "2026-12-31"] and so_cua(kq["thieu_trong_so"]) == ["1", "3"]
+
+
+def _khong_so(ct, **kw):
+    return dong("", ct=ct, **kw)
+
+
+def test_so_de_trong_so_hoa_don_nhieu_dong_hang_thi_cong_ca_lan_ghi():
+    b = bang(_khong_so("NK1", gia_tri=400_000, thue=40_000), _khong_so("NK1", gia_tri=600_000, thue=60_000))
+    kq = doi_chieu([hd(1)], b)
+    assert kq["thieu_trong_so"] == [] and so_cua(kq["khong_du_thong_tin"]) == ["1"]
+    assert kq["khong_du_thong_tin"][0]["tong_so"] == 1_100_000 and len(kq["khong_du_thong_tin"][0]["dong_so"]) == 2
+
+
+def test_hai_hoa_don_ghi_chung_mot_chung_tu_thi_moi_dong_van_giai_thich_duoc_mot_hoa_don():
+    b = bang(_khong_so("NK1"), _khong_so("NK1", gia_tri=2_000_000, thue=200_000))
+    kq = doi_chieu([hd(1), hd(2, tong=2_200_000, thue=200_000)], b)
+    assert kq["thieu_trong_so"] == [] and len(kq["khong_du_thong_tin"]) == 2
+
+
+@pytest.mark.parametrize("dao", [False, True])
+def test_ket_qua_khong_phu_thuoc_thu_tu_tep(dao):
+    cac = [hd(1, ngay=5), hd(2, ngay=12)]
+    b = bang(_khong_so("NK1", ngay=None), _khong_so("NK2", ngay=5))
+    kq = doi_chieu(cac[::-1] if dao else cac, b)
+    assert kq["thieu_trong_so"] == []
+    assert {m["so"]: m["chung_tu"] for m in kq["khong_du_thong_tin"]} == {"1": ["NK2"], "2": ["NK1"]}
+
+
+@pytest.mark.parametrize("dao", [False, True])
+def test_doi_cho_de_giai_thich_them_duoc_mot_hoa_don(dao):
+    # Hoá đơn 1 thích NK1 hơn (đúng ngày), nhưng hoá đơn 2 (ký hiệu khác NK2) chỉ dùng được NK1: hoá đơn 1 phải nhường sang NK2.
+    cac = [hd(1, ngay=5), hd(2, ngay=5, ky_hieu="C26TBB")]
+    b = bang(_khong_so("NK1", ky_hieu=""), _khong_so("NK2", ky_hieu="C26TAA", ngay=None))
+    kq = doi_chieu(cac[::-1] if dao else cac, b)
+    assert kq["thieu_trong_so"] == []
+    assert {m["so"]: m["chung_tu"] for m in kq["khong_du_thong_tin"]} == {"1": ["NK2"], "2": ["NK1"]}
+
+
+def test_mot_dong_so_khong_giai_thich_hai_hoa_don():
+    kq = doi_chieu([hd(1), hd(2), hd(3)], bang(_khong_so("NK1")))
+    assert len(kq["thieu_trong_so"]) == 2
+

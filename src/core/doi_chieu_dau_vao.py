@@ -526,9 +526,12 @@ def doi_chieu(hoa_don: list[HoaDonVao], bang: BangMua, tu_ngay: Optional[dt.date
                 return g
         return None
 
-    thieu_truong: dict[str, list[DongMua]] = {}                    # số (hoặc "") -> dòng sổ thiếu mã số thuế, ký hiệu hoặc ngày
+    thieu_truong: dict[str, list[DongMua]] = {}                    # số -> dòng sổ thiếu mã số thuế, ký hiệu hoặc ngày
+    khong_so: dict[str, dict[Optional[dt.date], list[DongMua]]] = {}   # dòng không số: mã số thuế -> ngày -> dòng
     for d in bang.dong:
-        if not (d.so and d.mst and d.ky_hieu and d.ngay):
+        if not d.so:
+            khong_so.setdefault(d.mst, {}).setdefault(d.ngay, []).append(d)
+        elif not (d.mst and d.ky_hieu and d.ngay):
             thieu_truong.setdefault(d.so, []).append(d)
 
     nhom_cua = {d.dong: g for g in nhom.values() for d in g.dong}
@@ -546,18 +549,78 @@ def doi_chieu(hoa_don: list[HoaDonVao], bang: BangMua, tu_ngay: Optional[dt.date
         """
         Các lần ghi trong sổ KHÔNG loại trừ được là hoá đơn này: trường nào hai bên cùng có thì phải trùng, trường sổ để trống thì
         không loại được. Lần ghi trùng tiền đứng trước. Dòng đã nhận cho hoá đơn khác thì không dùng lại.
+
+        So tiền theo CẢ lần ghi (sổ MISA ghi mỗi mặt hàng một dòng); nếu cả lần ghi không trùng thì thử từng dòng, vì sổ không có
+        cột chứng từ thì các dòng gom chung có thể là nhiều hoá đơn.
         """
-        ra: dict[tuple[Any, ...], list[DongMua]] = {}
-        for d in thieu_truong.get(h.so, []) + thieu_truong.get("", []):
+        theo_ngay = khong_so.get(h.mst, {})
+        ngay_nhan = theo_ngay if h.ngay is None else (h.ngay, None)
+        ung_vien = thieu_truong.get(h.so, []) + [d for n in ngay_nhan for d in theo_ngay.get(n, [])]
+        don: dict[tuple[Any, ...], list[DongMua]] = {}
+        for d in ung_vien:
             if d.dong in da_nhan or (d.ky_hieu and h.ky_hieu and d.ky_hieu != h.ky_hieu) or (d.ngay and h.ngay and d.ngay != h.ngay):
                 continue
-            if not d.so:                                           # không có số: đòi đúng người bán và đúng tiền
-                hop = d.mst == h.mst and cung_tien(h, [d])
-            else:
-                hop = _mst_gan(h.mst, d.mst) or cung_tien(h, [d])
-            if hop:
-                ra.setdefault(don_vi(d), []).append(d)
-        return sorted(ra.values(), key=lambda cac: not cung_tien(h, cac))
+            don.setdefault(don_vi(d), []).append(d)
+        ra: list[list[DongMua]] = []
+        for cac in don.values():
+            if cung_tien(h, cac):
+                ra.append(cac)
+                continue
+            if mot := [[d] for d in cac if cung_tien(h, [d])]:
+                ra.extend(mot)
+            elif gan_mst := [d for d in cac if d.so and _mst_gan(h.mst, d.mst)]:     # không có số thì đòi đúng tiền
+                ra.append(gan_mst)
+        return sorted(ra, key=lambda cac: tuple(not x for x in do_khop(h, cac)) + (cac[0].dong,))
+
+    def do_khop(h: HoaDonVao, cac: list[DongMua]) -> tuple[bool, ...]:
+        """Khớp rõ tới đâu, xét lần lượt: tiền, ngày, ký hiệu, mã số thuế, số, tên người bán."""
+        return (cung_tien(h, cac), bool(h.ngay) and all(d.ngay == h.ngay for d in cac), bool(h.ky_hieu) and all(d.ky_hieu == h.ky_hieu for d in cac),
+                all(d.mst == h.mst for d in cac), all(d.so == h.so for d in cac), bool(h.ten) and all(d.ten.lower() == h.ten.lower() for d in cac))
+
+    def ghep(cac_hd: list[HoaDonVao], da_nhan: set[int]) -> dict[int, list[DongMua]]:
+        """
+        Ghép mỗi hoá đơn chưa thấy với TỐI ĐA một lần ghi thiếu thông tin, mỗi dòng sổ chỉ dùng một lần. Cặp khớp rõ nhất ghép trước;
+        hoá đơn còn lại được đổi chỗ (đường tăng) nếu nhờ vậy giải thích được thêm một hoá đơn. Không phụ thuộc thứ tự tệp đưa vào.
+        """
+        ung = {i: tim_thieu_truong(h, da_nhan) for i, h in enumerate(cac_hd)}
+        gan: dict[int, list[DongMua]] = {}
+        chu: dict[int, int] = {}                        # số dòng sổ -> hoá đơn đang giữ
+        for i in sorted((i for i in ung if ung[i]), key=lambda i: (tuple(not x for x in do_khop(cac_hd[i], ung[i][0])), i)):
+            for cac in ung[i]:
+                if not any(d.dong in chu for d in cac):
+                    gan[i] = cac
+                    chu.update((d.dong, i) for d in cac)
+                    break
+        da_tham: set[tuple[int, ...]] = set()           # giữ qua các lần tìm hỏng: cách ghép chưa đổi thì không cần đi lại
+        for goc in [i for i in ung if ung[i] and i not in gan]:
+            truoc: dict[int, tuple[int, list[DongMua]]] = {}
+            hang, k, xong = [goc], 0, False
+            while k < len(hang) and not xong:
+                i, k = hang[k], k + 1
+                for cac in ung[i]:
+                    khoa = tuple(d.dong for d in cac)
+                    if khoa in da_tham:
+                        continue
+                    da_tham.add(khoa)
+                    giu = {chu[d.dong] for d in cac if d.dong in chu}
+                    if not giu:
+                        moi = cac
+                        while True:
+                            for d in gan.get(i, []):
+                                chu.pop(d.dong, None)
+                            gan[i] = moi
+                            chu.update((d.dong, i) for d in moi)
+                            if i == goc:
+                                break
+                            i, moi = truoc[i]
+                        xong = True
+                        break
+                    if len(giu) == 1 and (j := giu.pop()) != goc and j not in truoc:
+                        truoc[j] = (i, cac)
+                        hang.append(j)
+            if xong:
+                da_tham.clear()
+        return gan
 
     # Tệp trùng: cùng một hoá đơn đưa vào hai lần thì chỉ so một lần.
     theo_khoa: dict[tuple[Any, ...], list[HoaDonVao]] = {}
@@ -644,16 +707,21 @@ def doi_chieu(hoa_don: list[HoaDonVao], bang: BangMua, tu_ngay: Optional[dt.date
             lech.append(_muc(h, g, ly_do_lech + ghi_ngay, tong_so))
 
     da_nhan = {d.dong for g in nhom.values() if g.da_dung for d in g.dong}
-    # Hoá đơn có lần ghi trùng tiền được nhận dòng trước.
-    chua_thay.sort(key=lambda x: not any(cung_tien(x[0], cac) for cac in tim_thieu_truong(x[0], da_nhan)))
-    for h, ly_do in chua_thay:                          # lượt 2: trước khi gọi là sót, tìm lý do để không kết luận
+    # Thứ tự cố định theo nội dung hoá đơn: đảo thứ tự tệp đưa vào không được đổi kết quả.
+    chua_thay.sort(key=lambda x: (x[0].ngay or dt.date.max, x[0].mst, x[0].ky_hieu, x[0].so, x[0].tong if x[0].tong is not None else Decimal(0)))
+    gan_dung: dict[int, _Nhom] = {}
+    for i, (h, _) in enumerate(chua_thay):              # lượt 2: trước khi gọi là sót, tìm lý do để không kết luận
         if g := tim_gan(h):
             g.da_dung = True
             da_nhan.update(d.dong for d in g.dong)
+            gan_dung[i] = g
+    con_lai = [i for i in range(len(chua_thay)) if i not in gan_dung]
+    ghep_duoc = {con_lai[k]: cac for k, cac in ghep([chua_thay[i][0] for i in con_lai], da_nhan).items()}   # một hoá đơn, một lần ghi
+    da_nhan.update(d.dong for cac in ghep_duoc.values() for d in cac)
+    for i, (h, ly_do) in enumerate(chua_thay):
+        if g := gan_dung.get(i):
             khong_du.append(_muc(h, g, "Sổ có dòng cùng số và ngày hoá đơn nhưng mã số thuế người bán trống hoặc khác: kiểm tay."))
-        elif cac_lan := tim_thieu_truong(h, da_nhan):
-            dong_nghi = cac_lan[0]                              # một hoá đơn nhận một lần ghi, không cộng các lần ghi khác nhau
-            da_nhan.update(d.dong for d in dong_nghi)
+        elif dong_nghi := ghep_duoc.get(i):
             for d in dong_nghi:
                 if d.dong in nhom_cua:
                     nhom_cua[d.dong].da_dung = True
