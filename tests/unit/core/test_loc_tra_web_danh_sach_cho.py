@@ -193,3 +193,28 @@ def test_cum_ghep_thanh_ten_sau_danh_xung_khong_di(cau):
 def test_so_chung_tu_trong_cau_co_ten_van_ban_van_khong_di():
     ra = loc_truy_van_web("theo thông tư mới thì hoá đơn 4512/2024 bị sai, xử lý thuế thế nào")
     assert "4512" not in ra and "thuế" in ra
+
+
+@pytest.mark.parametrize("cau", [
+    "công ty đóng gói hoa hồng nợ thuế", "khách hàng đóng gói hoa hồng nợ thuế", "công ty đóng gói an toàn nợ thuế bị phạt thế nào",
+])
+def test_dong_goi_khong_lam_ro_ten(cau):
+    ra = loc_truy_van_web(cau)
+    assert "hoa hồng" not in ra and "an toàn" not in ra
+
+
+@pytest.mark.parametrize("cau", [
+    "Nghị Định 123/2020/NĐ-CP quy định gì", "Thông Tư 80/2021/TT-BTC quy định gì", "Hoá Đơn Điện Tử bắt buộc từ khi nào",
+    "Thuế Môn Bài là gì", "Luật Bảo Hiểm Xã Hội có gì mới", "Quyết Định 15/2006/QĐ-BTC quy định gì", "Thuế Thu Nhập Cá Nhân tính thế nào",
+    "Bộ Luật Lao Động quy định nghỉ phép thế nào",
+])
+def test_ten_luat_va_sac_thue_viet_hoa_tung_chu_di_nguyen_van(cau):
+    assert loc_truy_van_web(cau) == cau
+
+
+@pytest.mark.parametrize("cau, ten", [
+    ("anh Quyết Định nợ thuế bị phạt không", "Quyết"), ("Công Văn nợ thuế bị phạt không", "Công Văn"), ("Trung Thành nợ thuế môn bài không", "Trung"),
+    ("cửa hàng Môn Bài nợ thuế thì sao", "Môn"), ("công ty Bảo Hiểm Xã Hội nợ thuế", "Hiểm"),
+])
+def test_ten_rieng_giong_ten_van_ban_van_khong_di(cau, ten):
+    assert ten not in loc_truy_van_web(cau)

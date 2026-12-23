@@ -459,7 +459,7 @@ _CUM_DUNG = tuple(sorted(
         ("thanh", "toán"), ("gia", "đình"), ("trung", "thành"), ("thành", "lập"), ("xử", "lý"), ("liên", "quan"), ("hiệu", "quả"), ("thường", "xuyên"),
         ("đóng", "thuế"), ("đóng", "bảo", "hiểm"), ("đóng", "phí"), ("đóng", "lệ", "phí"), ("đóng", "tiền"), ("đóng", "mã"), ("đóng", "cửa"),
         ("đóng", "bhxh"), ("đóng", "bhyt"), ("đóng", "đủ"), ("đóng", "thiếu"), ("đóng", "chậm"), ("đóng", "trễ"), ("đóng", "muộn"),
-        ("đóng", "thêm"), ("đóng", "các"), ("đóng", "những"), ("đóng", "gì"), ("đóng", "loại"), ("đóng", "mấy"), ("đóng", "bao", "nhiêu"), ("đóng", "gói"),
+        ("đóng", "thêm"), ("đóng", "các"), ("đóng", "những"), ("đóng", "gì"), ("đóng", "loại"), ("đóng", "mấy"), ("đóng", "bao", "nhiêu"),
     ),
     key=len, reverse=True,
 ))
@@ -607,8 +607,19 @@ _TU_GUI_DUOC = frozenset(
     """.split()
 )
 
+# Tên loại văn bản, thủ tục và sắc thuế: hay được viết Hoa Từng Chữ, nên viết hoa vẫn được gửi (review #385). Chỉ liệt kê cả cụm khó làm tên
+# người hay tên cửa hàng; "hoa hồng", "trung thành", "an toàn" cố ý không có ở đây.
+_TEN_VAN_BAN_THUE = tuple(tuple(c.split()) for c in (
+    "nghị định", "thông tư", "nghị quyết", "bộ luật", "tờ khai", "hoá đơn", "hóa đơn", "điện tử", "hoá đơn điện tử", "hóa đơn điện tử",
+    "hoá đơn đỏ", "hóa đơn đỏ", "môn bài", "thu nhập", "thu nhập cá nhân", "thu nhập doanh nghiệp", "cá nhân", "doanh nghiệp",
+    "giá trị gia tăng", "tiêu thụ đặc biệt", "trước bạ", "lệ phí trước bạ", "xuất khẩu", "nhập khẩu", "bảo hiểm xã hội", "bảo hiểm y tế",
+    "bảo hiểm thất nghiệp", "bộ luật lao động", "lao động", "đất đai", "nhà ở", "kế toán", "dân sự", "quản lý thuế", "giao thông đường bộ",
+))
+# "Quyết Định", "Công Văn" có thể là tên người: chỉ giữ khi đứng trước số hiệu.
+_VAN_BAN_CAN_SO = (("quyết", "định"), ("công", "văn"))
+
 _CUM_GUI_DUOC = tuple(sorted(
-    {tuple(c.split()) for c in """
+    set(_TEN_VAN_BAN_THUE) | {tuple(c.split()) for c in """
     giá trị gia tăng; thu nhập; cá nhân; thu nhập cá nhân; doanh nghiệp; kinh doanh; doanh thu; doanh số; lợi nhuận; môn bài
     nhà thầu; tiêu thụ; tiêu thụ đặc biệt; đặc biệt; đầu vào; đầu ra; đầu tư; khấu trừ; khấu hao; quyết toán; tờ khai; mã số; chi phí
     hoa hồng; chiết khấu; khuyến mãi; tài trợ; tài sản; tài khoản; tài chính; tài liệu; kế toán; kiểm toán; kiểm tra; thanh tra
@@ -710,7 +721,9 @@ def _chi_giu_tu_cong_khai(cau: str) -> str:
             viet_hoa = all(t[:1].isupper() and not t.isupper() for t in goc[i : i + dai])
             if dai == 1 and (dau_cau or loi[i] in _TU_LUAT):        # một từ viết hoa đầu câu là chính tả, không phải tên
                 viet_hoa = False
-            giu[i : i + dai] = [not viet_hoa or tuple(loi[i : i + dai]) in _TEN_RIENG_CONG_KHAI] * dai
+            cum = tuple(loi[i : i + dai])
+            truoc_so = cum in _VAN_BAN_CAN_SO and i + dai < len(tho) and (loi[i + dai] == "số" or goc[i + dai][:1].isdigit())
+            giu[i : i + dai] = [not viet_hoa or cum in _TEN_RIENG_CONG_KHAI or cum in _TEN_VAN_BAN_THUE or truoc_so] * dai
             i += dai
             continue
         t = goc[i]
