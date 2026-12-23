@@ -96,8 +96,8 @@ def kb_reranker_max_length() -> int:
     `KB_RERANKER_MAX_LENGTH`: số token tối đa mỗi cặp (câu hỏi, đoạn) đưa vào reranker. 0 hoặc để trống = mặc định của model (8.192): hành vi như cũ.
 
     Đo 24/11/2026 (#214, Thành, Colab L4, CPU): đặt 384 hạ p95 của `search()` từ 12,7 xuống 7,3 giây và 20/20 câu hỏi trả về ĐÚNG tập đoạn như cũ (chỉ 3,4% cặp
-    dài hơn 512 token, nhưng các cặp dài kéo p95 lên). 20 câu trên 6 văn bản luật; recall/MRR chưa đo (#34), nên mặc định vẫn là 0. Giá trị hỏng thì lỗi to,
-    như `FUEL_PRICE_*`: cấu hình tối ưu sai không được chạy lặng lẽ.
+    dài hơn 512 token, nhưng các cặp dài kéo p95 lên). 20 câu trên 6 văn bản luật. Đo 22/12/2026 trên bộ đề 107 câu của #255: Recall và MRR ở 384 không thấp hơn
+    khi không cắt, nên `deploy/.env.example` đặt 384; mặc định trong mã vẫn là 0. Giá trị hỏng thì lỗi to, như `FUEL_PRICE_*`: cấu hình tối ưu sai không được chạy lặng lẽ.
     """
     tho = os.getenv("KB_RERANKER_MAX_LENGTH", "").strip()
     if not tho:
@@ -112,6 +112,36 @@ def kb_reranker_max_length() -> int:
         raise ValueError(
             f"KB_RERANKER_MAX_LENGTH={v} phải là 0 (mặc định của model) hoặc từ {KB_RERANKER_MAX_LENGTH_TOI_THIEU} đến {KB_RERANKER_MAX_LENGTH_TOI_DA}")
     return v
+
+
+KB_RELEVANCE_THRESHOLD_MAC_DINH = 0.15
+
+
+def kb_relevance_threshold() -> float:
+    """
+    `KB_RELEVANCE_THRESHOLD`: điểm tối thiểu (0..1, sigmoid MỘT lần của logit reranker) để một đoạn được đưa vào câu trả lời.
+
+    Mặc định 0,15 chọn theo số đo 22/12/2026 (ViRanker và bge-m3 thật, 22 tài liệu công khai, bộ đề 107 câu của #255): từ chối đúng
+    27/28 câu ngoài kho, từ chối nhầm 2/79 câu có đáp án. Từ 0,1 đến 0,2 kết quả giống hệt nhau. Câu ngoài kho cao thứ nhì được 0,056,
+    câu có đáp án thấp nhất còn giữ được 0,247; 0,5 thì mất thêm hai câu có đáp án để chặn được câu ngoài kho cuối cùng (0,413). 15 câu tự nhiên trong bộ
+    đề đều hỏi MỘT tài liệu, nên đo lại khi có tài liệu của khách (#34).
+
+    Câu gõ hoàn toàn không dấu: 5/15 câu có đáp án được giữ, vì bước tìm ứng viên chỉ lấy được đoạn đúng ở 5 câu (có dấu là 14); ngưỡng
+    không chữa được chỗ đó. Ngoài kho thì từ chối đúng 26/28.
+
+    Giá trị hỏng thì lỗi to (như `KB_RERANKER_MAX_LENGTH`): ngưỡng sai chạy lặng lẽ là kho trả đoạn lạc đề, hoặc không trả gì.
+    """
+    tho = os.getenv("KB_RELEVANCE_THRESHOLD", "").strip()
+    if not tho:
+        return KB_RELEVANCE_THRESHOLD_MAC_DINH
+    try:
+        v = float(tho)
+    except ValueError:
+        raise ValueError(f"KB_RELEVANCE_THRESHOLD={tho!r} không phải số") from None
+    if not (0 < v < 1):      # NaN cũng rơi vào đây
+        raise ValueError(f"KB_RELEVANCE_THRESHOLD={v} phải nằm giữa 0 và 1")
+    return v
+
 
 KB_MAX_CHUNKS_MAC_DINH = 500
 KB_MAX_CHUNKS_TRAN = 20_000

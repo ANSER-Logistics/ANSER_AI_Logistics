@@ -54,7 +54,8 @@ DOC_QUA_FSTRING = {
 
 # Biến do thư viện/hệ điều hành đọc, không phải code mình.
 # `API_HMAC_KEY_*`: `hmac_auth.nap_khoa()` đọc mọi biến có tiền tố đó (một biến một bên gọi), nên regex `getenv("TÊN")` không thấy.
-NGOAI_CODE = {"ENV", "PYTHONPATH", "PYTHONUNBUFFERED", "TZ", "API_HMAC_KEY_BODY", "API_HMAC_KEY_N8N"}
+# `OMP_NUM_THREADS`: OpenMP của torch đọc (#214).
+NGOAI_CODE = {"ENV", "PYTHONPATH", "PYTHONUNBUFFERED", "TZ", "API_HMAC_KEY_BODY", "API_HMAC_KEY_N8N", "OMP_NUM_THREADS"}
 
 
 def _env_cua_brain() -> list[str]:
@@ -452,6 +453,11 @@ DOI_HANH_VI: dict[str, str] = {
         "Trần số đoạn mỗi tài liệu nạp kho tri thức (mặc định 500, #210). Tài liệu "
         "vượt trần bị từ chối. Compose không truyền thì đặt trong deploy/.env không "
         "có tác dụng, container vẫn dùng 500 (Minh soát ra ở PR #322)."
+    ),
+    "KB_RELEVANCE_THRESHOLD": (
+        "Điểm tối thiểu để một đoạn tài liệu được đưa vào câu trả lời (#34). Quyết định "
+        "lúc nào hệ thống nói 'chưa có trong tài liệu'; trước 22/12/2026 compose không "
+        "truyền nên không đổi được khi triển khai."
     ),
     "KB_RERANKER_MAX_LENGTH": (
         "Số token tối đa mỗi cặp (câu hỏi, đoạn) vào reranker (#214). Đổi độ trễ "

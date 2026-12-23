@@ -307,7 +307,7 @@ pygments==2.21.0
     # via rich
 pyngrok==9.1.5
     # via -r requirements.txt
-pypdf==6.21.4
+pypdf==7.4.2
     # via -r requirements.txt
 pypika==0.51.1
     # via chromadb
