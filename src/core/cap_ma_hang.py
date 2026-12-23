@@ -49,7 +49,7 @@ _CON_LAI = 0.5              # mã chưa đếm còn chiếm từ nửa khả nă
 _DEM_QUANH_DU = 10              # đã đếm chừng này mã giống nó mà không mã nào bù được thì thôi đoán
 # Mã âm mà không có anh em nào qua ngưỡng: hạ xuống mức này để vẫn có mã mà đối chiếu ("Lọc nhớt Mazda 3" với "Lọc nhiên liệu Mazda 3").
 _NGUONG_GIONG_YEU = 0.3
-_NANG_BAO_BI = 0.2             # chai với chai dễ nhầm hơn chai với phuy; chỉ để phân hạng, không dùng để loại
+_NANG_BAO_BI = 0.5              # chai với chai dễ nhầm hơn chai với phuy; chỉ để phân hạng, không dùng để loại
 _NANG_BAO_BI_DEM = 0.1         # như trên, khi đã biết mã kia lệch bao nhiêu
 _BAO_BI_XA = 0.3                # hai cỡ chênh nhau quá năm lần
 _GIA_KHAC_HAN = 4.0             # giá một đơn vị chênh quá bốn lần mà không phải cùng thứ hàng: cuộn dây hàn với cái béc hàn, không ai ghi nhầm cho nhau
@@ -63,12 +63,15 @@ _TEN_SO_VOI_PHIEU = 9.0         # tên giống thêm 0,1 đáng giá bằng phi�
 THUONG_TOI_THIEU = 2          # từ chừng này mã khác trong kho lệch cũng cỡ đó thì đó là mức hao hụt của kho này, không phải chuyện của riêng hai mã
 _KHONG_PHIEU = 0.05         # sổ chi tiết đủ phiếu mà tỉ số còn dưới mức này: không phiếu nào ghi cỡ số đó
 _TROI_HAN = 0.25           # mã chưa đếm hợp nhất chiếm từ chừng này khả năng của mọi mã chưa đếm thì đáng hỏi thẳng
+_CHIET, _CHIET_KHONG_NHAP = 0.25, 0.3          # mở bao bì lớn bán lẻ mà quên phiếu; mã nhỏ không nhập về bao giờ thì càng dễ là vậy
 _TINH_CO = 1                  # tính ra dưới chừng này cặp trùng số do tình cờ thì vẫn nêu cặp nhỏ
 _BU_TOI_THIEU = 0.2             # thiếu 100 mà mã kia thừa 3 thì không giải thích được gì cho nhau
 
 _BAO_BI = frozenset(
     "chai can phuy xo thung lon hop goi tui binh bich bao cuon tuyp vi ket loc hu bo cai chiec thanh cay cap doi met kg lit ml gam gr g l bo hang".split())
 _QUY_CACH_RE = re.compile(r"(?<![a-z0-9])(\d+(?:[.,]\d+)?)\s*(lit|l|ml|kg|gam|gr|g)(?![a-z0-9])")
+_HANG_LE_RE = re.compile(r"(?<![a-z0-9.,/x*])(\d+)\s*(met|m|con|cai|chiec|cuon|vien|goi|chai|lon|hop|bo|cay|que|tam|to)(?![a-z0-9])")      # "cuộn 100m", "hộp 100 con", "thùng 72 cuộn"
+_CHU_BAN_LE = frozenset("cat le ban".split())
 _NHIEU_TRONG_MOT_RE = re.compile(r"\d\s*(?:lit|l|ml|kg|gam|gr|g)\s*[/x*]\s*\d|\d\s*[x*]\s*\d+(?:[.,]\d+)?\s*(?:lit|l|ml|kg|gam|gr|g)(?![a-z0-9])")   # "1L/24", "4x5L"
 _SO_HIEU_RE = re.compile(r"\d{3,}")
 _DEM_CHIEC = frozenset("cai chiec bo cay cap doi".split())         # "Vòi rót can 18L" tính theo cái: 18 lít là cỡ can nó lắp vào, không phải lượng hàng
@@ -190,6 +193,28 @@ class DanhMuc:
     def cung_goc(self, a: str, b: str) -> bool:
         """Cùng một thứ hàng, chỉ khác bao bì."""
         return bool(self._ten[a].goc) and sorted(self._ten[a].goc) == sorted(self._ten[b].goc)
+
+    def chiet_duoc(self, lon: str, nho: str) -> float:
+        """
+        Mở MỘT đơn vị của `lon` ra được mấy đơn vị của `nho`: phuy 200 lít ra can 18 lít, cuộn 100 mét cắt bán lẻ từng mét, thùng 72 cuộn. 0 khi không phải
+        cùng một thứ hàng, không đọc được cỡ, hay `lon` không lớn hơn.
+        """
+        (gl, vl, dl), (gn, vn, dn) = self._quy_ra_le(lon), self._quy_ra_le(nho)
+        return vl / vn if gl and gl == gn and vl and vn and dl == dn and vl > vn * 1.5 else 0.0
+
+    def _quy_ra_le(self, ma: str) -> tuple[list[str], Optional[float], str]:
+        """(các từ của tên bỏ bao bì, một đơn vị tính trên sổ là bao nhiêu, đơn vị gốc)."""
+        d, (v, dv) = self.dong[ma], self.mot_don_vi(ma)
+        if v:
+            return sorted(self._ten[ma].goc), v, dv
+        ten, dvt = bo_dau(d.name or ""), bo_dau(d.unit or "").strip(" .")
+        dvt = "m" if dvt == "met" else dvt
+        trong = {(int(n), "m" if x == "met" else x) for n, x in _HANG_LE_RE.findall(ten)}
+        goc = sorted(t for t in _tach(replace(d, name=_HANG_LE_RE.sub(" ", ten))).goc if t not in _CHU_BAN_LE)
+        if len(trong) > 1:
+            return goc, None, ""
+        n, x = next(iter(trong), (1, dvt))
+        return (goc, 1.0, dvt) if x == dvt or not trong else (goc, float(n), x)
 
     def loai_hang(self, ma: str) -> str:
         """Từ đầu tiên của tên ("dầu", "nước", "que"): đủ để không đem giá một ký muối so với giá một ký que hàn."""
@@ -409,9 +434,16 @@ def _ung_vien(dm: DanhMuc, b: InventoryLine, thieu: float, lech: dict[str, float
     ra = []
     khop_so = max((dm.giong(m, b.code) for m, d in lech.items() if m != b.code and m in dm.dong and abs(d) <= _QTY_TOL), default=0.0)
     for a in dm.dong.values():
-        if a.code == b.code or a.closing_qty < thieu - _QTY_TOL:
+        if a.code == b.code:
             continue
         la = lech.get(a.code)
+        if la is None and (ra_may := dm.chiet_duoc(a.code, b.code)) and a.closing_qty * ra_may >= thieu - _QTY_TOL and (a.closing_qty < thieu or dm.bao_bi_gan(a.code, b.code) < _BAO_BI_XA):
+            # Bán lẻ từ bao bì lớn mà quên phiếu chuyển thì sổ của bao bì nhỏ âm. Mã nhỏ không nhập về bao giờ thì gần như chắc nó được chiết, cắt từ mã lớn ra.
+            diem = 1 + _CHIET + (_CHIET_KHONG_NHAP if b.in_qty <= _QTY_TOL else 0.0) + 0.02 * math.log10(ra_may)
+            ra.append((1.0, CapMa(a.code, b.code, thieu, diem, doi_bao_bi=True, toi_thieu=toi_thieu, ly_do=("cùng một thứ hàng, bao bì này mở ra được mã kia",))))
+            continue
+        if a.closing_qty < thieu - _QTY_TOL:
+            continue
         if la is not None and la > -thieu + _QTY_TOL:
             continue            # đã đếm, và số thiếu không đủ bù
         giong = dm.giong(a.code, b.code)
@@ -438,10 +470,13 @@ def _chia_ung_vien(dm: DanhMuc, ung_vien: dict[str, list[CapMa]]) -> dict[str, l
     while cho:
         ma = max(cho, key=lambda m: (_cach_biet(cho[m]), m))
         ds = cho.pop(ma)
-        du = [c for c in ds if con[c.so_ghi_thua] >= c.so_luong - _QTY_TOL]
+        def can(c: CapMa) -> float:
+            return c.so_luong / (dm.chiet_duoc(c.so_ghi_thua, c.so_ghi_thieu) or 1.0) if c.doi_bao_bi else c.so_luong
+
+        du = [c for c in ds if con[c.so_ghi_thua] >= can(c) - _QTY_TOL]
         ra[ma] = du + [c for c in ds if c not in du]
         if du:
-            con[du[0].so_ghi_thua] -= du[0].so_luong
+            con[du[0].so_ghi_thua] -= can(du[0])
     return {ma: ra[ma] for ma in ung_vien}
 
 

@@ -241,6 +241,18 @@ def _viec_ton_am(b: InventoryLine, ung_vien: list[CapMa], dong: dict[str, Invent
     a = dong[ung_vien[0].so_ghi_thua]
     so_lieu.append("Mã dễ nhầm với nó mà sổ còn đủ hàng: " + "; ".join(f"{_ten(dong[c.so_ghi_thua])} còn {_sl(dong[c.so_ghi_thua].closing_qty, dong[c.so_ghi_thua].unit)}" for c in ung_vien) + ".")
     ten_uv = " hay ".join(_ten(dong[c.so_ghi_thua]) for c in ung_vien)
+    if ung_vien[0].doi_bao_bi:
+        lon = [dong[c.so_ghi_thua] for c in ung_vien if c.doi_bao_bi]
+        ten_lon = " hay ".join(_ten(d) for d in lon)
+        khac = [dong[c.so_ghi_thua] for c in ung_vien if not c.doi_bao_bi]
+        so_lieu[-1] = (f"Cùng thứ hàng, bao bì lớn hơn mà sổ còn: {'; '.join(f'{_ten(d)} còn {_sl(d.closing_qty, d.unit)}' for d in lon)}."
+                       + (f" Mã dễ nhầm mà sổ còn đủ hàng: {'; '.join(f'{_ten(d)} còn {_sl(d.closing_qty, d.unit)}' for d in khac)}." if khac else ""))
+        return _viec("doi_bao_bi", SO_CAN_SUA, "cao", f"Sổ ghi {b.name or b.code} âm {am}, có thể đã mở {a.name or a.code} ra bán lẻ mà chưa lập phiếu", so_lieu=so_lieu,
+                     ma=[b.code, *(c.so_ghi_thua for c in ung_vien)], cap_ma=[c.ra_dict() for c in ung_vien], tien=tien, tien_la=tien_la, hoi_ai=KHO_TRUOC,
+                     hoi_kho=f"Sổ ghi {_ten(b)} đã xuất quá số đang có. Trong kỳ kho có mở {ten_lon} để chiết, cắt hay bán lẻ thành mã này không? Nếu có thì mở mấy cái?",
+                     cau_hoi=f"Sổ đang ghi {_ten(b)} âm {am}. Anh/chị xem giúp đã có phiếu xuất {ten_lon} và nhập {_ten(b)} cho những lần kho mở bao bì lớn bán lẻ chưa? "
+                             f"Nếu không phải thì có phiếu nào ghi nhầm sang mã này, hay phiếu nhập nào chưa vào sổ?{tim} Thiếu chứng từ nào thì báo công ty tìm.",
+                     nguyen_nhan=["Mở bao bì lớn chiết, cắt ra bán lẻ mà chưa lập phiếu xuất và phiếu nhập", f"Phiếu xuất ghi nhầm mã với {' hoặc '.join(_goi(dong[c.so_ghi_thua]) for c in ung_vien)}", *chung])
     hoi_kho = hoi_kho or f"Sổ ghi {_ten(b)} đã xuất quá số đang có. Trong kỳ có lần nào đơn ghi mã này mà giao {ten_uv} không, hay có hàng mã này về mà chưa đưa phiếu giao hàng cho kế toán không?"
     return _viec("nham_ma", SO_CAN_SUA, "cao", f"Sổ ghi {b.name or b.code} âm {am}, có thể lẫn mã với {a.name or a.code}", so_lieu=so_lieu,
                  ma=[b.code, *(c.so_ghi_thua for c in ung_vien)], cap_ma=[c.ra_dict() for c in ung_vien], tien=tien, tien_la=tien_la, hoi_ai=KHO_TRUOC, hoi_kho=hoi_kho,

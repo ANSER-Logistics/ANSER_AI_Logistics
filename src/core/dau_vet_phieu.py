@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 _TOL = 0.01
 _NEN = 0.02                 # nhầm nhiều lần nhỏ, hoặc sổ thiếu phiếu: không thấy phiếu khớp vẫn còn chừng này khả năng
-_HAI_PHIEU = 0.15           # hai phiếu cùng khách cộng lại mới đúng số lệch: có thể, nhưng hiếm hơn một phiếu
+_HAI_PHIEU = 0.5            # hai phiếu cùng khách cộng lại mới đúng số lệch: có thể, nhưng hiếm hơn một phiếu; khách mua nhiều lần thì đôi nào cũng dễ trùng số hơn
 _MUC_TIN = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 256.0, 1e6)     # khách (hoặc mã) phải có chừng này phiếu thì mới tin thói quen riêng; mức nào do CHÍNH SỔ ĐÓ quyết
 _TRAN_THOI_QUEN = 60.0       # khách quen tới mấy cũng có lúc mua thứ khác: một phiếu lạ không được đè hết phần tên hàng
 _DO_TAN_GIA = 0.05          # giá nhập của một mã trôi chừng này giữa các lần; có đủ phiếu thì đo từ chính sổ đó
@@ -136,11 +136,12 @@ class DauVet:
             return (self._sl_ma[ma, round(sl, 2)] - bot + self._quen_sl * self._nen_sl(sl, 1)) / (self._ma[ma] - bot + self._quen_sl)
         return quen(a, 0) / quen(b, 1)
 
-    def _xuat_nham(self, p: "Phieu", a: str, b: str, *, biet_so: bool = True) -> float:
-        """`biet_so` = False: chỉ biết lệch ÍT NHẤT chừng này nên phiếu nào của `b` cũng có thể là phiếu sai. Thói quen khách khi đó là trung bình của nhiều phiếu không liên quan, nên bỏ, chỉ còn ngày tháng."""
+    def _xuat_nham(self, p: "Phieu", a: str, b: str, *, biet_so: bool = True, cung: int = 1) -> float:
+        """`biet_so` = False: chỉ biết lệch ÍT NHẤT chừng này nên phiếu nào của `b` cũng có thể là phiếu sai. Thói quen khách khi đó là trung bình của nhiều phiếu không liên quan, nên bỏ, chỉ còn ngày tháng.
+        `cung` = số phiếu của khách này đang bị nghi là sai, tính cả phiếu này: phiếu đang nghi không được làm chứng rằng khách quen lấy `b`."""
         if not biet_so:
             return self._hop_ngay(p, a, b)
-        return min(self._hay_lay(p.doi_tuong, a, 0) / self._hay_lay(p.doi_tuong, b, 1) * self._hop_so_luong(a, b, p.xuat), _TRAN_THOI_QUEN) * self._hop_ngay(p, a, b)
+        return min(self._hay_lay(p.doi_tuong, a, 0) / self._hay_lay(p.doi_tuong, b, cung) * self._hop_so_luong(a, b, p.xuat), _TRAN_THOI_QUEN) * self._hop_ngay(p, a, b)
 
     def _hay_ban(self, p: "Phieu", ma: str, bot: int) -> float:
         """Nhà cung cấp của phiếu này trước giờ có bán mã `ma` không."""
@@ -175,8 +176,8 @@ class DauVet:
                 if p.doi_tuong and p.xuat < sl:
                     theo[p.doi_tuong].append(p)
             for ds in theo.values():
-                for i, p in enumerate(ds):
-                    diem += _HAI_PHIEU * max(((self._xuat_nham(p, a, b) * self._xuat_nham(k, a, b)) ** 0.5 for k in ds[i + 1:] if abs(p.xuat + k.xuat - sl) <= _TOL), default=0.0)
+                doi = [(p, k) for i, p in enumerate(ds) for k in ds[i + 1:] if abs(p.xuat + k.xuat - sl) <= _TOL]
+                diem += _HAI_PHIEU / len(ds) * sum((self._xuat_nham(p, a, b, cung=2) * self._xuat_nham(k, a, b, cung=2)) ** 0.5 for p, k in doi)
         return diem
 
 

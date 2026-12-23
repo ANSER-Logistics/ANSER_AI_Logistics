@@ -144,3 +144,43 @@ def test_dem_het_tru_mot_ma_thi_hoi_dung_ma_do_du_khac_gia():
     viec = lap_viec(lines, [], KiemKe(so_dem={m: 100.0 + (60 if m == "MO2" else 0) for m in ten if m != "MO1"})).viec
     v = next(v for v in viec if v["cap_ma"])
     assert (v["cap_ma"][0]["so_ghi_thua"], v["cap_ma"][0]["so_ghi_thieu"]) == ("MO1", "MO2") and v["chac_chan"] != KHOP
+
+
+def _dong(ma, ten, dvt, dau, nhap, xuat, gia):
+    cuoi = dau + nhap - xuat
+    return InventoryLine(ma, ten, dvt, dau, dau * gia, nhap, nhap * gia, xuat, xuat * gia, cuoi, cuoi * gia)
+
+
+def _kho_day():
+    return [_dong("CV4C", "Dây điện đơn CV 4mm2 cuộn 100m", "Cuộn", 4, 0, 1, 900_000), _dong("CV4M", "Dây điện đơn CV 4mm2 cắt lẻ", "Mét", 0, 0, 180, 9_500),
+            _dong("CV6M", "Dây điện đơn CV 6mm2 cắt lẻ", "Mét", 500, 0, 40, 14_000), _dong("DK18", "Dầu bánh răng EP150 can 18L", "Can", 2, 0, 13, 1_100_000),
+            _dong("DKP", "Dầu bánh răng EP150 phuy 200L", "Phuy", 3, 0, 1, 11_000_000), _dong("DT18", "Dầu thuỷ lực 46 can 18L", "Can", 40, 0, 10, 1_000_000)]
+
+
+def test_so_am_vi_cat_le_hay_chiet_ma_quen_phieu():
+    lines = _kho_day()
+    dm = DanhMuc.tu(lines)
+    assert (dm.chiet_duoc("CV4C", "CV4M"), dm.chiet_duoc("CV4M", "CV4C"), dm.chiet_duoc("CV4C", "CV6M")) == (100, 0, 0)
+    viec = {v["ma"][0]: v for v in lap_viec(lines, []).viec if v["cap_ma"]}
+    for nho, lon in (("CV4M", "CV4C"), ("DK18", "DKP")):
+        v = viec[nho]
+        assert v["loai"] == "doi_bao_bi" and v["chac_chan"] != KHOP
+        assert (v["cap_ma"][0]["so_ghi_thua"], v["cap_ma"][0]["so_ghi_thieu"]) == (lon, nho)
+        assert "chưa lập phiếu" in v["tieu_de"] and "nhập" in v["cau_hoi"]
+
+
+def test_bao_bi_lon_khong_du_hang_thi_khong_bao_la_chiet():
+    lines = _kho_day()
+    lines[0] = _dong("CV4C", "Dây điện đơn CV 4mm2 cuộn 100m", "Cuộn", 2, 0, 1, 900_000)           # còn 1 cuộn = 100 m, sổ âm 180 m
+    v = next(v for v in lap_viec(lines, []).viec if v["ma"][0] == "CV4M")
+    assert "CV4C" not in [c["so_ghi_thua"] for c in v["cap_ma"] or []]
+
+
+def test_mot_khach_bi_ghi_nham_hai_phieu_thi_hai_phieu_do_khong_tu_lam_chung():
+    """An lúc nào cũng lấy BL3; sổ ghi BL0 cho An hai lần, 12 và 8. Hai phiếu sai không được làm An thành khách quen của BL0."""
+    phieu = [*[("BL3", 0, q, "An", 0) for q in (12, 8, 12, 8, 12)], ("BL0", 0, 12, "An", 0), ("BL0", 0, 8, "An", 0),
+             *[("BL0", 0, 5, "Bình", 0) for _ in range(5)], *[(m, 0, 7, "Chi", 0) for m in TEN if m not in ("BL0", "BL3")]]
+    lines, so = _kho(phieu, TEN)
+    dv = dau_vet_phieu(so, lines)
+    assert dv.ti_so("BL3", "BL0", 20) > 5 * dv.ti_so("BL5", "BL0", 20)
+    assert anh_em_theo_lech(DanhMuc.tu(lines, dv), "BL0", 20.0, 3)[0] == "BL3"
