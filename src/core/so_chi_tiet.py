@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Any, Iterable, Optional
 
+from src.core.dau_vet_phieu import DauVet
 from src.core.doc_xlsx import doc_dong_xlsx_bytes
 from src.core.inventory import InventoryLine
 from src.core.inventory_import import _DONG_CONG_RE, parse_vn_number
@@ -157,6 +158,11 @@ def phieu_nhap_theo_ma(so: SoChiTiet, lines: Iterable[InventoryLine]) -> dict[st
         if p.ma in khop and p.nhap > _TOL and p.tien_nhap:
             ra[p.ma].append((p.nhap, p.tien_nhap))
     return {d.code: ra[khoa_ma(d.code)] for d in ds if khoa_ma(d.code) in ra}
+
+
+def dau_vet_phieu(so: SoChiTiet, lines: Iterable[InventoryLine]) -> DauVet:
+    ds = list(lines)
+    return DauVet(so.phieu, ds, khop_bang_tong(so.phieu, ds))
 
 
 def _so(x: float) -> str:
@@ -300,4 +306,4 @@ def gan_phieu(viec: list[dict[str, Any]], so: SoChiTiet, lines: list[InventoryLi
     return sorted(dong[m].code for m in co if m in dong and m not in khop)
 
 
-__all__ = ["DotAm", "Phieu", "SoChiTiet", "am_giua_ky", "dot_am", "gan_phieu", "khop_bang_tong", "load_so_chi_tiet_xlsx_bytes", "parse_so_chi_tiet", "phieu_nhap_theo_ma"]
+__all__ = ["DotAm", "Phieu", "SoChiTiet", "am_giua_ky", "dau_vet_phieu", "dot_am", "gan_phieu", "khop_bang_tong", "load_so_chi_tiet_xlsx_bytes", "parse_so_chi_tiet", "phieu_nhap_theo_ma"]

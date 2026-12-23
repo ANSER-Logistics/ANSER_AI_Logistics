@@ -31,7 +31,7 @@ from src.core.findings import MUC_DO
 from src.core.inventory_import import ParseResult
 from src.core.kiem_ke import KiemKe, ke_ma, khoa_ma, phieu_dem_xlsx, so_voi_so_sach
 from src.core.partner_import import KhoanNo, Partner
-from src.core.so_chi_tiet import SoChiTiet, am_giua_ky, gan_phieu, phieu_nhap_theo_ma
+from src.core.so_chi_tiet import SoChiTiet, am_giua_ky, dau_vet_phieu, gan_phieu, phieu_nhap_theo_ma
 from src.core.viec_can_hoi import (
     TIN,
     TOI_DA_MA_DEM,
@@ -277,7 +277,8 @@ def lap_bao_cao(
         chua_kiem += [f"Kho thứ hai: {g}" for g in (*kho_khac[1].warnings, *lech_kia.ghi_chu)]
         chua_kiem.append("Kho thứ hai chỉ dùng để tìm hàng chuyển kho quên ghi phiếu. Muốn soát sổ của kho đó thì lập một báo cáo riêng.")
     kv = lap_viec(ton_kho.lines if co_kho and ton_kho else [], tat_ca, kiem_ke if co_kho else None, ngay_cuoi, ma_chon, kia, so_ma_dem, dem_ky_truoc,
-                  phieu_nhap_theo_ma(so_chi_tiet, ton_kho.lines) if so_chi_tiet is not None and co_kho and ton_kho is not None else None)
+                  phieu_nhap_theo_ma(so_chi_tiet, ton_kho.lines) if so_chi_tiet is not None and co_kho and ton_kho is not None else None,
+                  dau_vet_phieu(so_chi_tiet, ton_kho.lines) if so_chi_tiet is not None and co_kho and ton_kho is not None else None)
     if so_chi_tiet is not None and co_kho and ton_kho is not None:
         chua_kiem += [f"Sổ chi tiết: {w}" for w in so_chi_tiet.warnings]
         if (thieu_so := sum(1 for d in ton_kho.lines if d.in_qty or d.out_qty) - len({p.ma for p in so_chi_tiet.phieu} & {khoa_ma(d.code) for d in ton_kho.lines})) > 0:

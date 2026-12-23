@@ -30,12 +30,15 @@ from src.core.cap_ma_hang import (
     CapMa,
     DanhMuc,
     anh_em,
+    anh_em_theo_lech,
     cap_mot_ben,
+    cap_mot_ben_thieu,
     cap_tu_so_dem,
     cap_tu_ton_am,
     cung_ho,
     lech_vat,
 )
+from src.core.dau_vet_phieu import DauVet
 from src.core.findings import MUC_DO
 from src.core.inventory import InventoryLine, _don_gia_quy_doi, _gia_nhap_phi_ly
 from src.core.kiem_ke import KiemKe, LechKho, khoa_ma, so_voi_so_sach
@@ -398,6 +401,18 @@ def _viec_thua_chua_doi(b: InventoryLine, ung_vien: list[CapMa], dong: dict[str,
     return viec
 
 
+def _viec_thieu_chua_doi(a: InventoryLine, ung_vien: list[CapMa], dong: dict[str, InventoryLine], thieu: float) -> dict[str, Any]:
+    """Đếm thiếu nhiều mà mã anh em CHƯA đếm: đếm nốt mã kia rồi mới nghĩ tới mất hàng."""
+    kia = [dong[c.so_ghi_thieu] for c in ung_vien]
+    ten_uv = " hay ".join(_ten(d) for d in kia)
+    return _viec("nham_ma", SO_CAN_SUA, "trung bình", f"Kho thiếu {_sl(thieu, a.unit)} {a.name or a.code}, có thể lẫn mã với {kia[0].name or kia[0].code}",
+                 so_lieu=[f"{_ten(a)}: sổ ghi {_luong(a.closing_qty)}, đếm được {_luong(a.closing_qty - thieu)}, thiếu {_sl(thieu, a.unit)}.",
+                          "Mã dễ nhầm với nó mà chưa đếm: " + "; ".join(f"{_ten(d)}, sổ còn {_sl(d.closing_qty, d.unit)}" for d in kia) + "."],
+                 ma=[a.code, *(d.code for d in kia)], cap_ma=[c.ra_dict() for c in ung_vien], tien=_tien_hang([(a, -thieu)]), tien_la="giá vốn của số hàng lệch, chưa chắc là tiền mất", hoi_ai=THU_KHO,
+                 cau_hoi=f"Đếm thêm giúp {ten_uv}. Nếu mã nào thừa khoảng {_sl(thieu, a.unit)} so với sổ thì nhiều khả năng có phiếu ghi nhầm giữa mã đó và {_ten(a)}; khớp cả thì tìm tiếp theo hướng thiếu hàng.",
+                 nguyen_nhan=[f"Phiếu ghi nhầm giữa {_goi(a)} và {' hoặc '.join(_goi(d) for d in kia)}", "Hàng đã giao mà chưa lập phiếu xuất", "Đếm sót, hàng để chỗ khác", "Mất hoặc hỏng hàng"])
+
+
 def _viec_lech_kho(con: dict[str, float], lech: dict[str, float], lk: LechKho, dong: dict[str, InventoryLine], gia_tri_ton: float) -> list[dict[str, Any]]:
     """
     Phần lệch không ghép được với mã nào: hàng thiếu, hàng thừa, và hàng thừa một hai đơn vị (đếm lại đã, chưa hỏi kế toán). Không bỏ im phần nào.
@@ -715,12 +730,13 @@ def _he_qua_don_gia(viec: list[dict[str, Any]], findings: list[dict[str, Any]], 
 
 def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke: Optional[KiemKe] = None, cuoi_ky: Optional[dt.date] = None,
              ma_chon: Iterable[str] = (), kho_khac: Optional[KhoKhac] = None, so_ma_dem: int = TOI_DA_MA_DEM,
-             dem_ky_truoc: Iterable[str] = (), phieu_nhap: Optional[Mapping[str, list[tuple[float, float]]]] = None) -> KetQuaViec:
+             dem_ky_truoc: Iterable[str] = (), phieu_nhap: Optional[Mapping[str, list[tuple[float, float]]]] = None,
+             dau_vet: Optional[DauVet] = None) -> KetQuaViec:
     """
     `findings` là phát hiện của MỌI phép soát đã chạy; `lines` rỗng khi không có bảng kho. Phát hiện `negative_stock` được dựng lại ở đây cùng cặp mã nghi nhầm.
     """
     ra = KetQuaViec()
-    dm = DanhMuc.tu(lines)
+    dm = DanhMuc.tu(lines, dau_vet)
     dong = {d.code: d for d in lines}
     tien_am = {f["code"]: f["money_impact"] for f in findings if f["kind"] == "negative_stock"}
     da_co: set[str] = set()
@@ -766,6 +782,8 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
     else:
         con = {}
 
+    chon, ra.ma_chon_la = _khop_ma_chon(ma_chon, dm)
+    chua_doi = {m for m in con if m in lech and (m in chon or not lech_vat(dong[m], lech[m]))}        # lệch thật mà chưa mã đã đếm nào giải thích được
     ung_vien = cap_tu_ton_am(lines, lech, dm)
     for d in lines:
         if d.closing_qty < -_QTY_TOL and d.code not in da_co:
@@ -776,6 +794,10 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
         mot_ben = cap_mot_ben(dm, {m: d for m, d in con.items() if d > _QTY_TOL}, lech)
         for m in sorted(mot_ben, key=lambda m: (-con[m] * (gia_von(dong[m]) or 0), m))[:TOI_DA_THUA_CHUA_DOI]:
             ra.viec.append(_viec_thua_chua_doi(dong[m], mot_ben[m], dong, con.pop(m)))
+            da_co.add(m)
+        ben_thieu = cap_mot_ben_thieu(dm, {m: -d for m, d in con.items() if d < -_QTY_TOL and m in dong and m not in da_co}, lech)
+        for m in sorted(ben_thieu, key=lambda m: (con[m] * (gia_von(dong[m]) or 0), m))[:TOI_DA_THUA_CHUA_DOI]:
+            ra.viec.append(_viec_thieu_chua_doi(dong[m], ben_thieu[m], dong, -con.pop(m)))
             da_co.add(m)
         ton = sum(d.closing_value for d in lines if d.closing_value is not None and d.closing_value > 0)
         ra.viec += _viec_lech_kho(con, lech, ra.lech, dong, ton)
@@ -798,8 +820,8 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
                     v["cau_hoi"] += them
                     v["hoi_kho"] = v["hoi_kho"] and v["hoi_kho"] + them
     ra.viec.sort(key=_thu_tu)
-    chon, ra.ma_chon_la = _khop_ma_chon(ma_chon, dm)
-    ra.can_dem = _chon_ma_dem(lines, dm, ra.viec, set(kiem_ke.so_dem) if kiem_ke else set(), chon, so_ma_dem, {khoa_ma(m) for m in dem_ky_truoc})
+    ra.can_dem = _chon_ma_dem(lines, dm, ra.viec, set(kiem_ke.so_dem) if kiem_ke else set(), chon, so_ma_dem, {khoa_ma(m) for m in dem_ky_truoc},
+                               {m: lech[m] for m in sorted(chua_doi, key=lambda m: (m not in chon, -abs(lech[m]) * (gia_von(dong[m]) or 0), m))})
     return ra
 
 
@@ -848,7 +870,7 @@ def _khop_ma_chon(ma_chon: Iterable[str], dm: DanhMuc) -> tuple[list[str], list[
 
 
 def _chon_ma_dem(lines: list[InventoryLine], dm: DanhMuc, viec: list[dict[str, Any]], da_dem: set[str], ma_chon: Iterable[str] = (), toi_da: int = TOI_DA_MA_DEM,
-                ky_truoc: Iterable[str] = ()) -> list[dict[str, str]]:
+                ky_truoc: Iterable[str] = (), chua_doi: Optional[Mapping[str, float]] = None) -> list[dict[str, str]]:
     """
     Các mã đáng đi đếm nhất, mặc định mười: đếm cả kho thì chỉ cuối năm mới ai làm. Phiếu càng ngắn càng dễ sót: một cặp mã nhầm mà cả hai còn hàng thì
     bảng nhập xuất tồn không để lại dấu gì, máy chỉ đoán cặp nào dễ nhầm.
@@ -864,9 +886,12 @@ def _chon_ma_dem(lines: list[InventoryLine], dm: DanhMuc, viec: list[dict[str, A
         if ma in dm.dong and ma not in da_dem and ma not in chon and len(chon) < toi_da:
             chon[ma] = vi_sao
 
-    ma_chon = list(ma_chon)
+    ma_chon, chua_doi = [m for m in ma_chon if m not in (chua_doi or {})], chua_doi or {}
     # Chỉ chọn một hai mã thì dành gần hết phiếu cho các mã dễ nhầm với chúng: khách đang hỏi đúng chuyện đó, không hỏi cả kho.
-    so_anh_em = max(2, min(_ANH_EM_TOI_DA, toi_da // max(len(ma_chon), 1) - 1))
+    so_anh_em = max(2, min(_ANH_EM_TOI_DA, toi_da // max(len(ma_chon) + len(chua_doi), 1) - 1))
+    for m, x in chua_doi.items():           # đã đếm, lệch bao nhiêu đã rõ, còn thiếu mã bên kia
+        for k in anh_em_theo_lech(dm, m, x, so_anh_em + 1):
+            them(k, f"có thể lẫn với {dm.dong[m].name or m}, mã đang {'thừa' if x > 0 else 'thiếu'} {_luong(abs(x))}")
     for m in ma_chon:
         them(m, "anh/chị chọn")
     for m in ma_chon:
