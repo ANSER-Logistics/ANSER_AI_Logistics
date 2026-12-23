@@ -42,7 +42,7 @@ openai>=2.54,<3                 # 2.54.0
 pillow>=13,<14
 protobuf<7
 pyngrok
-pypdf>=6.21.4,<7
+pypdf>=7.4.2,<8
 psycopg2-binary<3
 python-docx<2
 python-multipart>=0.0.31,<0.1
