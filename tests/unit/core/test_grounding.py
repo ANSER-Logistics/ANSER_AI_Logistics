@@ -552,3 +552,43 @@ def test_loi_nhuan_dung_dau_thi_khong_bi_chan_oan(cau):
 
 def test_loi_nhuan_khong_chan_khi_context_khong_co_so_am():
     assert dau_lai_lo_ok("Lợi nhuận ròng 5.000.000 đồng.", '{"net_profit": 5000000}')[0] is True
+
+
+# ---------------------------------------------------------------------------
+# Số tiền người dùng tự nêu: chỉ giá trị đơn hàng được nhắc lại (Thành, PR #393)
+# ---------------------------------------------------------------------------
+
+_TAI_LIEU_SHIP = "Phí ship nội thành là 35.000 đồng. Miễn phí ship cho đơn từ 500.000 đồng."
+
+
+@pytest.mark.parametrize("cau_hoi", [
+    "đơn 2.500.000 đồng có được miễn phí ship không",
+    "don 2.500.000 co duoc mien phi ship khong",
+    "phí ship cho đơn 2.500.000 là bao nhiêu",
+    "đơn hàng trị giá 2,5 triệu thì phí ship bao nhiêu",
+    "mua hết 2.500.000 thì có được freeship không",
+    "đơn hai triệu rưỡi có được miễn phí ship không",
+])
+def test_gia_tri_don_trong_cau_hoi_duoc_nhac_lai(cau_hoi):
+    assert guard_answer("Có. Đơn 2.500.000 đồng được miễn phí ship.", _TAI_LIEU_SHIP, cau_hoi=cau_hoi).ok
+
+
+@pytest.mark.parametrize("cau_hoi", [
+    "phí ship bên mình 30.000 đồng đúng không",
+    "phí ship bên mình là 30.000 đồng hay 50.000 đồng",
+    "sao phí ship bên mình lại là 30.000 đồng",
+    "phí ship mỗi đơn 30.000 đồng à",
+    "phí ship bên mình một đơn 30.000 phải không",
+    "phi ship cho moi don 30.000 dung khong",
+    "tiền ship đơn 30.000 đúng không",
+    "đơn từ 30.000 được miễn phí ship đúng không",
+])
+def test_muc_phi_trong_cau_hoi_khong_duoc_nhac_lai_nhu_that(cau_hoi):
+    ket_qua = guard_answer("Phí ship là 30.000 đồng, miễn phí cho đơn từ 500.000 đồng.", _TAI_LIEU_SHIP, cau_hoi=cau_hoi)
+    assert not ket_qua.ok and ket_qua.offending == "30000"
+
+
+def test_gia_tri_don_khong_noi_chot_dau_lai_lo():
+    """Con số của người hỏi chỉ nới phép kiểm số bịa; tài liệu ghi lỗ thì vẫn không được nói thành lãi."""
+    ket_qua = guard_answer("Đơn này lãi 5.000.000 đồng.", '{"net_profit": -5000000}', cau_hoi="đơn 5.000.000 đồng này lãi hay lỗ")
+    assert ket_qua.reason == "ngược dấu"
