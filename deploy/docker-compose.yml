@@ -208,10 +208,19 @@ services:
       VLLM_API_KEY: ${VLLM_API_KEY:-}
       # HMAC từng yêu cầu (A6, src/api/hmac_auth.py). off = như cũ; log = vẫn bắt token cũ, chỉ ghi nhận chữ ký; enforce = bắt
       # buộc chữ ký, token cũ hết là đường vào. Khoá mỗi bên gọi một biến API_HMAC_KEY_<ID> (key id = <id> chữ thường, "_" thành
-      # "-"), từ 32 ký tự; xoay khoá bằng cách đặt thêm API_HMAC_KEY_BODY_2. RỖNG = tắt khoá đó. Khoá là BÍ MẬT: chỉ trong .env.
+      # "-"), từ 32 ký tự; xoay khoá bằng cách đặt thêm API_HMAC_KEY_BODY_2 (và API_HMAC_TENANTS_BODY_2). RỖNG = tắt khoá đó. Khoá là
+      # BÍ MẬT: chỉ trong .env. Compose chỉ chuyển đúng các tên dưới đây, nên thêm một bên gọi mới thì phải thêm dòng ở đây (#394).
+      # API_HMAC_TENANTS_<ID>: mã khách khoá đó được làm việc (cách nhau bằng dấu phẩy, `*` = mọi khách). `enforce` bắt buộc mỗi khoá có
+      # một biến (#367); RỖNG mặc định, không tự coi là `*`.
       API_HMAC_MODE: ${API_HMAC_MODE:-off}
       API_HMAC_KEY_BODY: ${API_HMAC_KEY_BODY:-}
       API_HMAC_KEY_N8N: ${API_HMAC_KEY_N8N:-}
+      API_HMAC_KEY_BODY_2: ${API_HMAC_KEY_BODY_2:-}
+      API_HMAC_KEY_N8N_2: ${API_HMAC_KEY_N8N_2:-}
+      API_HMAC_TENANTS_BODY: ${API_HMAC_TENANTS_BODY:-}
+      API_HMAC_TENANTS_N8N: ${API_HMAC_TENANTS_N8N:-}
+      API_HMAC_TENANTS_BODY_2: ${API_HMAC_TENANTS_BODY_2:-}
+      API_HMAC_TENANTS_N8N_2: ${API_HMAC_TENANTS_N8N_2:-}
       # Thăm dò chủ động model (A21, src/core/llm_suc_khoe.py): một lượt sinh MỘT token mỗi N giây; mất kết nối thì /chat trả 503 llm_unavailable
       # và /tools/* vẫn chạy. RỖNG = mặc định 60; 0 = tắt. Giá trị hỏng thì dịch vụ không khởi động.
       LLM_PROBE_INTERVAL_S: ${LLM_PROBE_INTERVAL_S:-}
