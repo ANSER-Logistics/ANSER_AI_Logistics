@@ -374,6 +374,14 @@ def test_het_han_tra_loi_ngay_lap_trong_han_thi_hoi_muc_roi_tinh_duoc(tra_loi):
     assert (hoi, ly_do) == (None, "ok") and args["invoice_date"] == "2026-12-01" and args["items"][0]["is_reduced_vat"] is True
 
 
+def test_het_han_tra_loi_co_nen_va_theo_ke_toan():
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, "Lập ngày 01/12/2026 nên tính 8%")
+    assert (hoi, ly_do) == (None, "ok") and args["invoice_date"] == "2026-12-01" and args["items"][0]["is_reduced_vat"] is True
+
+    _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, "Mức 10% theo kế toán")
+    assert (hoi, ly_do) == (None, "ok") and args["items"][0]["is_reduced_vat"] is False
+
+
 def test_het_han_tra_loi_ca_ngay_lan_muc():
     _, args, hoi, ly_do = _hai_luot(CAU_HET_HAN, "hoá đơn lập ngày 01/12/2026, 8% ạ")
     assert (hoi, ly_do) == (None, "ok") and args["invoice_date"] == "2026-12-01" and args["items"][0]["is_reduced_vat"] is True
@@ -412,6 +420,7 @@ def test_het_han_tra_loi_8_thi_hoi_lai_ngay_lap_roi_doi_sang_10_van_thoat():
 @pytest.mark.parametrize("cau", [
     "xin chào", "không phải 10%", "8% hay 10%?", "01/12/2026 và 05/01/2027", "31/02/2026",
     "giá dầu ngày 01/12/2026 là bao nhiêu", "Gạo thơm 200.000, VAT 10%", "18%", "10,5%", "giảm cho mình 10%", "giảm 10%", "còn 10 ngày", "tính 10 ngày", "khong phai 10%",
+    "nên tính 10%?", "nên tính 10%", "lập 01/12/2026 nên tính 8%?", "hỏi kế toán 10%",
 ])
 def test_het_han_cau_khong_phai_tra_loi_thi_khong_ghep(cau):
     _, _, hoi, _ = _hai_luot(CAU_HET_HAN)
@@ -471,6 +480,8 @@ def _nhieu_luot(*luot, hom_nay=date(2026, 12, 22)):
     (HOA_DON_HAI_DONG, HOA_DON_HAI_DONG + "\ncộng thêm VAT", "chưa gồm VAT", "8%"),
     ("Tính VAT giúp mình:\n" + HOA_DON_HAI_DONG, HOA_DON_HAI_DONG + "\nchưa gồm VAT", "8%"),
     (HOA_DON_HAI_DONG, "chưa gồm VAT", "8%"),
+    (HOA_DON_HAI_DONG, HOA_DON_HAI_DONG + "\ngiao hôm thứ hai\nchưa gồm VAT", "8%"),       # thứ trong tuần, không phải chuyến thứ hai
+    (HOA_DON_HAI_DONG, HOA_DON_HAI_DONG + "\nchuyến hai chiều\nchưa gồm VAT", "8%"),
 ])
 def test_dan_lai_hoa_don_khi_tra_loi_thue_khong_bi_cong_doi(luot):
     ly_do, gia, _ = _nhieu_luot(*luot)
@@ -533,6 +544,11 @@ def test_dan_lai_thieu_dong_ngay_lap_thi_ngay_van_con():
     ("Tính giúp mình đơn này nữa:\nPhí ship: 50.000", "chưa gồm VAT\nPhí ship: 50.000 nữa"),
     ("Phí: 50.000\nPhí: 50.000", "Phí: 50.000\nchưa gồm VAT"),
     ("Dầu: 5.000.000\nPhí vận chuyển: 500.000", "VAT: 500.000"),
+    # Chuyến, đợt, xe khác có các dòng giống hệt là khoản mới (review #401).
+    (HOA_DON_HAI_DONG, "chưa gồm VAT, chuyến thứ hai:\n" + HOA_DON_HAI_DONG),
+    (HOA_DON_HAI_DONG, "chưa gồm VAT\nchuyến 2:\n" + HOA_DON_HAI_DONG),
+    (HOA_DON_HAI_DONG, "chưa gồm VAT\nđợt 2\n" + HOA_DON_HAI_DONG),
+    (HOA_DON_HAI_DONG, "chưa gồm VAT\nxe thứ hai\n" + HOA_DON_HAI_DONG),
 ])
 def test_khong_chac_la_dan_lai_thi_giu_ca_hai(goc, tra_loi):
     lich_su = [{"role": "user", "content": goc}, {"role": "assistant", "content": CAU_HOI_THUE}]
