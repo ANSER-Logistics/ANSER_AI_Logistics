@@ -803,7 +803,12 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
         thieu_ra = cap_mot_ben_thieu(dm, {m: -d for m, d in dang_hoi.items() if d < -_QTY_TOL}, lech)
         mot_ben = {**thua_ra, **thieu_ra}
         # Lệch nhiều mà không mã nào khác lệch cỡ đó thì mã nào cũng hỏi; còn lệch vừa vừa thì chỉ hỏi MỘT, và chỉ khi chưa có đôi nào khác để hỏi.
-        ro = {m for m in mot_ben if m in chon or (thuong[m] == 0 and abs(con[m]) >= LECH_RO)}
+        def co_phieu(m: str) -> bool:
+            """Có sổ chi tiết thì phải có phiếu cỡ số đó hợp với việc ghi lẫn; không có sổ chi tiết thì không đòi."""
+            c = mot_ben[m][0]
+            return dm.dau_vet is None or dm.cong_phieu_lech(c.so_ghi_thua, c.so_ghi_thieu, -con[m] if con[m] < 0 else None, con[m] if con[m] > 0 else None)[0] > 0
+
+        ro = {m for m in mot_ben if m in chon or (thuong[m] == 0 and abs(con[m]) >= LECH_RO and co_phieu(m))}
         thu_tu = sorted(mot_ben, key=lambda m: (m not in ro, thuong[m], mot_ben[m][0].yeu, -abs(con[m]) * (gia_von(dong[m]) or 0), m))
         for m in thu_tu[:2 * TOI_DA_THUA_CHUA_DOI]:
             if m in ro or not any(v["cap_ma"] for v in ra.viec):

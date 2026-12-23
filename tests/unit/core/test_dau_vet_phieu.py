@@ -127,3 +127,20 @@ def test_chi_biet_it_nhat_thi_bo_thoi_quen_cua_khach():
     dv = dau_vet_phieu(so, lines)
     p = next(p for p in so.phieu if p.ma == "BL0" and p.doi_tuong == "An")
     assert dv._xuat_nham(p, "BL3", "BL0", biet_so=True) != dv._xuat_nham(p, "BL3", "BL0", biet_so=False)
+
+
+def test_lech_nho_ma_so_chi_tiet_khong_co_phieu_co_do_thi_khong_ghep_them_cap():
+    """Đã có một cặp rõ; đôi lệch 7 kia không phiếu nào ghi cỡ đó thì để ở danh sách đếm lại, đừng hỏi thêm."""
+    lines, so = _kho([*_ban(), ("BL8", 0, 25, "Dũng", 0), *[("BL11", 0, 25, "Dũng", 0) for _ in range(3)]], TEN)
+    lech = {**dict.fromkeys(TEN, 0.0), "BL3": -12.0, "BL0": 12.0, "BL8": -9.0, "BL9": 8.0}
+    co, khong = cap_tu_so_dem(lines, lech, DanhMuc.tu(lines, dau_vet_phieu(so, lines))), cap_tu_so_dem(lines, lech)
+    assert [{c.so_ghi_thua, c.so_ghi_thieu} for c in co] == [{"BL0", "BL3"}]
+    assert {"BL8", "BL9"} in [{c.so_ghi_thua, c.so_ghi_thieu} for c in khong]
+
+
+def test_dem_het_tru_mot_ma_thi_hoi_dung_ma_do_du_khac_gia():
+    ten = {**TEN, "MO1": "Mỡ bò L3 phuy 180kg", "MO2": "Mỡ bò L3 hộp 500g"}
+    lines, _ = _kho([], ten, gia={"MO1": 9_000_000.0, "MO2": 40_000.0})
+    viec = lap_viec(lines, [], KiemKe(so_dem={m: 100.0 + (60 if m == "MO2" else 0) for m in ten if m != "MO1"})).viec
+    v = next(v for v in viec if v["cap_ma"])
+    assert (v["cap_ma"][0]["so_ghi_thua"], v["cap_ma"][0]["so_ghi_thieu"]) == ("MO1", "MO2") and v["chac_chan"] != KHOP

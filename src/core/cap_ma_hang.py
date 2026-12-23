@@ -24,7 +24,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import zip_longest
 from statistics import median
 from typing import Iterable, Optional
@@ -61,6 +61,8 @@ _TOI_DA_UNG_VIEN = 3
 _TOI_DA_CUNG_SO = 4             # phiếu đếm quanh một mã: chừng này chỗ cho mã cùng số hiệu, còn lại cho mã giống tên nhất
 _TEN_SO_VOI_PHIEU = 9.0         # tên giống thêm 0,1 đáng giá bằng phiếu hợp hơn chừng 2,5 lần (chọn trên bộ tập, không phải bộ đề kín)
 THUONG_TOI_THIEU = 2          # từ chừng này mã khác trong kho lệch cũng cỡ đó thì đó là mức hao hụt của kho này, không phải chuyện của riêng hai mã
+_KHONG_PHIEU = 0.05         # sổ chi tiết đủ phiếu mà tỉ số còn dưới mức này: không phiếu nào ghi cỡ số đó
+_TROI_HAN = 0.25           # mã chưa đếm hợp nhất chiếm từ chừng này khả năng của mọi mã chưa đếm thì đáng hỏi thẳng
 _TINH_CO = 1                  # tính ra dưới chừng này cặp trùng số do tình cờ thì vẫn nêu cặp nhỏ
 _BU_TOI_THIEU = 0.2             # thiếu 100 mà mã kia thừa 3 thì không giải thích được gì cho nhau
 
@@ -310,7 +312,28 @@ def cap_mot_ben(dm: DanhMuc, thua: dict[str, float], lech: dict[str, float]) -> 
     còn hỏi đúng hay không thì phải đếm nốt mã kia.
     """
     ra = {ma: [c for c in _ung_vien(dm, dm.dong[ma], sl, lech, toi_thieu=False) if c.so_ghi_thua not in lech] for ma, sl in thua.items() if ma in dm.dong and not _da_dem_quanh(dm, ma, sl, lech)}
-    return {ma: ds[:_TOI_DA_UNG_VIEN] for ma, ds in _chia_ung_vien(dm, ra).items() if ds}
+    chia = {ma: ds[:_TOI_DA_UNG_VIEN] for ma, ds in _chia_ung_vien(dm, ra).items() if ds}
+    return chia | {ma: ds for ma, sl in thua.items() if ma in dm.dong and ma not in chia and (ds := _ma_con_lai(dm, ma, sl, lech))}
+
+
+def _de_nham(dm: DanhMuc, ma: str, sl: float, k: str) -> float:
+    """Khả năng (chưa chuẩn hoá) `k` là mã lẫn với `ma`, khi `ma` thừa `sl` > 0 hoặc thiếu `sl` < 0."""
+    return math.exp(_TEN_SO_VOI_PHIEU * (dm.giong(ma, k) + _NANG_BAO_BI_DEM * dm.bao_bi_gan(ma, k) + (dm.cong_phieu_lech(k, ma, None, sl) if sl > 0 else dm.cong_phieu_lech(ma, k, -sl, None))[0]))
+
+
+def _ma_con_lai(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float]) -> list[CapMa]:
+    """
+    Các mã dễ nhầm nhất đều đã đếm và khớp, mà `ma` vẫn lệch nhiều: chọn nhầm dòng thì hai mã có thể khác giá, khác cỡ hẳn. Chỉ hỏi khi một mã chưa đếm trội hẳn,
+    và luôn là câu hỏi yếu.
+    """
+    con = {k: _de_nham(dm, ma, sl, k) for k in dm.dong if k != ma and k not in lech and (sl < 0 or dm.dong[k].closing_qty >= sl - _QTY_TOL)}
+    if abs(sl) < LECH_RO or not con or len(lech) <= _DEM_QUANH_DU:
+        return []
+    k = max(con, key=lambda k: (con[k], k))
+    if con[k] < _TROI_HAN * sum(con.values()):
+        return []
+    a, b = (k, ma) if sl > 0 else (ma, k)
+    return [CapMa(a, b, abs(sl), dm.giong(ma, k), yeu=True, ly_do=("các mã giống hơn đều đã đếm và không bù được, đây là mã chưa đếm hợp nhất",))]
 
 
 def _da_dem_quanh(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float], so_toi_thieu: int = _DEM_QUANH_DU) -> bool:
@@ -318,13 +341,15 @@ def _da_dem_quanh(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float], so_to
     Các mã đã đếm (mà không mã nào bù được) đã chiếm gần hết khả năng là mã kia chưa: tới mức đó thì đoán tiếp một mã chưa đếm phần lớn là đoán sai, để phiếu đếm sau lo.
     Đo bằng độ dễ nhầm chứ không bằng số mã: đếm mười mã ngẫu nhiên khác hẳn đếm đúng mười mã dễ nhầm nhất. `sl` > 0 khi `ma` thừa, < 0 khi thiếu.
     """
-    def nang(k: str) -> float:
-        return math.exp(_TEN_SO_VOI_PHIEU * (dm.giong(ma, k) + _NANG_BAO_BI_DEM * dm.bao_bi_gan(ma, k) + (dm.cong_phieu_lech(k, ma, None, sl) if sl > 0 else dm.cong_phieu_lech(ma, k, -sl, None))[0]))
+    nang = partial(_de_nham, dm, ma, sl)
 
     if so_toi_thieu and sum(1 for m in lech if m != ma and m in dm.dong and dm.giong(ma, m) >= NGUONG_GIONG) < so_toi_thieu:
         return False
     da = sum(nang(m) for m in lech if m != ma and m in dm.dong)
-    con = sum(nang(k) for k in dm.dong if k != ma and k not in lech)
+    cac = [nang(k) for k in dm.dong if k != ma and k not in lech]
+    con = sum(cac)
+    if so_toi_thieu and abs(sl) >= LECH_RO and cac and max(cac) >= _TROI_HAN * con:
+        return False
     return con < _CON_LAI * (da + con)
 
 
@@ -348,6 +373,8 @@ def cap_mot_ben_thieu(dm: DanhMuc, thieu: dict[str, float], lech: dict[str, floa
             ds.append((max(giong, giong + cong), CapMa(ma, b.code, sl, diem + cong, yeu=giong + cong < khop_so, ly_do=(*ly_do, *(["trong sổ chi tiết có phiếu hợp với việc ghi lẫn hai mã này"] if cong > 0 else [])))))
         if ds:
             ra[ma] = sorted([c for g, c in ds if g >= NGUONG_GIONG] or [c for _, c in ds], key=lambda c: (-c.diem, c.so_ghi_thieu))[:_TOI_DA_UNG_VIEN]
+        elif (con_lai := _ma_con_lai(dm, ma, -sl, lech)):
+            ra[ma] = con_lai
     return ra
 
 
@@ -516,7 +543,12 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
     # Mã đã nằm trong một cặp khớp đúng bằng, lệch hơn vài đơn vị, thì không tính vào mức hao hụt của kho: ba cặp nhầm cùng lúc không làm nhau thành "chuyện thường".
     nen = {m: d for m, d in lech.items() if khop_voi[m] != 1 or abs(d) <= _HAO_HUT + _QTY_TOL}
     cap = [(hang, d, a, b, replace(c, thuong=max(so_ma_lech_co_do(dm, a, -lech[a], nen, (b,)), so_ma_lech_co_do(dm, b, lech[b], nen, (a,))))) for hang, d, a, b, c in cap]
-    ro = [x for x in cap if x[4].khop or x[4].doi_bao_bi or x[4].thuong < THUONG_TOI_THIEU or _so_cap_tinh_co(dm, x[2], x[3], lech) < _TINH_CO]
+    def khong_co_phieu(c: CapMa) -> bool:
+        """Sổ chi tiết đủ phiếu mà không phiếu nào ghi cỡ số đó hợp với việc nhầm hai mã này."""
+        ti = dm.dau_vet.ti_so(c.so_ghi_thua, c.so_ghi_thieu, c.so_luong) if dm.dau_vet is not None else None
+        return ti is not None and ti < _KHONG_PHIEU and c.so_luong < LECH_RO
+
+    ro = [x for x in cap if x[4].khop or x[4].doi_bao_bi or (not khong_co_phieu(x[4]) and x[4].thuong < THUONG_TOI_THIEU or _so_cap_tinh_co(dm, x[2], x[3], lech) < _TINH_CO)]
     # Lệch cỡ hao hụt thì đôi nào cũng ghép được. Không có cặp nào rõ hơn thì hỏi đúng MỘT đôi hợp lý nhất, phần còn lại để ở danh sách đếm lại.
     cap = sorted(ro, key=lambda x: x[:4]) or sorted(cap, key=lambda x: (x[4].thuong, *x[:4]))[:1]
 
