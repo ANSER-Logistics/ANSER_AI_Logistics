@@ -45,7 +45,7 @@ def test_so_du_chua_biet_duoc_dem_chu_khong_bi_im_lang():
 
 def test_ty_le_tap_trung_noi_ro_co_khach_chua_biet_so_du():
     """Khách đầu chiếm 60% — nhưng có 2 khách chưa biết số dư nên 60% chưa phải đủ."""
-    out = audit_partners(_khach(600.0, 400.0, None, None))
+    out = audit_partners(_khach(600.0, 200.0, 200.0, None, None))
     tap_trung = [f for f in out["findings"] if f["kind"] == "customer_concentration"]
     assert tap_trung, "ca này phải có phát hiện tập trung"
     assert all(f["evidence"].get("khách_chưa_có_số_dư") == 2 for f in tap_trung)

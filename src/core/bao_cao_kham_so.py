@@ -85,10 +85,11 @@ def _tien_dong(kq: dict[str, Any]) -> dict[str, Any]:
         co = [f["money_impact"] for f in fs if f["money_impact"] is not None and f["money_impact"] >= 0]
         phan[loai] = {"cac_dong": fs, "gia_tri": sum(co) if co or not fs else None, "thieu_gia_tri": len(fs) - len(co)}
     biet = [p["gia_tri"] for p in phan.values() if p and p["gia_tri"] is not None]
-    day_du = all(p is not None and not p["thieu_gia_tri"] for p in phan.values())
+    hong = sum(1 for f in kq["findings"] if f["kind"] == "balance_mismatch" and f["severity"] == "cao")        # dòng không tự cân thì không soát được mã đó có đứng im không
+    day_du = not hong and all(p is not None and not p["thieu_gia_tri"] for p in phan.values())
     # Tổng 0 chỉ có nghĩa "không có tiền đọng" khi cả hai phép kiểm đã chạy đủ; thiếu một nửa thì 0 là chưa biết.
     tong = sum(biet) if biet and (day_du or any(biet)) else None
-    return {"phan": phan, "tong": tong, "day_du": day_du, "so_ngay": so_ngay}
+    return {"phan": phan, "tong": tong, "day_du": day_du, "so_ngay": so_ngay, "hong": hong}
 
 
 def lap_bao_cao(
@@ -143,6 +144,8 @@ def lap_bao_cao(
         dong_dau.append(
             f"Kho: {ton_kho.warehouse or CHUA_BIET}. Kỳ: {ton_kho.period_start or CHUA_BIET} đến {ton_kho.period_end or CHUA_BIET}. "
             f"{len(ton_kho.lines)} dòng hàng.")
+        if dong_kho["hong"]:
+            chua_kiem.append(f"Sổ kho: {dong_kho['hong']} dòng trong tệp không tự cân nên máy dừng các phép soát khác của mã đó. Xuất lại tệp rồi soát lại.")
         if dong_kho["phan"]["dead_stock"] is None:
             chua_kiem.append(f"Hàng không xuất: kỳ dài {dong_kho['so_ngay']} ngày, cần ít nhất {inv._DEAD_MIN_DAYS} ngày.")
         if dong_kho["phan"]["slow_moving"] is None:

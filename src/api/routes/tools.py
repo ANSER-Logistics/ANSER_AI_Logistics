@@ -329,6 +329,7 @@ class InventoryLineIn(_ToolIn):
     out_value: Optional[float] = Field(None, description="Giá trị xuất kho = giá vốn hàng bán")
     closing_qty: float = 0.0
     closing_value: Optional[float] = None
+    warehouse: str = Field("", description="Tên kho của dòng, khi bảng gồm nhiều kho")
 
 
 class InventoryAuditRequest(_ToolIn):
@@ -370,8 +371,11 @@ class PartnerAuditRequest(_ToolIn):
     suppliers: list[PartnerIn] = []
     cogs_per_day: Optional[float] = Field(
         None, gt=0,
-        description="Giá vốn bán ra mỗi ngày, để quy phải thu ra số ngày. "
-                    "Bỏ trống thì bỏ qua phép kiểm đó chứ không đoán.",
+        description="Giá vốn bán ra mỗi ngày. Chỉ ghi kèm: không dùng để quy phải thu ra số ngày, vì phải thu gồm thuế và lãi còn giá vốn thì không.",
+    )
+    revenue_per_day: Optional[float] = Field(
+        None, gt=0,
+        description="Doanh thu ĐÃ GỒM THUẾ mỗi ngày của kỳ, để quy phải thu ra số ngày. Bỏ trống thì bỏ qua phép kiểm đó chứ không đoán.",
     )
 
 
@@ -576,9 +580,9 @@ async def tool_inventory_audit(
     Soi lỗi sổ sách trên bảng TỔNG HỢP TỒN KHO.
 
     Bảng kế toán xuất ra LUÔN cân đối về cộng trừ — phần mềm tự tính. Cân đối
-    không có nghĩa là đúng: tồn âm, đơn giá tồn cuối vượt mọi giá đầu vào, và
-    hai phương pháp tính giá vốn chạy song song đều nằm dưới lớp cân đối đó.
-    Mỗi phát hiện ở đây là một bất đẳng thức số học kèm bằng chứng, không suy đoán.
+    không có nghĩa là đúng: tồn âm, đơn giá nhập gõ thừa số 0, xuất kho chưa có
+    giá vốn đều nằm dưới lớp cân đối đó. Mỗi phát hiện là một con số mâu thuẫn kèm
+    bằng chứng; vì sao mâu thuẫn thì bảng tổng hợp không cho biết, phải hỏi.
     """
     require_api_token(x_api_token)
     try:
@@ -684,10 +688,9 @@ async def tool_partner_audit(
     """
     Soi công nợ từ số dư khách hàng và nhà cung cấp.
 
-    Với doanh nghiệp phân phối, tiền nằm ở khách thường NHIỀU HƠN tiền nằm ở
-    kho — số thật của khách đầu tiên: phải thu 3,96 tỷ so với tồn kho 2,87 tỷ.
-    Phần mềm kế toán trình bày công nợ dưới dạng danh sách, mà danh sách thì
-    không cho thấy hai khách đang giữ 56% số tiền chưa về.
+    Với doanh nghiệp phân phối, tiền nằm ở khách có khi nhiều hơn tiền nằm ở kho.
+    Danh sách công nợ của phần mềm kế toán không nêu riêng số dư ngược dấu, mã số
+    thuế sai số kiểm tra, hay một đối tác bị tạo thành hai mã.
 
     Không tính được tuổi nợ vì số dư không kèm ngày hoá đơn; giới hạn đó được
     ghi thẳng trong `summary.không_phân_tích_được`.
@@ -708,6 +711,7 @@ async def tool_partner_audit(
             [pi.Partner(**p.model_dump(exclude={"role"}), role=pi.NHA_CUNG_CAP)
              for p in req.suppliers],
             gia_von_moi_ngay=req.cogs_per_day,
+            doanh_thu_moi_ngay=req.revenue_per_day,
         )
         return _dem_doi_tac(kq)
     except ValueError as exc:
@@ -1337,8 +1341,8 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "method": "POST",
         "path": "/tools/inventory-audit",
         "description": (
-            "Soi lỗi sổ sách trên bảng tổng hợp tồn kho: tồn âm, đơn giá tồn cuối "
-            "vượt mọi giá đầu vào, hai phương pháp tính giá vốn chạy song song, "
+            "Soi lỗi sổ sách trên bảng tổng hợp tồn kho: tồn âm, đơn giá nhập nghi gõ "
+            "sai, giá xuất kho lạc khỏi cách tính chung, xuất kho chưa có giá vốn, "
             "hàng chết, hàng bán chậm, giá nhập nhảy vọt, hàng không ghi nhận giá trị. "
             "Mỗi phát hiện kèm bằng chứng số và ước lượng tiền bị ghi sai chỗ."
         ),
@@ -1352,7 +1356,8 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "Soi công nợ từ số dư khách hàng và nhà cung cấp: mức độ tập trung "
             "(một khách giữ bao nhiêu phần trăm tiền chưa về), số dư ngược dấu, "
             "đối tác vừa mua vừa bán có thể bù trừ, mã số thuế sai hoặc trùng, "
-            "phải thu quy ra bao nhiêu ngày giá vốn. KHÔNG tính được tuổi nợ vì "
+            "phải thu quy ra bao nhiêu ngày doanh thu đã gồm thuế (khi có "
+            "revenue_per_day). KHÔNG tính được tuổi nợ vì "
             "số dư không kèm ngày hoá đơn."
         ),
         "input_schema": PartnerAuditRequest.model_json_schema(),

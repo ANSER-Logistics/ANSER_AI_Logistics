@@ -26,7 +26,7 @@ from src.core.inventory import (
 )
 from src.core.reporting import ReportRequest, SaleLine, build_report
 
-PERIOD = {"period_start": "2026-01-01", "period_end": "2026-07-24"}  # 204 ngày
+PERIOD = {"period_start": "2026-01-01", "period_end": "2026-07-24"}  # 205 ngày, tính cả hai đầu
 
 
 def kinds(result, severity=None):
@@ -133,8 +133,8 @@ def test_fifo_gia_tang_KHONG_bi_coi_la_loi():
     assert "impossible_out_cost" not in ks
 
 
-def test_gia_von_ton_cao_hon_da_ban_thi_canh_bao_bien_ky_sau():
-    """Con số đó nói chuyện của kỳ SAU, không phải lỗi của kỳ này."""
+def test_gia_von_ton_cao_hon_da_ban_thi_hoi_truoc_khi_doi_gia_ban():
+    """Có thể đúng (lô sau đắt hơn), cũng có thể giá xuất kho chưa tính lại: bảng này không phân biệt được."""
     ln = InventoryLine(
         code="VT00023", unit="Lít",
         opening_qty=100, opening_value=5_000_000,
@@ -146,7 +146,7 @@ def test_gia_von_ton_cao_hon_da_ban_thi_canh_bao_bien_ky_sau():
     assert f["severity"] == "trung bình"
     assert f["evidence"]["chênh_lệch_pct"] == pytest.approx(21.2, abs=0.3)
     assert f["money_impact"] == pytest.approx(1_222_222, abs=2)
-    assert "biên lợi nhuận kỳ sau" in f["suggestion"]
+    assert "Hỏi kế toán trước khi đổi giá bán" in f["suggestion"]
 
 
 def test_gia_von_ton_thap_hon_da_ban_la_co_hoi_khong_phai_loi():
@@ -187,7 +187,7 @@ def test_het_hang_ma_con_gia_tri_treo_lai():
                        out_qty=100, out_value=3_000_000,
                        closing_qty=0, closing_value=2_000_000)
     f = one(audit_inventory([ln], **PERIOD), "value_sign_conflict")
-    assert "treo lại" in f["suggestion"]
+    assert f["severity"] == "cao" and "tính lại giá xuất kho" in f["suggestion"]
 
 
 # --- D. phương pháp tính giá vốn -------------------------------------------
@@ -206,20 +206,120 @@ _FIFO = InventoryLine(
 )
 
 
-def test_mot_phuong_phap_thi_khong_canh_bao():
-    assert "costing_method_mixed" not in kinds(audit_inventory([_BINH_QUAN], **PERIOD))
+def test_vai_ma_trung_so_binh_quan_khong_phai_la_hai_phuong_phap():
+    """Bản trước báo mức CAO "hai phương pháp chạy song song" cho đúng bảng này. Bảng tổng hợp không chứng minh được điều đó."""
+    ks = kinds(audit_inventory([_BINH_QUAN, _BINH_QUAN, _FIFO], **PERIOD))
+    assert not ks & {"costing_method_mixed", "issue_cost_outlier"}
 
 
-def test_hai_phuong_phap_song_song_bi_bat():
-    r = audit_inventory([_BINH_QUAN, _BINH_QUAN, _FIFO], **PERIOD)
-    f = one(r, "costing_method_mixed")
-    assert f["severity"] == "cao"
-    assert set(f["evidence"]["phương_pháp"]) == {"bình quân", "fifo"}
-    assert f["evidence"]["đa_số"] == "bình quân"
-    # FIFO là thiểu số -> báo chênh nếu quy về bình quân:
-    # bq = (9.8tr + 29.76tr)/460 = 86.000/lít; 105 lít -> 9.03tr so với 7.35tr ghi sổ
-    assert f["evidence"]["chi_tiết_thiểu_số"][0]["mã"] == "FF1"
-    assert f["money_impact"] == pytest.approx(1_680_000, abs=5_000)
+def _bq(ma: str, gia_nhap: int) -> InventoryLine:
+    """Sổ tính bình quân cả kỳ: 100 đơn vị giá 50.000 + 100 đơn vị giá `gia_nhap`, xuất 100."""
+    nhap = 100 * gia_nhap
+    return InventoryLine(code=ma, opening_qty=100, opening_value=5_000_000, in_qty=100, in_value=nhap,
+                         out_qty=100, out_value=(5_000_000 + nhap) / 2, closing_qty=100, closing_value=(5_000_000 + nhap) / 2)
+
+
+def test_ca_so_theo_binh_quan_ma_mot_ma_lac_thi_hoi():
+    so = [_bq(f"M{i}", 60_000 + i * 1_000) for i in range(9)]
+    lac = InventoryLine(code="LAC", opening_qty=100, opening_value=5_000_000, in_qty=100, in_value=7_000_000,
+                        out_qty=100, out_value=5_000_000, closing_qty=100, closing_value=7_000_000)
+    f = one(audit_inventory([*so, lac], **PERIOD), "issue_cost_outlier")
+    assert f["code"] == "LAC" and f["severity"] == "trung bình"
+    assert f["money_impact"] == pytest.approx(1_000_000)
+    assert "issue_cost_outlier" not in kinds(audit_inventory(so, **PERIOD))
+
+
+# --- D2. đơn giá phi lý, xuất chưa có giá vốn, dòng hỏng ---------------------
+
+def _mua(gia_nhap: float) -> InventoryLine:
+    """Đầu kỳ 10 đơn vị giá 100.000, nhập 20 đơn vị, chưa xuất."""
+    nhap = 20 * gia_nhap
+    return InventoryLine(code="GIA", unit="chai", opening_qty=10, opening_value=1_000_000, in_qty=20, in_value=nhap, closing_qty=30, closing_value=1_000_000 + nhap)
+
+
+@pytest.mark.parametrize("gia, bi_bat", [(1_000_000, True), (10_000, True), (300_000, True), (290_000, False), (35_000, False), (0, False)])
+def test_don_gia_nhap_gap_nhieu_lan_la_nghi_go_sai_chu_khong_phai_tang_gia(gia, bi_bat):
+    r = audit_inventory([_mua(gia)], **PERIOD)
+    assert ("unit_price_outlier" in kinds(r, "cao")) is bi_bat
+    if bi_bat:
+        assert not kinds(r) & {"price_jump", "rising_cost_basis"}       # một lỗi, một phát hiện
+        assert one(r, "unit_price_outlier")["money_impact"] == pytest.approx(abs(20 * gia - 2_000_000))
+    if gia == 0:
+        assert "price_jump" not in kinds(r)         # nhập 0 đồng là hàng tặng, không phải "giá giảm 100%"
+
+
+def test_xuat_kho_ma_gia_von_0_thi_hoi_da_tinh_gia_xuat_kho_chua():
+    ln = InventoryLine(code="X", opening_qty=10, opening_value=1_000_000, in_qty=20, in_value=2_000_000, out_qty=15, out_value=0, closing_qty=15, closing_value=3_000_000)
+    f = one(audit_inventory([ln], **PERIOD), "issue_without_cost")
+    assert f["severity"] == "cao" and f["money_impact"] == 1_500_000
+    tang = InventoryLine(code="T", in_qty=20, in_value=0, out_qty=15, out_value=0, closing_qty=5, closing_value=0)
+    chua_biet = InventoryLine(code="C", opening_qty=10, opening_value=1_000_000, out_qty=5, out_value=None, closing_qty=5, closing_value=500_000)
+    assert "issue_without_cost" not in kinds(audit_inventory([tang, chua_biet], **PERIOD))
+
+
+def test_con_hang_ma_gia_von_da_tru_het_vao_phan_da_xuat():
+    ln = InventoryLine(code="H", in_qty=10, in_value=1_000_000, out_qty=4, out_value=1_000_000, closing_qty=6, closing_value=0)
+    ks = kinds(audit_inventory([ln], **PERIOD))
+    assert "stock_cost_used_up" in ks and not ks & {"zero_valued_stock", "falling_cost_basis"}
+
+
+def test_dong_lech_nho_van_bao_ton_am_kem_tien_va_chay_cac_phep_soat_khac():
+    """Thành, PR #403: tồn -500 lít mà số lượng lệch 0,1 do làm tròn thì trước đó mất hẳn phát hiện tồn âm."""
+    ln = InventoryLine(code="AM", unit="lít", opening_qty=100, opening_value=1_000_000, in_qty=400, in_value=4_000_000, out_qty=1000, out_value=10_000_000, closing_qty=-500.1, closing_value=-5_000_000)
+    r = audit_inventory([ln], **PERIOD)
+    assert one(r, "negative_stock")["money_impact"] == 5_000_000
+    lech = one(r, "balance_mismatch")
+    assert lech["severity"] == "trung bình" and "làm tròn" in lech["suggestion"]
+    tang = InventoryLine(code="T", opening_qty=100, opening_value=1_000_000, in_qty=100, in_value=1_500_000, out_qty=0, out_value=0, closing_qty=200.1, closing_value=2_500_000)
+    assert "price_jump" in kinds(audit_inventory([tang], **PERIOD)), "lệch cỡ làm tròn không được tắt các phép soát khác"
+
+
+@pytest.mark.parametrize("cuoi, muc", [(148, "trung bình"), (147, "cao")])
+def test_moc_giua_lech_lam_tron_va_tep_hong(cuoi, muc):
+    ln = InventoryLine(code="A", opening_qty=100, in_qty=300, out_qty=250, closing_qty=cuoi)
+    assert one(audit_inventory([ln], **PERIOD), "balance_mismatch")["severity"] == muc
+
+
+def test_nhap_hang_gia_0_thi_hoi_hang_tang_hay_thieu_don_gia():
+    """Thành, PR #403: đầu kỳ 10 lít giá 1.000.000, nhập 100 lít giá 0, xuất 50 lít bình quân."""
+    ln = InventoryLine(code="N", unit="lít", opening_qty=10, opening_value=1_000_000, in_qty=100, in_value=0, out_qty=50, out_value=454_545, closing_qty=60, closing_value=545_455)
+    f = one(audit_inventory([ln], **PERIOD), "purchase_zero_value")
+    assert "hàng tặng hay phiếu nhập thiếu đơn giá" in f["suggestion"] and f["evidence"]["quy_theo_giá_đầu_kỳ"] == 10_000_000
+    assert f["money_impact"] is None, "chưa biết là hàng tặng hay thiếu giá thì chưa có số tiền ảnh hưởng"
+    assert "price_jump" not in kinds(audit_inventory([ln], **PERIOD))
+
+
+@pytest.mark.parametrize("doi", [{"in_value": None}, {"in_qty": 0}, {"opening_qty": 0, "opening_value": 0}, {"in_value": 9_000_000}])
+def test_khong_hoi_thieu_don_gia_khi_chua_biet_hoac_khong_nhap(doi):
+    ln = InventoryLine(**{"code": "N", "opening_qty": 10, "opening_value": 1_000_000, "in_qty": 100, "in_value": 0, "closing_qty": 110, "closing_value": 1_000_000} | doi)
+    assert "purchase_zero_value" not in kinds(audit_inventory([ln], **PERIOD))
+
+
+def test_dong_hong_chi_giu_ton_am_va_gia_tri_nguoc_dau_con_lai_dung():
+    ln = InventoryLine(code="HONG", opening_qty=10, opening_value=1_000_000, in_qty=25, in_value=2_500_000, out_qty=1, out_value=100_000, closing_qty=20, closing_value=-5)
+    fs = audit_inventory([ln], **PERIOD)["findings"]
+    assert [f["kind"] for f in fs] == ["value_sign_conflict", "balance_mismatch"]
+    fs = fs[1:]
+    assert fs[0]["evidence"]["cuối_kỳ_phải_là"] == 34 and fs[0]["evidence"]["giá_trị_cuối_kỳ_ghi"] == -5
+
+
+@pytest.mark.parametrize("du, muc", [(900, None), (5_000, "thấp"), (50_000, "cao")])
+def test_het_hang_con_vai_dong_le_thi_khong_bao(du, muc):
+    ln = InventoryLine(code="L", opening_qty=10, opening_value=1_000_000 + du, out_qty=10, out_value=1_000_000, closing_qty=0, closing_value=du)
+    fs = [f for f in audit_inventory([ln], **PERIOD)["findings"] if f["kind"] == "value_sign_conflict"]
+    assert [f["severity"] for f in fs] == ([muc] if muc else [])
+
+
+def test_quy_mot_dung_90_ngay_nen_van_soat_hang_dung_im():
+    ln = InventoryLine(code="D", opening_qty=50, opening_value=3_000_000, closing_qty=50, closing_value=3_000_000)
+    r = audit_inventory([ln], period_start="2026-01-01", period_end="2026-03-31")
+    assert r["period"]["days"] == 90 and "dead_stock" in kinds(r)
+
+
+def test_ton_am_khong_noi_chac_lai_gop_bi_sai():
+    ln = InventoryLine(code="AM", unit="chai", opening_qty=5, opening_value=500_000, out_qty=10, out_value=500_000, closing_qty=-5, closing_value=0)
+    f = one(audit_inventory([ln], **PERIOD), "negative_stock")
+    assert f["money_impact"] == 500_000 and "ghi nhầm mã" in f["suggestion"] and "chưa phải số lãi bị sai" in f["suggestion"]
 
 
 def test_khong_doan_phuong_phap_khi_thieu_bang_chung():
@@ -235,8 +335,8 @@ def test_khong_doan_phuong_phap_khi_thieu_bang_chung():
 
 def test_bien_gia_qua_hep_thi_khong_ket_luan_phuong_phap():
     """
-    Hồi quy 30/07/2026: trên bản xuất thật, VT00016 lệch 5đ và VT00036 lệch
-    209đ giữa giá đầu kỳ và giá nhập. Ở biên đó FIFO và bình quân cho cùng con
+    Hồi quy 30/07/2026: trên sổ thật, nhiều mã chỉ lệch vài đồng tới vài trăm đồng
+    giữa giá đầu kỳ và giá nhập. Ở biên đó FIFO và bình quân cho cùng con
     số, nên mọi kết luận về phương pháp đều là nhiễu.
     """
     ln = InventoryLine(
@@ -293,7 +393,7 @@ def test_hang_ban_cham_bi_bat():
 def test_gia_nhap_tang_manh_bi_canh_bao():
     f = one(audit_inventory([_FIFO], **PERIOD), "price_jump")
     assert f["evidence"]["thay_đổi_pct"] == pytest.approx(32.9, abs=0.5)
-    assert "bán lỗ" in f["suggestion"]
+    assert "bán lỗ" not in f["suggestion"]          # bảng này không có giá bán
 
 
 def test_gia_nhap_giam_la_muc_thap():
@@ -314,8 +414,8 @@ def test_hang_khong_ghi_nhan_gia_tri():
                        closing_qty=1432.0, closing_value=0)
     f = one(audit_inventory([ln], warehouse="KHO KHUYẾN MẠI", **PERIOD),
             "zero_valued_stock")
-    assert f["severity"] == "cao"
-    assert "bỏ ngoài sổ" in f["suggestion"]
+    assert f["severity"] == "trung bình"            # hàng nhà cung cấp cho là chuyện thường: hỏi, không kết tội
+    assert "nhà cung cấp cho" in f["suggestion"] and "tự mua" in f["suggestion"]
 
 
 def test_hang_ton_khong_phat_sinh_thi_khong_bao_gia_tri_0():
@@ -452,7 +552,7 @@ def test_endpoint_inventory_audit():
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["warehouse"] == "KHO HÀNG HÓA"
-    assert body["period"]["days"] == 204
+    assert body["period"]["days"] == 205
     assert "rising_cost_basis" in {f["kind"] for f in body["findings"]}
 
 
