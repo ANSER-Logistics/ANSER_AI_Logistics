@@ -290,3 +290,21 @@ def test_ma_da_co_loi_giai_thi_khong_ghep_them_voi_ma_am():
 def test_hai_ten_khac_han_so_gan_bang_nhau_ma_khong_co_phieu_thi_khong_ghep():
     v = _nhieu_chuyen({"ZD": -13.0, "AO": 12.0})
     assert not [x for x in v if x["cap_ma"] and {"ZD", "AO"} <= set(x["ma"])]
+
+
+def test_so_nhieu_chuyen_van_neu_cap_lech_nho_bu_dung_bang():
+    """Kho đang có hai mã lệch lớn vì chuyện khác: hai mã giống nhau lệch 4 và bù đúng 4 vẫn phải được nêu, cạnh cặp lệch 24."""
+    v = _nhieu_chuyen({"BL3": -24.0, "BL0": 24.0, "BL7": -4.0, "BL11": 4.0, "AO": -60.0, "ZD": 37.0})
+    cap = {(c["so_ghi_thua"], c["so_ghi_thieu"]) for x in v for c in x["cap_ma"] or []}
+    assert {("BL3", "BL0"), ("BL7", "BL11")} <= cap
+
+
+def test_hai_ma_deu_hay_ban_chan_muoi_thi_khong_noi_chac():
+    """Quên một phiếu 10 của mã này, ghi trùng một phiếu 10 của mã kia: số đếm bù nhau y như ghi nhầm."""
+    phieu = [(m, 0, 10, k, 0) for m in ("BL0", "BL3") for k in ("An", "Bình", "Chi", "An", "Bình")]
+    lines, so = _kho(phieu, TEN)
+    dv = dau_vet_phieu(so, lines)
+    assert dv.so_quen("BL0", "BL3", 10.0) == 1.0 and dv.so_quen("BL0", "BL3", 12.0) == 0.0
+    dem = KiemKe(so_dem={d.code: d.closing_qty + {"BL3": -10.0, "BL0": 10.0}.get(d.code, 0.0) for d in lines})
+    cap = [x for x in lap_viec(lines, [], dem, dau_vet=dv).viec if x["cap_ma"]]
+    assert cap and all(x["chac_chan"] != KHOP for x in cap)

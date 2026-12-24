@@ -182,6 +182,14 @@ class DauVet:
         xa = lambda goc: min(abs(math.log(g / goc)) / self._tan_gia, 3.0)      # noqa: E731
         return _TI_LE_NHAP * self._hop_ngay(p, a, b) * math.exp((xa(ga) ** 2 - xa(gb) ** 2) / 2)
 
+    def so_quen(self, a: str, b: str, sl: float) -> float:
+        """
+        Bao nhiêu phần phiếu xuất của `a` và của `b` ghi đúng số `sl`, lấy bên thấp hơn. Cả hai mã đều hay bán chẵn 10 gói thì quên một phiếu của mã này
+        và ghi trùng một phiếu của mã kia cũng ra đúng 10 với 10, y như ghi nhầm.
+        """
+        phan = [sum(1 for p in ds if abs(p.xuat - sl) <= _TOL) / len(ds) if ds else 0.0 for ds in (self._xuat.get(khoa_ma(m), []) for m in (a, b))]
+        return min(phan)
+
     def ti_so(self, a: str, b: str, sl: float, *, it_nhat: bool = False) -> Optional[float]:
         """
         Sổ còn thừa `a`, còn thiếu `b`, lệch `sl` (hoặc ít nhất `sl` khi suy từ tồn âm). Trả tỉ số khả dĩ, None khi sổ chi tiết không đủ để nói.
