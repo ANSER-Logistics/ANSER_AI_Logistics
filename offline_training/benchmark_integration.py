@@ -283,15 +283,16 @@ TESTS = [
         "id":     "T4",
         "name":   "Phát hiện sai số hóa đơn",
         "prompt": (
-            'Qwen2-VL đọc được hóa đơn sau, hãy kiểm tra tính hợp lệ: '
+            'Qwen2-VL đọc được hóa đơn lập ngày 01/12/2026 như sau, hãy kiểm tra tính hợp lệ: '
             '{"items": [{"name": "Phí kiểm đếm, lưu kho bãi", "price": 500000, '
             '"qty": 2}, {"name": "Cước vận chuyển HN-HP", "price": 800000, '
             '"qty": 3}], "subtotal": 3400000, "vat_rate": 8, '
             '"total_amount": 3960000}'
         ),
         "checks": [
+            # Không có chữ "sai" trơ: câu hỏi lại thuế suất cũng chứa "tính 8% sai thì bị truy thu" nên từng qua oan (review #363).
             ("phát hiện sai",      lambda a, j: any(k in a.lower() for k in
-                                    ["sai", "lệch", "không khớp", "không đúng", "chênh"])),
+                                    ["lệch", "không khớp", "không đúng", "chênh"])),
             # Số "đúng" theo bộ số mới: tổng đúng 3.672.000 (thuế 8% như khai),
             # tiền thuế đúng 272.000, hoặc mức chênh 288.000. Không chuỗi nào
             # trong ba số này là chuỗi con của các số ĐÃ KHAI trong hoá đơn

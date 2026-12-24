@@ -616,27 +616,77 @@ _THUE_10 = re.compile(
     rf"(?:{_TU_THUE}[^.\n]{{0,20}}\b10\s*%|\b10\s*%[^.\n]{{0,20}}{_TU_THUE}|thuế\s+suất\s+10\b)",
     re.IGNORECASE,
 )
+# Hoá đơn dán vào ĐÃ GHI thuế suất dưới dạng khoá: {"vat_rate": 8}. Đó là người dùng đưa vào, không phải model tự điền (#261, ca T4).
+# Chỉ nhận khoá tên thuế đứng trong ngoặc kép: chữ "vat" trơ trong câu đã có `_THUE_8`.
+# Mức IN TRÊN hoá đơn khác mức NGƯỜI DÙNG CHỌN (review #363, 12/12 và 14/12): nó chỉ có giá trị ở lượt đang kiểm chính hoá đơn đó. Mức 10 in trên
+# hoá đơn luôn được dùng; mức 8 chỉ cho hàng bảng tra xếp "được giảm" (review 22/12). Không theo sang hoá đơn sau qua lịch sử.
+# Mức khác 8 và 10 (0%, 5%, không chịu thuế): tool `vat` chưa tính được, nên không tính lại cả tờ (review 22/12).
+_KHOA_THUE = ("vat_rate", "vatrate", "vat rate", "vat_percent", "vatpercent", "tax_rate", "taxrate", "tax", "thue_suat", "thuesuat",
+              "thue_suat_gtgt", "thue_gtgt", "thuế_suất", "thuế suất", "thuế suất gtgt", "vat")
+_THUE_KHOA = re.compile(rf"""["']({"|".join(_KHOA_THUE)})["']\s*:\s*("[^"\n]*"|'[^'\n]*'|[^,{{}}\[\]\s"']+)""", re.IGNORECASE)
+_SO_TIEN_CO_NHOM = re.compile(r"\d{1,3}(?:[.,]\d{3})+")
+_MA_KHONG_THUE = re.compile(r"\bkct\b|\bkkknt\b|không chịu thuế|khong chiu thue|miễn thuế|mien thue|không thuế|khong thue", re.IGNORECASE)
+_CHU_QUANH_MUC = re.compile(r"\b(?:vat|gtgt|thuế|thue|suất|suat)\b|phần trăm|phan tram|[%:()=]", re.IGNORECASE)
+
+
+def _muc_in(gia_tri: Any) -> str | None:
+    """
+    Một khoá thuế của hoá đơn ghi mức nào: "8", "10", "khac" (mức tool chưa tính được).
+    None = không đọc ra thuế suất (số tiền thuế, "N/A", "-", chữ lạ): coi như hoá đơn không ghi, và hỏi người dùng nếu cần.
+    """
+    if gia_tri is None or isinstance(gia_tri, bool):
+        return None
+    s = unicodedata.normalize("NFC", str(gia_tri)).strip().strip("\"'").strip()
+    if _MA_KHONG_THUE.search(s):
+        return "khac"
+    so_tran = _CHU_QUANH_MUC.sub(" ", s).strip()                          # "VAT 8%", "8 phần trăm" -> "8"
+    if _SO_TIEN_CO_NHOM.fullmatch(so_tran) or not re.fullmatch(r"\d+(?:[.,]\d+)?", so_tran):
+        return None                                                     # "80.000" là tiền thuế, không phải thuế suất
+    so = float(so_tran.replace(",", "."))
+    if 0 < so < 1 and "%" not in s:                                      # 0.08
+        so = round(so * 100, 4)
+    if so > 100:
+        return None
+    return f"{so:g}" if so in (8, 10) else "khac"
+
+
+def _cac_muc_in(cau: str) -> set[str]:
+    cap = _THUE_KHOA.finditer(unicodedata.normalize("NFC", cau or ""))
+    return {muc for m in cap if (muc := _muc_in(m.group(2)))}
+
+
+def _muc_cua_doi_tuong(d: dict) -> str | None:
+    muc = {m for k, v in d.items() if str(k).lower() in _KHOA_THUE and (m := _muc_in(v))}
+    return muc.pop() if len(muc) == 1 else ("khac" if muc else None)
+
+
 # Cả một dòng chỉ là câu trả lời ngắn: "8%", "giảm 8%", "tính 10%", "thuế suất 8".
 _TRA_LOI_NGAN = re.compile(
     r"\s*(?:(?:thuế\s*suất|thue\s*suat|vat|tính|tinh|áp|ap|theo|giảm|giam|là|la)\s*)*(8|10)\s*(?:%|phần\s*trăm)?\s*[.!]?\s*",
     re.IGNORECASE,
 )
 
+CAU_THUE_SUAT_KHAC = (
+    "Hoá đơn này có chỗ ghi thuế suất khác 8% và 10% (ví dụ 0%, 5% hoặc không chịu thuế). Tôi mới tính lại được hai mức đó, "
+    "nên không tính lại tổng để tránh kết luận sai. Bạn nhờ kế toán soát giúp các dòng này."
+)
+
 # Câu hỏi lại về thuế suất — cũng là MỐC để nhận ra câu trả lời ở lượt sau.
 MOC_HOI_THUE_SUAT = "áp thuế GTGT 8% hay 10%"
 
 
-def noi_thue_suat(cau: str) -> str | None:
-    """
-    "8" | "10" | None. None = câu không nói thuế suất, hoặc nói cả hai (mâu thuẫn): tầng trên hỏi lại.
+def _muc_da_chon(cau: str) -> str | None:
+    """Mức người dùng chọn khi trả lời câu "bảng tra đã hết hạn" (#395): thắng mức ghi trong hoá đơn gốc."""
+    da_chon = _RE_MUC_DA_CHON.findall(unicodedata.normalize("NFC", cau or ""))
+    return da_chon[-1] if da_chon else None
 
-    Chỉ nhận "8%"/"10%" khi đứng cạnh chữ thuế/VAT/GTGT, hoặc khi CẢ MỘT DÒNG là câu trả lời ngắn:
-    "chiết khấu 10%" trong một hoá đơn không phải thuế suất.
-    """
-    q = unicodedata.normalize("NFC", cau or "")
-    da_chon = _RE_MUC_DA_CHON.findall(q)
-    if da_chon:          # trả lời cho câu "bảng tra đã hết hạn": thắng mức ghi trong hoá đơn gốc (#395)
-        return da_chon[-1]
+
+def _loi_noi_8_10(cau: str) -> tuple[bool, bool]:
+    """(có nói 8, có nói 10) trong LỜI người dùng: đã gỡ các cặp khoá-giá trị của hoá đơn dán vào."""
+    da_chon = _muc_da_chon(cau)
+    if da_chon:
+        return da_chon == "8", da_chon == "10"
+    q = _THUE_KHOA.sub(" ", unicodedata.normalize("NFC", cau or ""))
     co8 = bool(_THUE_8.search(q))
     co10 = bool(_THUE_10.search(q))
     for dong in re.split(r"[\n;]", q):
@@ -644,9 +694,61 @@ def noi_thue_suat(cau: str) -> str | None:
         if m:
             co8 = co8 or m.group(1) == "8"
             co10 = co10 or m.group(1) == "10"
+    return co8, co10
+
+
+def thue_suat_ghi_tren_hoa_don(cau: str) -> str | None:
+    """"8" | "10" theo khoá thuế của hoá đơn dán vào; None khi không ghi, ghi nhiều mức, hoặc ghi mức khác."""
+    muc = _cac_muc_in(cau)
+    return muc.pop() if len(muc) == 1 and muc <= {"8", "10"} else None
+
+
+def noi_thue_suat(cau: str) -> str | None:
+    """
+    "8" | "10" | None. None = câu không nói thuế suất, hoặc nói cả hai (mâu thuẫn): tầng trên hỏi lại.
+
+    Gộp lời người dùng và khoá thuế của hoá đơn trong CÙNG một câu. Chỉ nhận "8%"/"10%" khi đứng cạnh chữ thuế/VAT/GTGT, hoặc khi CẢ MỘT DÒNG
+    là câu trả lời ngắn: "chiết khấu 10%" trong một hoá đơn không phải thuế suất.
+    """
+    if (da_chon := _muc_da_chon(cau)):
+        return da_chon
+    co8, co10 = _loi_noi_8_10(cau)
+    tren_hoa_don = _cac_muc_in(cau)
+    co8 = co8 or "8" in tren_hoa_don
+    co10 = co10 or "10" in tren_hoa_don
     if co8 == co10:
         return None
     return "8" if co8 else "10"
+
+
+def dong_in_8(cau: str) -> list[bool]:
+    """Theo thứ tự dòng: dòng nào in 8%. Rỗng khi hoá đơn không ghi mức theo cấu trúc, hoặc người dùng tự bảo tính 10%."""
+    if _loi_noi_8_10(cau)[1]:
+        return []
+    return [m == "8" for m in muc_in_theo_dong(cau) or []]
+
+
+def muc_cho_dong(cau: str, duoc_giam: bool, muc_da_chon: str | None, muc_dong: str | None = None, khong_deu: bool = False) -> str | None:
+    """
+    Mức áp cho MỘT dòng hàng không bị bảng tra ép 10%: lời người dùng ở lượt này, rồi mức in trên hoá đơn đang kiểm (10 luôn dùng, 8 chỉ cho
+    dòng "được giảm"), rồi lựa chọn ở lượt trước. None = chưa có gì để áp.
+
+    `muc_dong`: mức in cho chính dòng này ("" = dòng không ghi); None = hoá đơn không ghi theo dòng, lấy mức chung của tờ.
+    `khong_deu`: các dòng ghi khác nhau (cả 8 lẫn 10, hoặc dòng ghi dòng không). Khi đó một câu "8%" chỉ điền cho dòng còn thiếu, không đè
+    mức đã in của dòng khác. Người dùng nói 10% thì vẫn đè được dòng in 8% (mức cao hơn, và là lối ra khi bảng tra hết hạn).
+    """
+    co8, co10 = _loi_noi_8_10(cau)
+    if khong_deu and muc_dong == "10":
+        return "10"
+    if khong_deu and muc_dong == "8" and duoc_giam and not (co10 and not co8):
+        return "8"
+    if co8 != co10:
+        return "8" if co8 else "10"
+    if not (co8 or co10):
+        ghi = thue_suat_ghi_tren_hoa_don(cau) if muc_dong is None else muc_dong
+        if ghi == "10" or (ghi == "8" and duoc_giam):
+            return ghi
+    return muc_da_chon
 
 
 def hang_duoc_giam(args: dict) -> list[tuple[str, str]]:
@@ -699,14 +801,14 @@ def thue_suat_nguoi_dung_da_noi(history: list[dict] | None) -> str | None:
         noi = str(ds[i].get("content") or "")
         if i and ds[i - 1].get("role") == "assistant" and MOC_HOI_BANG_HET_HAN in str(ds[i - 1].get("content") or ""):
             noi = _doc_tra_loi_bang_het_han(noi) or noi      # "theo mức 10% nhé" trả lời câu hết hạn cũng là đã chọn mức
-        muc = noi_thue_suat(noi)
-        if muc is not None:
-            return muc
+        co8, co10 = _loi_noi_8_10(noi)                       # không đọc khoá của hoá đơn cũ (review #363)
+        if co8 != co10:
+            return "8" if co8 else "10"
     return None
 
 
 def ap_thue_suat_tu_bang_tra(
-    cau: str, args: dict, muc_da_chon: str | None = None
+    cau: str, args: dict, muc_da_chon: str | None = None, muc_theo_dong: list[str] | None = None
 ) -> tuple[dict, list[str]]:
     """
     Áp luật 1, 2 và 4 ở khối chú thích trên cho từng dòng của `vat` (luật 3, hỏi lại, nằm ở
@@ -715,16 +817,20 @@ def ap_thue_suat_tu_bang_tra(
     items = args.get("items")
     if not isinstance(items, list):
         return args, []
-    muc = noi_thue_suat(cau) or muc_da_chon
     doi: list[str] = []
     moi: list[Any] = []
-    for it in items:
+    if muc_theo_dong is not None and len(muc_theo_dong) != len(items):
+        muc_theo_dong = None
+    khong_deu = muc_theo_dong is not None and len(set(muc_theo_dong)) > 1
+    for i, it in enumerate(items):
         if not isinstance(it, dict):
             moi.append(it)
             continue
         it = dict(it)
         truoc = it.get("is_reduced_vat")
-        if phan_loai_thue_suat(str(it.get("name") or "")).ket_luan == KHONG_GIAM:
+        ket_luan = phan_loai_thue_suat(str(it.get("name") or "")).ket_luan
+        muc = muc_cho_dong(cau, ket_luan == DUOC_GIAM, muc_da_chon, None if muc_theo_dong is None else muc_theo_dong[i], khong_deu)
+        if ket_luan == KHONG_GIAM:
             it["is_reduced_vat"] = False                       # luật 1
         elif muc is not None:
             it["is_reduced_vat"] = muc == "8"                  # luật 2
@@ -800,6 +906,7 @@ def chot_dau_vao(
       "thue_suat"      vat: bảng tra nói "được giảm" mà câu không nói 8% hay 10% -> hỏi người dùng
       "bang_het_han"   vat: hoá đơn ngoài hạn của bảng tra (ngày lập, hoặc hôm nay khi câu không ghi) -> hỏi ngày lập hay 10%
       "thue"           vat: câu không nói giá đã gồm VAT hay chưa
+      "thue_suat_khac" vat: hoá đơn dán vào ghi mức khác 8% và 10% -> không tính lại
     """
     args = dict(args or {})
     if ten == "quote" and "fuel_price_as_of" in args:
@@ -825,11 +932,14 @@ def chot_dau_vao(
         ngay_lap = ngay_lap_tu_cau(cau)
         if ngay_lap:
             args = {**args, "invoice_date": ngay_lap}
+        if "khac" in _cac_muc_in(cau):
+            return args, CAU_THUE_SUAT_KHAC, "thue_suat_khac"
         dong = tach_hoa_don(cau)
+        muc_theo_dong = muc_in_theo_dong(cau) if dong else None
         if dong:
             args, ma_dien = {**args, "items": dong}, ("items",)
         muc_da_chon = thue_suat_nguoi_dung_da_noi(history)
-        args, doi_thue = ap_thue_suat_tu_bang_tra(cau, args, muc_da_chon)
+        args, doi_thue = ap_thue_suat_tu_bang_tra(cau, args, muc_da_chon, muc_theo_dong)
         if doi_thue:
             logger.info("vat: thuế suất chỉnh theo luật bảng tra/câu, không theo model: %s", "; ".join(doi_thue))
         sai_sl = so_luong_khong_co_trong_cau(cau, args, bo_qua=ma_dien)
@@ -881,14 +991,20 @@ def chot_dau_vao(
             return args, CAU_HOI_THUE, "thue"
         args = {**args, "prices_include_vat": co_so == "da_gom"}
         duoc_giam = hang_duoc_giam(args)
-        muc = noi_thue_suat(cau) or muc_da_chon
         if duoc_giam:
+            items = args.get("items") or []
+            theo_dong = muc_theo_dong if muc_theo_dong and len(muc_theo_dong) == len(items) else [None] * len(items)
+            khong_deu = len(set(theo_dong)) > 1
+            cac_muc = {
+                muc_cho_dong(cau, True, muc_da_chon, m, khong_deu) for it, m in zip(items, theo_dong)
+                if isinstance(it, dict) and phan_loai_thue_suat(str(it.get("name") or "")).ket_luan == DUOC_GIAM
+            }
             co_ngay_lap = bool(args.get("invoice_date"))
             ngay = date.fromisoformat(args["invoice_date"]) if co_ngay_lap else (hom_nay or hom_nay_vn())
             # Chọn "10%" thì không còn gì để hỏi. Chọn "8%" kèm ngày lập ngoài hạn thì để `/tools/vat` từ chối, nó nêu căn cứ.
-            if not bang_tra_con_hieu_luc(ngay) and muc != "10" and not (muc == "8" and co_ngay_lap):
+            if not bang_tra_con_hieu_luc(ngay) and cac_muc != {"10"} and not (cac_muc == {"8"} and co_ngay_lap):
                 return args, cau_hoi_bang_het_han(ngay, co_ngay_lap), "bang_het_han"
-            if muc is None:
+            if None in cac_muc:
                 return args, cau_hoi_thue_suat(duoc_giam), "thue_suat"
     return args, None, "ok"
 
@@ -923,7 +1039,9 @@ def _lay(d: dict, khoa: tuple[str, ...]) -> Any:
 def _dong_tu_json(obj: Any) -> list[dict] | None:
     # {"items": [...], ...}
     if isinstance(obj, dict) and isinstance(obj.get("items"), list):
-        obj = obj["items"]
+        chung = _muc_cua_doi_tuong(obj)                       # mức ghi cho cả tờ, dòng nào không ghi riêng thì theo nó
+        ra = _dong_tu_json(obj["items"])
+        return [{**d, "_thue": d["_thue"] or chung} for d in ra] if ra else None
     # [{"name":…, "unit_price":…, "quantity":…}, …]
     if isinstance(obj, list):
         ra = []
@@ -937,7 +1055,7 @@ def _dong_tu_json(obj: Any) -> list[dict] | None:
                 sl = 1
             if isinstance(sl, bool) or not isinstance(sl, (int, float)):
                 return None
-            ra.append({"name": str(_lay(d, _KHOA_TEN) or "Unknown"), "price": gia, "qty": sl})
+            ra.append({"name": str(_lay(d, _KHOA_TEN) or "Unknown"), "price": gia, "qty": sl, "_thue": _muc_cua_doi_tuong(d)})
         return ra or None
     # {"Cước vận chuyển HN-HP": 5000000, "Phụ phí xăng dầu": 500000}
     if isinstance(obj, dict):
@@ -947,7 +1065,7 @@ def _dong_tu_json(obj: Any) -> list[dict] | None:
                 continue
             if isinstance(gia, bool) or not isinstance(gia, (int, float)):
                 return None
-            ra.append({"name": str(ten), "price": gia, "qty": 1})
+            ra.append({"name": str(ten), "price": gia, "qty": 1, "_thue": None})
         return ra or None
     return None
 
@@ -956,6 +1074,18 @@ _DONG_TEN_SO = re.compile(r"^\s*[-•*+]?\s*(?P<ten>[^:\n]{1,60}?)\s*[:=]\s*(?P<
 
 
 def tach_hoa_don(cau: str) -> list[dict] | None:
+    """Dòng hàng của hoá đơn dán trong câu, không kèm mức thuế in. Xem `_tach_hoa_don`."""
+    ra = _tach_hoa_don(cau)
+    return [{k: v for k, v in d.items() if k != "_thue"} for d in ra] if ra else None
+
+
+def muc_in_theo_dong(cau: str) -> list[str] | None:
+    """Mức thuế in cho từng dòng của `tach_hoa_don` ("" = dòng không ghi); None khi hoá đơn không ghi mức theo cấu trúc dòng."""
+    muc = [d.get("_thue") or "" for d in (_tach_hoa_don(cau) or [])]
+    return muc if any(muc) else None
+
+
+def _tach_hoa_don(cau: str) -> list[dict] | None:
     """
     Dòng hàng của MỘT tờ hoá đơn dán trong câu, dạng `VatItem` (`name`, `price`,
     `qty`). None = không nhận ra cấu trúc nào — tầng trên giữ nguyên `items` của
@@ -1076,6 +1206,10 @@ __all__ = [
     "cau_hoi_thue_suat",
     "hang_duoc_giam",
     "noi_thue_suat",
+    "muc_cho_dong",
+    "thue_suat_ghi_tren_hoa_don",
+    "muc_in_theo_dong",
+    "dong_in_8",
     "thue_suat_nguoi_dung_da_noi",
     "noi_tra_loi_hoi_thue",
     "so_tien_bi_bo_sot",

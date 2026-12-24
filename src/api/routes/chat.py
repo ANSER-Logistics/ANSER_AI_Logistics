@@ -50,7 +50,12 @@ from src.core.config import (
     MAX_HISTORY_TURNS,
     Config,
 )
-from src.core.doc_dau_vao import noi_tra_loi_hoi_thue
+from src.core.doc_dau_vao import (
+    dong_in_8,
+    noi_thue_suat,
+    noi_tra_loi_hoi_thue,
+    thue_suat_ghi_tren_hoa_don,
+)
 from src.core.engine import TASK_REGISTRY
 from src.core.grounding import LOI_SUY_BIEN, guard_answer, kiem_suy_bien
 from src.core.ket_qua_gan_nhat import KetQuaGanNhat, khoi_giai_thich, la_khoi_giai_thich
@@ -433,6 +438,68 @@ async def _run_agentic(user_msg, plan, store_id, history, request_id, metric, de
     quan_sat = out.get("observations") or []
     neo = json.dumps(quan_sat, ensure_ascii=False, default=str) if quan_sat else ""
     return out["answer"], neo
+
+
+# Chữ đứng ngay trước một con số khi người viết NÊU nó là tổng đúng. Con số chỉ "có mặt" trong câu (ở vai tiền hàng, tiền thuế) thì không tính.
+_CHI_TONG_DUNG = r"(?:tổng đúng|tổng phải|đúng ra|đúng phải|số đúng|(?<!không )phải là)[^.\n\d]{0,30}"
+# Câu KHẲNG ĐỊNH hoá đơn đúng. "để hoá đơn hợp lệ", "hoá đơn đúng ra phải", "hoá đơn này đúng không?" không phải khẳng định.
+_NOI_HOP_LE = re.compile(
+    r"(?<!để )(?<!xem )(?:hoá|hóa) đơn(?: này)?(?: là| hoàn toàn)? (?:hợp lệ|đúng|khớp)\b(?! (?:ra|phải|không|chưa))|^\s*hợp lệ\b",
+    re.IGNORECASE,
+)
+
+
+def _tien_viet(x: float) -> str:
+    return f"{round(x):,}".replace(",", ".")
+
+
+def _dong_tong_dung(kq: dict, da_bo_dau: str, hoa_don_ghi_8: bool, in_8: tuple[bool, ...] = ()) -> str:
+    """Một dòng cho MỘT kết quả `vat` bị lệch. "" khi không lệch, không tính lại được, hoặc câu trả lời đã nêu đúng con số là tổng đúng."""
+    if kq.get("is_valid") is not False or "calculated_total" not in kq or not kq.get("stated_total"):
+        return ""
+    dung = round(kq["calculated_total"])
+    # Nguyên một số, không phải chuỗi con của số dài hơn: "136720001" không phải là đã nêu 3.672.000.
+    if re.search(rf"{_CHI_TONG_DUNG}(?<!\d){dung}(?!\d)", da_bo_dau, re.IGNORECASE):
+        return ""
+
+    tat_ca = kq.get("lines") or []
+    dong = [d for d in tat_ca if d.get("base")] or tat_ca              # dòng số lượng 0 không góp tiền
+    suat = " và ".join(f"{s * 100:g}%" for s in sorted({d["tax_rate"] for d in dong}))
+    chieu = "cao hơn" if kq["stated_total"] > dung else "thấp hơn"
+    ra = (f"Tính lại bằng mã từ {len(dong)} dòng hàng (thuế GTGT {suat}): tổng đúng là {_tien_viet(dung)} đồng, "
+          f"số đang kiểm là {_tien_viet(kq['stated_total'])} đồng, lệch {_tien_viet(kq['difference'])} đồng (số đang kiểm {chieu}).")
+    theo_dong = in_8 if len(in_8) == len(tat_ca) else (False,) * len(tat_ca)      # lệch số dòng thì không đoán dòng nào
+    if any(d.get("base") and d["tax_rate"] != 0.08 and (hoa_don_ghi_8 or co) for d, co in zip(tat_ca, theo_dong)):
+        ra += " Hoá đơn ghi thuế suất 8% nhưng có dòng tôi tính 10% vì chưa đủ căn cứ áp mức giảm cho mặt hàng đó. Cần kế toán xác nhận."
+    if kq.get("warnings"):
+        ra += " Chưa chắc: " + " ".join(str(c) for c in kq["warnings"])
+    return ra
+
+
+def _cau_so_dung(du_lieu_neo: str, tra_loi: str, cau: str = "") -> str:
+    """
+    Dòng do MÃ viết khi phép tính lại thấy hoá đơn lệch mà câu trả lời không nêu tổng đúng (#261, ca T4: mô hình nói "có sai" rồi dừng).
+
+    Xét MỌI lần gọi `vat` trong lượt. Không tính lại được, hoặc không có tổng đang kiểm, thì không viết gì: không có số nào để nêu (R1).
+    """
+    try:
+        quan_sat = json.loads(du_lieu_neo)
+    except ValueError:
+        return ""
+    if not isinstance(quan_sat, list):
+        return ""
+    da_bo_dau = re.sub(r"(?<=\d)[., ](?=\d{3})", "", tra_loi)
+    ghi_8 = thue_suat_ghi_tren_hoa_don(cau) == "8" and noi_thue_suat(cau) == "8"   # người dùng nói 10% thì không nhắc
+    in_8 = tuple(dong_in_8(cau))                                                 # tờ nhiều mức: đúng những dòng in 8%
+    cac_dong = [
+        _dong_tong_dung(m["result"], da_bo_dau, ghi_8, in_8)
+        for m in quan_sat
+        if isinstance(m, dict) and m.get("tool") == "vat" and isinstance(m.get("result"), dict)
+    ]
+    ra = "\n".join(dict.fromkeys(d for d in cac_dong if d))           # model gọi lại cùng đầu vào: không lặp dòng
+    if ra and _NOI_HOP_LE.search(tra_loi):
+        ra = "Nhận xét phía trên chưa đúng. " + ra
+    return ra
 
 
 # Kết quả engine gần nhất của từng hội thoại, cho nhánh EXPLAIN (xem `ket_qua_gan_nhat.py`: văn xuôi Brain trả về và Body lưu lại
@@ -1260,6 +1327,10 @@ async def chat_endpoint(
                     "Không lưu được khối giải thích (quá lớn hoặc không tuần tự hoá được)",
                     extra={"request_id": request_id},
                 )
+
+        so_dung = _cau_so_dung(grounding_ctx, cleaned, cau_noi_thue or user_msg) if grounding_ctx and cat != "EXPLAIN" else ""
+        if so_dung:
+            cleaned = f"{cleaned}\n\n{so_dung}"
 
         # Gắn SAU hai chốt chặn: câu bị chặn thì người đọc càng cần đường dẫn để tự xem.
         if chu_thich_nguon:
