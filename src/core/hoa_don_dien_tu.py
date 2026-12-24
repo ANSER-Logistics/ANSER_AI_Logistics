@@ -31,6 +31,7 @@ from typing import Any, Iterable, Optional
 
 from src.core import vat_catalog
 from src.core.findings import finding, sap_xep
+from src.core.khop_ten_hang import TuKhoa, _tach, diem_khop_tap, tap_ten
 from src.core.tax_id import kiem_ma_so_thue, ma_chu_quan
 from src.core.xml_an_toan import doc_xml
 
@@ -405,9 +406,76 @@ def _chuan(s: str) -> str:
     return " ".join(unicodedata.normalize("NFC", s or "").casefold().split())
 
 
+# Ứng viên gần đúng (#376): CHỈ để người duyệt chọn, không bao giờ đổi `status`. Ngưỡng là đề xuất, chưa đo trên dữ liệu khách.
+UNG_VIEN_TOI_DA = 3
+DIEM_UNG_VIEN_TOI_THIEU = 0.5   # dưới mức này là trùng ngẫu nhiên một hai từ chung ("dầu", "thùng"), đưa ra chỉ làm rối
+SAT_NUT = 0.05                  # hai ứng viên đầu cách nhau ít hơn thế thì ghi rõ là khó phân biệt
+SO_CHAM_TOI_DA = 200            # số sản phẩm chung nhiều từ nhất được chấm điểm cho mỗi dòng
+
+
+def _tu_khoa_ten(ten: str) -> TuKhoa:
+    tu, noi = _tach(ten)
+    return TuKhoa(frozenset(tu), noi)
+
+
+def _khoa_chi_muc(t: str) -> str:
+    """Khoá chỉ mục: từ dài từ 3 ký tự khớp theo tiền tố nên gom theo 3 ký tự đầu; từ 2 ký tự chỉ khớp nguyên từ."""
+    return t[:3]
+
+
+class _DanhMucGanDung:
+    """Danh mục đã tách sẵn để chấm nhiều dòng mà không tách lại tên từng sản phẩm."""
+
+    def __init__(self, san_pham: list[dict[str, Any]]) -> None:
+        self._sp = [(p, tap_ten(p.get("name", "")), _tu_khoa_ten(p.get("name", ""))) for p in san_pham]
+        self._chi_muc: dict[str, set[int]] = {}
+        self._nho: dict[tuple[str, str], list[dict[str, Any]]] = {}     # hoá đơn lặp cùng một tên hàng nhiều dòng
+        for i, (_, tap, _) in enumerate(self._sp):
+            for t in tap:
+                self._chi_muc.setdefault(_khoa_chi_muc(t), set()).add(i)
+
+    def ung_vien(self, ten_dong: str, dv_dong: str) -> list[dict[str, Any]]:
+        khoa = (_chuan(ten_dong), _chuan(dv_dong))
+        if khoa not in self._nho:
+            self._nho[khoa] = self._tinh(ten_dong, dv_dong)
+        return [dict(u) for u in self._nho[khoa]]
+
+    def _tinh(self, ten_dong: str, dv_dong: str) -> list[dict[str, Any]]:
+        """
+        Tối đa `UNG_VIEN_TOI_DA` sản phẩm có tên gần với `ten_dong`, điểm trong [0, 1]. Điểm là trung bình điều hoà của độ phủ hai chiều
+        (từ của dòng trên tên sản phẩm, và ngược lại), để một tên ngắn như "Dầu" không khớp cao với mọi thứ có chữ "dầu".
+        """
+        tk_dong = _tu_khoa_ten(ten_dong)
+        if len(tk_dong.co_so) < 2:      # tên một từ ("Dầu") gần với mọi thứ cùng chữ: gợi ý lúc đó là đoán, không phải gợi ý
+            return []
+        tap_dong = tap_ten(ten_dong)
+        # Chỉ chấm những sản phẩm chung nhiều khoá nhất với dòng: danh mục 20.000 dòng mà dòng nào cũng có chữ "dầu" thì chấm hết là chậm.
+        dem: Counter[int] = Counter()
+        for k in {_khoa_chi_muc(t) for t in tk_dong.co_so | set(tk_dong.noi)}:
+            dem.update(self._chi_muc.get(k, ()))
+        gan = sorted(dem, key=lambda i: (-dem[i], i))[:SO_CHAM_TOI_DA]
+        cham = []
+        for i in gan:
+            p, tap_sp, tk_sp = self._sp[i]
+            xuoi, nguoc = diem_khop_tap(tk_dong, tap_sp), diem_khop_tap(tk_sp, tap_dong)
+            diem = 0.0 if xuoi + nguoc == 0 else 2 * xuoi * nguoc / (xuoi + nguoc)
+            if diem >= DIEM_UNG_VIEN_TOI_THIEU:
+                cham.append((round(diem, 3), i, p))
+        cham.sort(key=lambda x: (-x[0], x[1]))      # hoà điểm thì theo thứ tự danh mục: kết quả tất định
+        ra = []
+        for diem, _, p in cham[:UNG_VIEN_TOI_DA]:
+            a, b = _chuan(dv_dong), _chuan(p.get("unit", ""))
+            ra.append({"ref": p.get("ref"), "code": p.get("code"), "name": p.get("name"), "unit": p.get("unit"), "score": diem,
+                       "unit_differs": bool(a and b and a != b)})
+        return ra
+
+
 def khop_hang(dong: list[dict[str, Any]], san_pham: list[dict[str, Any]], chieu: str) -> list[dict[str, Any]]:
     """
-    Mỗi dòng hoá đơn -> `exact_code`, `exact_name` hoặc `none`. Không khớp mờ, không tự chọn ứng viên gần đúng, không quy đổi đơn vị.
+    Mỗi dòng hoá đơn -> `exact_code`, `exact_name` hoặc `none`. Không tự chọn ứng viên gần đúng, không quy đổi đơn vị.
+
+    Dòng `none` có thêm `candidates`: tối đa ba sản phẩm tên gần giống kèm điểm (#376), để người duyệt chọn. Có ứng viên KHÔNG đổi
+    `status`: nhầm mã hàng là thứ khách đang khổ, nên máy chỉ gợi ý, người quyết.
 
     Hoá đơn MUA: mã trên hoá đơn là mã của BÊN BÁN, trùng mã trong kho mà khác tên thì là hai thứ khác nhau; chỉ nhận mã khi tên cũng trùng.
     """
@@ -419,6 +487,7 @@ def khop_hang(dong: list[dict[str, Any]], san_pham: list[dict[str, Any]], chieu:
         if _chuan(p.get("code", "")):
             theo_ma.setdefault(_chuan(p["code"]), []).append(p)
         theo_ten.setdefault(_chuan(p.get("name", "")), []).append(p)
+    gan_dung: Optional[_DanhMucGanDung] = None      # dựng lười: hoá đơn khớp hết thì không tốn công tách danh mục
     ra = []
     for d in dong:
         ma = theo_ma.get(_chuan(d.get("code", "")), []) if _chuan(d.get("code", "")) else []
@@ -444,5 +513,14 @@ def khop_hang(dong: list[dict[str, Any]], san_pham: list[dict[str, Any]], chieu:
                 chon, kieu = None, "none"
             elif not (a and b):
                 ly_do += " Thiếu đơn vị tính ở một bên: người duyệt kiểm."
-        ra.append({"index": d.get("index"), "status": kieu, "ref": None if chon is None else chon.get("ref"), "reason": ly_do})
+        muc: dict[str, Any] = {"index": d.get("index"), "status": kieu, "ref": None if chon is None else chon.get("ref"), "reason": ly_do}
+        if kieu == "none":
+            gan_dung = gan_dung or _DanhMucGanDung(san_pham)
+            uv = gan_dung.ung_vien(d.get("name", ""), d.get("unit", ""))
+            muc["candidates"] = uv
+            if uv:
+                muc["reason"] = ly_do + f" Có {len(uv)} sản phẩm tên gần giống để người duyệt chọn."
+                if len(uv) > 1 and uv[0]["score"] - uv[1]["score"] < SAT_NUT:
+                    muc["reason"] += " Hai ứng viên đầu điểm gần bằng nhau: cần xem kỹ."
+        ra.append(muc)
     return ra
