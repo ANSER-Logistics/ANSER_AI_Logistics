@@ -30,7 +30,6 @@ GIỚI HẠN PHẢI BIẾT
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -56,6 +55,7 @@ if not (REPO / "src").is_dir():       # chạy từ bản clone khác (hoặc te
     sys.path.insert(0, str(REPO))
 
 from offline_training.demo_brain_khong_tai_lieu import TRANG_TAI_LIEU  # noqa: E402
+from offline_training.kiem_manifest import kiem_manifest, sha256  # noqa: E402,F401  (tách ra cho #325)
 from offline_training.kiem_tich_hop_body import (  # noqa: E402
     BO_QUA,
     CANH_BAO,
@@ -220,14 +220,6 @@ def cai_thu_vien() -> None:
     chay_lenh([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "tensorflow", "tf-keras"], cho_phep_loi=True)
 
 
-def sha256(p: Path) -> str:
-    h = hashlib.sha256()
-    with p.open("rb") as f:
-        for khoi in iter(lambda: f.read(8 * 1024 * 1024), b""):
-            h.update(khoi)
-    return h.hexdigest()
-
-
 def chep_thu_muc(nguon: Path, dich: Path) -> int:
     """Chép các tệp ở gốc `nguon` sang `dich` (bỏ thư mục con); tệp đã có đúng cỡ thì bỏ qua. Trả số tệp đã chép."""
     dich.mkdir(parents=True, exist_ok=True)
@@ -238,24 +230,6 @@ def chep_thu_muc(nguon: Path, dich: Path) -> int:
             shutil.copy2(f, d)
             n += 1
     return n
-
-
-def kiem_manifest(thu_muc: Path) -> list[str]:
-    """Đối chiếu `MANIFEST.sha256` (định dạng sha256sum, RUNBOOK §8.6). Không có tệp đó thì không kết luận gì (danh sách rỗng)."""
-    m = thu_muc / "MANIFEST.sha256"
-    if not m.is_file():
-        return []
-    loi = []
-    for dong in m.read_text(encoding="utf-8").splitlines():
-        if not dong.strip():
-            continue
-        ma, ten = dong.split(maxsplit=1)
-        f = thu_muc / ten.strip().lstrip("*")
-        if not f.is_file():
-            loi.append(f"thiếu {f.name}")
-        elif sha256(f) != ma.lower():
-            loi.append(f"sai mã băm {f.name}")
-    return loi
 
 
 def va_tokenizer(thu_muc: Path, goc: Path) -> None:

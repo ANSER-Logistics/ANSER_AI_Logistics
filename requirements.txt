@@ -50,6 +50,9 @@ python-multipart>=0.0.31,<0.1
 # bản mới luôn đúng hơn bản cũ. Trần `<2027` chỉ ép nâng mỗi năm mà không bảo
 # vệ gì.
 pytz
+# offline_training/chay_pod.py (#325) đọc deploy/docker-compose.yml lúc khởi động pod. Trước đó PyYAML chỉ có
+# mặt vì transformers/chromadb kéo theo: cùng kiểu với openpyxl bên dưới, gói gián tiếp đổi là pod hỏng.
+PyYAML>=6,<7                    # 6.0.3
 requests<3
 scikit-learn>=1.6,<2            # 1.6.1
 # PHỤ THUỘC RUNTIME, không phải công cụ phát triển.
