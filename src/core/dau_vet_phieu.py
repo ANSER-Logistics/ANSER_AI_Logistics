@@ -6,8 +6,10 @@ NGHIỆP VỤ
 Tên hàng giống nhau chỉ nói cặp nào DỄ nhầm. Kho một ngành có hàng chục mã giống nhau ngang nhau, nên phải nhìn thêm vào từng phiếu:
 
   - giao A mà phiếu ghi B: sổ có một phiếu xuất B đúng bằng số lệch, và khách của phiếu đó trước giờ hay lấy A, không lấy B;
+  - đơn ghi B, phiếu ghi B, mà kho lấy nhầm A ra giao: phiếu hoàn toàn bình thường, khách đúng là hay lấy B. Lúc này thói quen khách KHÔNG được trừ điểm;
   - nhận B mà phiếu ghi A: sổ có một phiếu nhập A đúng bằng số lệch, đơn giá giống giá của B hơn giá của A;
-  - ngày tháng: từ ngày ghi nhầm trở đi, sổ của A lúc nào cũng phải còn dư ít nhất số lệch, còn sổ của B chỉ âm sau ngày đó.
+  - ngày tháng: từ ngày ghi nhầm trở đi, sổ của A lúc nào cũng phải còn dư ít nhất số lệch, còn sổ của B chỉ âm sau ngày đó;
+  - B bị ghi thêm một phiếu không phải của mình nên sổ của B hay có lúc âm, trong khi mã khác trong cùng sổ thì không.
 
 Điểm ở đây là tỉ số khả dĩ: phiếu này hợp với "ghi nhầm" hơn "ghi đúng" bao nhiêu lần. Nó chỉ dùng để XẾP THỨ TỰ mã nào nên đếm, nên hỏi trước.
 
@@ -39,7 +41,13 @@ _DO_TAN_GIA = 0.05          # giá nhập của một mã trôi chừng này gi�
 _DO_TAN_TOI_THIEU = 0.02
 _DU_PHIEU_GIA = 20
 _TRAI_NGAY = 0.15           # sổ có lúc không đủ hàng cho giả thiết này: vẫn có thể, vì phiếu hay ghi muộn ngày, nhưng khó hơn nhiều
+_TRAI_NGAY_IT_NHAT = 0.02
 _TI_LE_NHAP = 0.5           # một phiếu nhập ghi nhầm so với một phiếu xuất ghi nhầm
+_KHO_LAY_NHAM = 0.5         # chừng này lần lệch là phiếu ghi ĐÚNG mà kho lấy nhầm hàng, giao thứ khác thay: khi đó thói quen của khách không nói gì
+_KHO_NHAN_NHAM = 0.3        # như trên cho phiếu nhập: phiếu ghi đúng, giá đúng, mà nhà cung cấp giao lộn hoặc kho xếp lộn
+_TIN_THOI_QUEN_AM = 0.3     # sổ âm mà chưa đếm: phiếu nào của mã âm cũng có thể là phiếu sai, nên thói quen khách chỉ được góp chừng này
+_NHAM_THI_AM = 0.4          # bị ghi thêm một phiếu không phải của mình thì sổ của mã đó hay tụt xuống âm
+_TRAN_TUNG_AM = 50.0
 
 
 class DauVet:
@@ -72,9 +80,13 @@ class DauVet:
                     self._nha_cung_cap[p.doi_tuong] += 1
         self._duoi: dict[str, tuple[list[dt.date], list[float]]] = {}
         self._bat_dau_am: dict[str, dt.date] = {}
+        self._thap: dict[str, float] = {khoa_ma(d.code): min(d.closing_qty, 0.0) for d in lines}
         for d in lines:
             if (ma := khoa_ma(d.code)) in khop:
                 self._duoi[ma] = self._thap_nhat_ve_sau(ma, d.opening_qty)
+                self._thap[ma] = min([self._thap[ma], *self._duoi[ma][1]])
+        # Sổ hầu như không mã nào từng âm thì phiếu vào sổ đúng ngày, nên trái ngày gần như loại hẳn; sổ hay nhập muộn thì chỉ trừ điểm.
+        self._trai_ngay = min(_TRAI_NGAY, max(_TRAI_NGAY_IT_NHAT, 0.5 * sum(1 for x in self._thap.values() if x < -_TOL) / max(len(self._thap), 1)))
         self._tong = max(sum(self._ma.values()), 1)
         self._so_ma = max(len(self._gia), 1)
         xuat = [p for ds in self._xuat.values() for p in ds]
@@ -87,6 +99,15 @@ class DauVet:
         self._quen_ban = _muc_tin([(self._ban[p.doi_tuong, p.ma] - 1, self._ma_nhap[p.ma] - 1, self._nha_cung_cap[p.doi_tuong] / len(nhap)) for p in nhap])
         lech_gia = sorted(abs(math.log(p.tien_nhap / p.nhap / goc)) for ds in self._nhap.values() for p in ds if p.tien_nhap and p.tien_nhap > 0 and (goc := self._gia.get(p.ma)))
         self._tan_gia = max(_DO_TAN_TOI_THIEU, 1.5 * lech_gia[len(lech_gia) // 2]) if len(lech_gia) >= _DU_PHIEU_GIA else _DO_TAN_GIA
+
+    def so_tung_am(self, ma: str, sl: float) -> float:
+        """
+        Sổ của `ma` có lúc âm trong kỳ: hoặc phiếu xuất ghi nhầm vào nó, hoặc phiếu nhập vào sổ muộn. Kho nào nhập sổ muộn thì nhiều mã cùng âm, nên so với
+        tỉ lệ mã từng âm của CHÍNH SỔ NÀY. Âm sâu hơn số lệch thì ghi nhầm chừng đó chưa giải thích được. Trả tỉ số khả dĩ của việc `ma` là mã bị ghi thêm.
+        """
+        nen = (sum(1 for x in self._thap.values() if x < -_TOL) + 1) / (len(self._thap) + 10)
+        x = self._thap.get(khoa_ma(ma), 0.0)
+        return min(_NHAM_THI_AM / nen, _TRAN_TUNG_AM) if -sl - _TOL <= x < -_TOL else (1 - _NHAM_THI_AM) / (1 - nen)
 
     def _nen_ma(self, ma: str, bot: int) -> float:
         return (self._ma[ma] - bot + 0.5) / (self._tong + 0.5 * self._so_ma)
@@ -120,8 +141,8 @@ class DauVet:
     def _hop_ngay(self, p: "Phieu", a: str, b: str) -> float:
         """Kho không bán được thứ mình không có: trừ lại số lệch từ ngày đó thì A không được âm, cộng lại cho B thì B không được còn âm."""
         sl, ta, tb = p.xuat or p.nhap, self._thap_nhat_tu(a, p.ngay), self._thap_nhat_tu(b, p.ngay)
-        return (_TRAI_NGAY if ta is not None and ta < sl - _TOL else 1.0) * (
-            _TRAI_NGAY if (tb is not None and tb + sl < -_TOL) or (p.ngay is not None and b in self._bat_dau_am and p.ngay > self._bat_dau_am[b]) else 1.0)
+        return (self._trai_ngay if ta is not None and ta < sl - _TOL else 1.0) * (
+            self._trai_ngay if (tb is not None and tb + sl < -_TOL) or (p.ngay is not None and b in self._bat_dau_am and p.ngay > self._bat_dau_am[b]) else 1.0)
 
     def _hay_lay(self, khach: str, ma: str, bot: int) -> float:
         """Xác suất một dòng của khách này là mã này. `bot` = 1 khi bỏ chính phiếu đang xét ra."""
@@ -137,11 +158,13 @@ class DauVet:
         return quen(a, 0) / quen(b, 1)
 
     def _xuat_nham(self, p: "Phieu", a: str, b: str, *, biet_so: bool = True, cung: int = 1) -> float:
-        """`biet_so` = False: chỉ biết lệch ÍT NHẤT chừng này nên phiếu nào của `b` cũng có thể là phiếu sai. Thói quen khách khi đó là trung bình của nhiều phiếu không liên quan, nên bỏ, chỉ còn ngày tháng.
+        """`biet_so` = False: chỉ biết lệch ÍT NHẤT chừng này nên phiếu nào của `b` cũng có thể là phiếu sai. Thói quen khách khi đó là trung bình của nhiều phiếu không liên quan, nên chỉ góp một phần.
         `cung` = số phiếu của khách này đang bị nghi là sai, tính cả phiếu này: phiếu đang nghi không được làm chứng rằng khách quen lấy `b`."""
         if not biet_so:
-            return self._hop_ngay(p, a, b)
-        return min(self._hay_lay(p.doi_tuong, a, 0) / self._hay_lay(p.doi_tuong, b, cung) * self._hop_so_luong(a, b, p.xuat), _TRAN_THOI_QUEN) * self._hop_ngay(p, a, b)
+            # So với mức bán chung của hai mã, để mã bán chạy không tự nhiên được điểm.
+            r = self._hay_lay(p.doi_tuong, a, 0) / self._hay_lay(p.doi_tuong, b, 1) / (self._nen_ma(a, 0) / self._nen_ma(b, 1))
+            return (1 - _TIN_THOI_QUEN_AM + _TIN_THOI_QUEN_AM * min(r, _TRAN_THOI_QUEN)) * self._hop_ngay(p, a, b)
+        return (_KHO_LAY_NHAM + (1 - _KHO_LAY_NHAM) * min(self._hay_lay(p.doi_tuong, a, 0) / self._hay_lay(p.doi_tuong, b, cung) * self._hop_so_luong(a, b, p.xuat), _TRAN_THOI_QUEN)) * self._hop_ngay(p, a, b)
 
     def _hay_ban(self, p: "Phieu", ma: str, bot: int) -> float:
         """Nhà cung cấp của phiếu này trước giờ có bán mã `ma` không."""
@@ -149,7 +172,7 @@ class DauVet:
         return (self._ban[p.doi_tuong, ma] - bot + self._quen_ban * nen) / (self._ma_nhap[ma] - bot + self._quen_ban)
 
     def _nhap_nham(self, p: "Phieu", a: str, b: str) -> float:
-        return self._gia_nham(p, a, b) * (min(self._hay_ban(p, b, 0) / self._hay_ban(p, a, 1), _TRAN_THOI_QUEN) if p.doi_tuong else 1.0)
+        return _KHO_NHAN_NHAM * _TI_LE_NHAP * self._hop_ngay(p, a, b) + (1 - _KHO_NHAN_NHAM) * self._gia_nham(p, a, b) * (min(self._hay_ban(p, b, 0) / self._hay_ban(p, a, 1), _TRAN_THOI_QUEN) if p.doi_tuong else 1.0)
 
     def _gia_nham(self, p: "Phieu", a: str, b: str) -> float:
         ga, gb = self._gia.get(a), self._gia.get(b)

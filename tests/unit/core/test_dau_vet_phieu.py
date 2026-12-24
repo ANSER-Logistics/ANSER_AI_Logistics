@@ -2,7 +2,13 @@
 
 import datetime as dt
 
-from src.core.cap_ma_hang import DanhMuc, anh_em_theo_lech, cap_mot_ben_thieu, cap_tu_so_dem
+from src.core.cap_ma_hang import (
+    DanhMuc,
+    anh_em_theo_lech,
+    cap_mot_ben_thieu,
+    cap_tu_so_dem,
+    cap_tu_ton_am,
+)
 from src.core.inventory import InventoryLine
 from src.core.kiem_ke import KiemKe
 from src.core.so_chi_tiet import Phieu, SoChiTiet, dau_vet_phieu
@@ -57,8 +63,8 @@ def test_ngay_ghi_nham_phai_truoc_ngay_so_am():
     lines, so = _kho(phieu, TEN)
     dv = dau_vet_phieu(so, lines)
     p_an, p_dung = (p for p in so.phieu if p.ma == "BL0" and p.xuat == 30)
-    assert dv._hop_ngay(p_an, "BL3", "BL0") == 0.15                     # trừ lại 30 thì BL0 vẫn còn âm về sau
-    assert dv._hop_ngay(p_dung, "BL4", "BL0") == 0.15                   # sổ đã âm từ trước phiếu này
+    assert dv._hop_ngay(p_an, "BL3", "BL0") == dv._trai_ngay < 0.15                     # trừ lại 30 thì BL0 vẫn còn âm về sau
+    assert dv._hop_ngay(p_dung, "BL4", "BL0") == dv._trai_ngay                   # sổ đã âm từ trước phiếu này
 
 
 def test_so_chi_tiet_thieu_phieu_thi_khong_noi_gi():
@@ -184,3 +190,75 @@ def test_mot_khach_bi_ghi_nham_hai_phieu_thi_hai_phieu_do_khong_tu_lam_chung():
     dv = dau_vet_phieu(so, lines)
     assert dv.ti_so("BL3", "BL0", 20) > 5 * dv.ti_so("BL5", "BL0", 20)
     assert anh_em_theo_lech(DanhMuc.tu(lines, dv), "BL0", 20.0, 3)[0] == "BL3"
+
+
+def _kho_lay_nham():
+    """Phiếu ghi đúng BL0 cho Bình (Bình vẫn hay lấy BL0) mà kho đưa BL1."""
+    return _kho([*[("BL0", 0, 17 if i == 3 else 3, "Bình", 0) for i in range(14)], *[("BL1", 0, 3, "Chi", 0) for _ in range(14)],
+                 *[(m, 0, 7, "Chi", 0) for m in TEN if m not in ("BL0", "BL1")]], TEN)
+
+
+def test_kho_lay_nham_hang_thi_thoi_quen_khach_khong_duoc_xoa_dau_vet():
+    """Phiếu trông hoàn toàn bình thường, nhưng vẫn là phiếu duy nhất đúng số lệch."""
+    lines, so = _kho_lay_nham()
+    assert dau_vet_phieu(so, lines).ti_so("BL1", "BL0", 17) >= 0.5
+
+
+def test_nha_cung_cap_giao_lon_thi_gia_dung_van_con_nghi():
+    """Phiếu nhập BL1 đúng giá BL1, nhưng hàng về là BL6: giá không tố cáo được, số lượng thì có."""
+    gia = {m: 1000.0 + 700 * i for i, m in enumerate(TEN)}
+    lines, so = _kho([("BL1", 24, 0, "NCC", gia["BL1"]), ("BL2", 40, 0, "NCC", gia["BL2"])], TEN, gia=gia)
+    dv = dau_vet_phieu(so, lines)
+    assert dv.ti_so("BL1", "BL6", 24) > 3 * dv.ti_so("BL2", "BL6", 24)
+
+
+def test_ma_tung_am_so_dang_nghi_hon_nhung_so_nhap_muon_thi_khong():
+    phieu = [("BL0", 0, 95, "Bình", 0), ("BL0", 0, 9, "Dũng", 0), ("BL0", 50, 0, "NCC", 1000.0)]        # BL0 có lúc âm 4, cuối kỳ dương 46
+    dv = dau_vet_phieu(*reversed(_kho(phieu, TEN)))
+    assert dv.so_tung_am("BL0", 9) > 2 and dv.so_tung_am("BL1", 9) < 1
+    assert dv.so_tung_am("BL0", 3) < 1                                      # âm 4 thì ghi nhầm 3 chưa giải thích hết
+    muon = [(m, n, x, k, g) for m in TEN for n, x, k, g in ((0, 104, "Chi", 0), (50, 0, "NCC", 1000.0))]
+    assert dau_vet_phieu(*reversed(_kho(muon, TEN))).so_tung_am("BL0", 9) < 1      # cả sổ nhập muộn thì từng âm không nói lên gì
+
+
+def test_ma_kia_hut_them_thi_lay_so_tren_phieu():
+    """Giao nhầm 17, BL0 lại hụt thêm 3 nên chỉ còn thừa 14: số nhầm phải là 17 trên phiếu, không phải 14."""
+    lines, so = _kho_lay_nham()
+    c = cap_tu_so_dem(lines, {**dict.fromkeys(TEN, 0.0), "BL1": -17.0, "BL0": 14.0}, DanhMuc.tu(lines, dau_vet_phieu(so, lines)))[0]
+    assert (c.so_ghi_thua, c.so_ghi_thieu, c.so_luong) == ("BL1", "BL0", 17)
+
+
+def test_mat_mot_bao_du_hai_bao_nho_o_kho_hay_hao_thi_khong_noi_chac():
+    lines = [*_kho([], TEN)[0], _dong("XM50", "Keo dán gạch xám bao 50kg", "Bao", 100, 0, 0, 400_000), _dong("XM25", "Keo dán gạch xám bao 25kg", "Bao", 100, 0, 0, 210_000)]
+    hao = {m: -2.0 for m in list(TEN)[:6]}
+    for them, chac in (({}, True), (hao, False)):
+        viec = lap_viec(lines, [], KiemKe(so_dem={m: 100.0 + {"XM50": -1.0, "XM25": 2.0, **them}.get(m, 0.0) for m in (*TEN, "XM50", "XM25")})).viec
+        v = [v for v in viec if v["loai"] == "doi_bao_bi"]
+        assert [x["chac_chan"] == KHOP for x in v] == [chac]
+
+
+KHAC_TEN = {**TEN, "KE05": "Giấy nhám P320 Nikko", "KE06": "Keo dán gỗ 200g"}
+
+
+def test_canh_nhau_tinh_theo_ma_hoac_theo_ten():
+    dm = DanhMuc.tu(_kho([], {"A1": "Vít đen 3cm", "A2": "Ấm nhôm", "A3": "Bàn chải", "A8": "Bút bi", "A9": "Vít bắn tôn", "Z1": "Vòi nước"})[0])
+    assert dm.canh_nhau("A1", "A2") == 1 and dm.canh_nhau("A2", "A3") == 1       # theo mã
+    assert dm.canh_nhau("A1", "Z1") == 1                                           # theo tên, có dấu hay không cũng xếp như nhau
+    assert dm.canh_nhau("A2", "Z1") == 0
+
+
+def test_so_am_vi_bam_lech_dong_sang_mot_ma_khac_han_ten():
+    """Nhập 60 KE06 mà gõ vào KE05 theo đúng giá KE06, rồi bán KE06 tới âm."""
+    gia = {**dict.fromkeys(KHAC_TEN, 1000.0), "KE05": 3_000.0, "KE06": 21_000.0}
+    phieu = [("KE05", 60, 0, "NCC", 3_000.0), ("KE05", 60, 0, "NCC", 21_000.0), *[("KE06", 0, 40, k, 0) for k in ("An", "Bình", "Chi")]]
+    lines, so = _kho(phieu, KHAC_TEN, gia=gia)
+    c = cap_tu_ton_am(lines, None, DanhMuc.tu(lines, dau_vet_phieu(so, lines)))["KE06"][0]
+    assert c.so_ghi_thua == "KE05" and "cạnh nhau trong danh sách" in c.ly_do[0]
+    assert "KE05" not in [x.so_ghi_thua for x in cap_tu_ton_am(lines)["KE06"]]           # chỉ có bảng tổng hợp thì không đủ để nêu tên khác hẳn
+
+
+def test_dem_ca_kho_hai_ma_ke_nhau_lech_nguoc_dung_bang_thi_neu_cap():
+    lines, so = _kho([("KE06", 0, 9, "An", 0), ("KE05", 0, 5, "An", 0)], KHAC_TEN)
+    hao = {"BL1": -1.0, "BL5": -2.0, "BL9": 1.0}
+    c = cap_tu_so_dem(lines, {**dict.fromkeys(KHAC_TEN, 0.0), **hao, "KE05": -10.0, "KE06": 9.0}, DanhMuc.tu(lines, dau_vet_phieu(so, lines)))
+    assert ("KE05", "KE06", 9.0) in [(x.so_ghi_thua, x.so_ghi_thieu, x.so_luong) for x in c]
