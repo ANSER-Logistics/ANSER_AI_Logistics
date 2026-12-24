@@ -48,6 +48,7 @@ from src.core import han_nghia_vu, metrics
 from src.core import hoa_don_dien_tu as hddt
 from src.core import inventory as inv
 from src.core import inventory_import as inv_import
+from src.core import kiem_ke as kk
 from src.core import partner_import as pi
 from src.core import period_diff as pdiff
 from src.core import receivables as rcv
@@ -1224,10 +1225,20 @@ class OpenInvoiceIn(_ToolIn):
     remaining: Optional[float] = Field(None, ge=-1e15, le=1e15)
 
 
+class StockCountLineIn(_ToolIn):
+    """Một dòng phiếu đếm kho. `quantity` bỏ trống = CHƯA ĐẾM, không phải đếm được 0."""
+    code: str = Field(..., min_length=1, max_length=100)
+    name: str = Field("", max_length=500)
+    unit: str = Field("", max_length=50)
+    quantity: Optional[float] = Field(None, ge=0, le=1e12)
+
+
 class HealthReportRequest(_ToolIn):
     """POST /tools/health-report — mọi phần đều tuỳ chọn, nhưng phải có ít nhất một. Phần vắng được ghi "chưa kiểm"."""
     inventory: Optional[PeriodSideIn] = None
     previous_inventory: Optional[PeriodSideIn] = Field(None, description="Bản xuất SỚM hơn của cùng kỳ, để tìm chứng từ bị sửa")
+    stock_count: list[StockCountLineIn] = Field(default_factory=list, max_length=20000, description="Số đếm kho thực tế, để so với `inventory`")
+    stock_count_date: Optional[date] = None
     customers: list[PartnerIn] = Field(default_factory=list, max_length=20000)
     suppliers: list[PartnerIn] = Field(default_factory=list, max_length=20000)
     products: list[ProductIn] = Field(default_factory=list, max_length=20000)
@@ -1262,6 +1273,7 @@ async def tool_health_report(req: HealthReportRequest, x_api_token: Optional[str
             ten_cong_ty=req.company_name,
             ton_kho=_kho(req.inventory),
             ton_kho_truoc=_kho(req.previous_inventory),
+            kiem_ke=kk.tu_cac_dong([(x.code, x.name, x.unit, x.quantity) for x in req.stock_count], req.stock_count_date) if req.stock_count else None,
             khach_hang=[pi.Partner(**p.model_dump(exclude={"role"}), role=pi.KHACH_HANG) for p in req.customers],
             nha_cung_cap=[pi.Partner(**p.model_dump(exclude={"role"}), role=pi.NHA_CUNG_CAP) for p in req.suppliers],
             hang_hoa=[] if thieu_co else [vc.SanPham(**p.model_dump()) for p in req.products],
@@ -1275,7 +1287,11 @@ async def tool_health_report(req: HealthReportRequest, x_api_token: Optional[str
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     metrics.dem_phat_hien(sum(kq["tom_tat"]["so_phat_hien"].values()), bool(kq["chua_kiem"]))
-    return {**{k: v for k, v in kq.items() if k != "noi_dung"}, "docx_base64": base64.b64encode(kq["noi_dung"]).decode("ascii")}
+    return {
+        **{k: v for k, v in kq.items() if k not in ("noi_dung", "phieu_dem")},
+        "docx_base64": base64.b64encode(kq["noi_dung"]).decode("ascii"),
+        "phieu_dem_base64": base64.b64encode(kq["phieu_dem"]).decode("ascii") if kq["phieu_dem"] else None,
+    }
 
 
 # ===========================================================================
