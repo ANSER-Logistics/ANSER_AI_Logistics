@@ -3,6 +3,7 @@
 import pytest
 
 from src.core.cap_ma_hang import (
+    DaDem,
     DanhMuc,
     anh_em,
     cap_mot_ben,
@@ -199,3 +200,22 @@ def test_bo_som_khong_lam_doi_diem_cua_doi_con_dang_xet():
             if a != b:
                 du = dm.giong(a, b)
                 assert dm.giong(a, b, 0.3) == du if du >= 0.3 else dm.giong(a, b, 0.3) < 0.3
+
+
+def test_dem_san_tren_bang_lech_ra_dung_nhu_dem_tung_lan():
+    """`DaDem` xếp sẵn để tìm nhanh; phải bằng đúng cách đếm thẳng, kể cả ở các mức bằng nhau."""
+    dong = [InventoryLine(code=f"A{i}", name=f"Dây điện loại {i % 4} cỡ {i % 3 + 1}.5", unit="m", closing_qty=float(i * 7 % 40)) for i in range(40)]
+    dm = DanhMuc.tu(dong)
+    lech = {f"A{i}": float((0, -3, 2, 5, -5, 12, -1)[i % 7]) for i in range(0, 40, 2)}
+    dem = DaDem(dm, lech)
+    co = {m: max(dm.dong[m].closing_qty, dm.dong[m].closing_qty + d, 1.0) for m, d in lech.items()}
+    for m, d in lech.items():
+        for k in dm.dong:
+            muc = dm.giong(m, k) - 1e-9
+            assert dem.so_ma_giong(m, muc, True) == sum(1 for x in dm.dong if x != m and dm.giong(m, x) >= muc)
+            assert dem.so_ma_giong(m, muc, False) == sum(1 for x in lech if x != m and dm.giong(m, x) >= muc)
+        if d:
+            phan = 0.0 if abs(d) <= 3 else abs(d) / co[m]
+            dung = [x for x, y in lech.items() if x != m and abs(y) >= abs(d) - 0.01 and abs(y) / co[x] >= phan - 1e-9]
+            assert dem.so_ma_lech_co_do(m, abs(d)) == len(dung)
+            assert dem.so_ma_lech_co_do(m, abs(d), "A2") == len([x for x in dung if x != "A2"])

@@ -31,6 +31,7 @@ from src.core.cap_ma_hang import (
     LECH_RO,
     THUONG_TOI_THIEU,
     CapMa,
+    DaDem,
     DanhMuc,
     anh_em,
     anh_em_theo_lech,
@@ -40,7 +41,6 @@ from src.core.cap_ma_hang import (
     cap_tu_ton_am,
     cung_ho,
     lech_vat,
-    so_ma_lech_co_do,
 )
 from src.core.dau_vet_phieu import DauVet
 from src.core.findings import MUC_DO
@@ -857,7 +857,8 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
             ra.viec.append(_viec_ton_am(d, [] if dong[d.code] is not d else ung_vien.get(d.code, []), dong, lech.get(d.code), tien_am.get(d.code)))
     if ra.lech is not None:
         # Lệch cỡ mà nhiều mã khác cũng lệch thì là hao hụt, đếm sót: để ở danh sách đếm lại, không kéo thêm một mã nữa vào câu hỏi. Mã khách tự chọn thì luôn hỏi.
-        thuong = {m: so_ma_lech_co_do(dm, m, abs(d), lech) for m, d in con.items() if m in dm.dong}
+        da_dem = DaDem(dm, lech)
+        thuong = {m: da_dem.so_ma_lech_co_do(m, abs(d)) for m, d in con.items() if m in dm.dong}
         dang_hoi = {m: con[m] for m, t in thuong.items() if m not in da_co and (m in chon or t < THUONG_TOI_THIEU)}
         thua_ra = cap_mot_ben(dm, {m: d for m, d in dang_hoi.items() if d > _QTY_TOL}, lech)
         thieu_ra = cap_mot_ben_thieu(dm, {m: -d for m, d in dang_hoi.items() if d < -_QTY_TOL}, lech)

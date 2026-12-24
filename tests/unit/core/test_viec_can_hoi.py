@@ -590,3 +590,13 @@ def test_gia_mot_lit_chi_so_trong_cung_mot_thu_hang():
            _d("A2", "Dầu Alpha phuy 200L", dvt="phuy", gia=2_000_000), _d("B2", "Dầu Beta phuy 200L", dvt="phuy", gia=2_000_000), _d("A3", "Dầu Alpha chai 1L", gia=1_000_000)]
     ma = [v["ma"] for v in _viec_gia_lit(kho, DanhMuc.tu(kho), set()) if len(v["ma"]) == 2]
     assert ma == [["A1", "A2"], ["A1", "A3"], ["B1", "B2"], ["A2", "A3"]]
+
+
+def test_kho_lon_dem_du_ma_lech_nhieu_van_chay_nhanh():
+    """Một phần mười số mã lệch thì có hàng chục nghìn đôi phải xét; bản cũ đi hết danh mục ở từng đôi: 1.000 mã mất 14 giây, 5.000 mã quá mười phút."""
+    kho = [_d(f"M{i:05d}", f"Nhớt loại {i % 37} can {i % 5}L", 20 + i % 50, "can") for i in range(1000)]
+    dem = KiemKe(so_dem={d.code: d.closing_qty + ((-3, 2, -1, 5, -8, 1)[i // 10 % 6] if i % 10 == 0 else 0) for i, d in enumerate(kho)})
+    phat_hien = audit_inventory(kho)["findings"]
+    dau = time.perf_counter()
+    assert lap_viec(kho, phat_hien, dem).viec
+    assert time.perf_counter() - dau < 6

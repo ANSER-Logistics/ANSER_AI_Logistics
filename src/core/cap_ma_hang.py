@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import math
 import re
+from array import array
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import lru_cache, partial
 from itertools import zip_longest
 from statistics import median
-from typing import Iterable, Optional
+from typing import Iterable, Mapping, Optional, Sequence
 
 from src.core.dau_vet_phieu import DauVet
 from src.core.inventory import InventoryLine
@@ -150,7 +152,9 @@ class DanhMuc:
     ti_le_lech: float = 0.1                             # phần mã đã đếm lệch vài đơn vị: kho này hao hụt, đếm sót nhiều hay ít
     dau_vet: Optional[DauVet] = None                    # có sổ chi tiết thì xếp thứ tự bằng cả phiếu, không chỉ bằng tên
     # Đọc cỡ bao bì từ tên một lần cho mỗi mã: kho 5.000 mã mà đọc lại ở từng cặp thì mất cả chục giây.
+    _nho_hang: dict[str, dict[str, float]] = field(default_factory=dict)
     _nho_goc: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    _nho_so_hieu: dict[str, frozenset[str]] = field(default_factory=dict)
     _nho_ten: dict[tuple[tuple[str, ...], tuple[str, ...]], float] = field(default_factory=dict)          # một thứ hàng có nhiều cỡ: so tên một lần cho cả nhóm
     _nho_le: dict[str, tuple[list[str], Optional[float], str]] = field(default_factory=dict)
     _nho_don_vi: dict[str, tuple[Optional[float], str]] = field(default_factory=dict)
@@ -183,12 +187,20 @@ class DanhMuc:
         Độ giống nhau 0..1. Tên là chính; mã hàng chỉ góp phần nhỏ vì mã đánh số thứ tự (VT00016, VT00017) không nói gì về hàng.
         `it_nhat`: người gọi bỏ mọi đôi dưới mức này, nên tên đã quá khác thì trả 0 luôn, khỏi so mã (danh mục 5.000 mã có vài trăm nghìn đôi phải xét).
         """
+        if (hang := self._nho_hang.get(a)) is not None:
+            return hang[b]
         ta, tb = self._ten[a], self._ten[b]
         if (ten := self._nho_ten.get((ta.goc, tb.goc))) is None:
             if len(self._nho_ten) >= _TOI_DA_NHO_TEN:
                 self._nho_ten.clear()
             ten = self._nho_ten[ta.goc, tb.goc] = 0.8 * _jaccard_mem(ta.goc, tb.goc, self._idf_ten)
         return 0.0 if ten + 0.2 < it_nhat - 1e-9 else ten + 0.2 * _jaccard_mem(ta.ma, tb.ma, self._idf_ma)
+
+    def hang_giong(self, ma: str) -> dict[str, float]:
+        """`giong(ma, k)` với mọi `k` của danh mục, nhớ lại: một mã lệch bị hỏi câu này hàng nghìn lần."""
+        if (hang := self._nho_hang.get(ma)) is None:
+            hang = self._nho_hang[ma] = {k: self.giong(ma, k) for k in self.dong}
+        return hang
 
     def canh_nhau(self, a: str, b: str) -> float:
         """
@@ -234,6 +246,12 @@ class DanhMuc:
     def khoa_goc(self, ma: str) -> tuple[str, ...]:
         """Hai mã `cung_goc` khi và chỉ khi khoá này bằng nhau và không rỗng."""
         return self._nho_goc[ma]
+
+    def so_hieu(self, ma: str) -> frozenset[str]:
+        """Các số từ ba chữ số trở lên trong tên."""
+        if ma not in self._nho_so_hieu:
+            self._nho_so_hieu[ma] = frozenset(_SO_HIEU_RE.findall(" ".join(self._ten[ma].goc)))
+        return self._nho_so_hieu[ma]
 
     def chiet_duoc(self, lon: str, nho: str) -> float:
         """
@@ -447,6 +465,8 @@ def _da_dem_quanh(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float], so_to
 
     if so_toi_thieu and sum(1 for m in lech if m != ma and m in dm.dong and dm.giong(ma, m) >= NGUONG_GIONG) < so_toi_thieu:
         return False
+    if all(k in lech for k in dm.dong if k != ma):          # đếm đủ cả danh mục thì không còn mã nào để nghi
+        return any(m != ma and m in dm.dong for m in lech)
     da = sum(nang(m) for m in lech if m != ma and m in dm.dong)
     cac = [nang(k) for k in dm.dong if k != ma and k not in lech]
     con = sum(cac)
@@ -487,7 +507,7 @@ def _gia_khac_han(a: InventoryLine, b: InventoryLine) -> bool:
 
 def _chung_so_hieu(dm: DanhMuc, a: str, b: str) -> bool:
     """Hai tên cùng mang một số hiệu ("6205-2RS" với "6205-ZZ"): cặp dễ nhầm điển hình dù phần còn lại của tên khác nhau."""
-    return bool(set(_SO_HIEU_RE.findall(" ".join(dm._ten[a].goc))) & set(_SO_HIEU_RE.findall(" ".join(dm._ten[b].goc))))
+    return not dm.so_hieu(a).isdisjoint(dm.so_hieu(b))
 
 
 def cung_ho(dm: DanhMuc, a: str, b: str) -> bool:
@@ -570,39 +590,71 @@ def lech_vat(d: InventoryLine, lech: float) -> bool:
     return abs(lech) <= min(_DEM_SOT, _DEM_SOT_TOI_DA * max(d.closing_qty, d.closing_qty + lech)) + _QTY_TOL
 
 
-def so_ma_lech_co_do(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float], bo: Iterable[str] = ()) -> int:
+class DaDem:
     """
-    Bao nhiêu mã khác đã đếm cũng lệch từ `sl` trở lên, cả về số lẫn về phần trên lượng hàng. Kho nào cũng có mức hao hụt, đếm sót riêng của nó:
-    lệch 3 ở kho mà chục mã cùng lệch 2, 3 thì không nói lên gì, lệch 3 ở kho mà mọi mã khác khớp sổ thì đáng hỏi.
+    Các phép đếm trên cùng một bảng lệch, xếp sẵn một lần. Kho 5.000 mã lệch một phần mười thì có vài chục nghìn đôi phải xét, đôi nào cũng đi hết danh mục là mất cả chục phút.
     """
-    def co(m: str) -> float:
-        return max(dm.dong[m].closing_qty, dm.dong[m].closing_qty + lech.get(m, 0.0), 1.0)
 
-    bo, phan = {ma, *bo}, 0.0 if sl <= HAO_HUT + _QTY_TOL else sl / co(ma)         # vài đơn vị thì mã tồn ít hay nhiều cũng lệch được như nhau
-    return sum(1 for m, d in lech.items() if m not in bo and m in dm.dong and abs(d) >= sl - _QTY_TOL and abs(d) / co(m) >= phan - 1e-9)
+    def __init__(self, dm: DanhMuc, lech: Mapping[str, float]) -> None:
+        self.dm, self.lech = dm, {m: d for m, d in lech.items() if m in dm.dong}
+        self.do_lon = sorted(abs(d) for d in self.lech.values())
+        self.thieu, self.thua = sorted(-d for d in self.lech.values() if d < 0), sorted(d for d in self.lech.values() if d > 0)
+        self._giong: dict[tuple[str, bool], array[float]] = {}
+        self._co_do: dict[tuple[float, float], int] = {}
+
+    def so_ma_giong(self, m: str, muc: float, ca_danh_muc: bool) -> int:
+        """Bao nhiêu mã khác (của cả danh mục, hay chỉ các mã đã đếm) giống `m` từ `muc` trở lên."""
+        if (day := self._giong.get((m, ca_danh_muc))) is None:
+            hang = self.dm.hang_giong(m)
+            day = self._giong[m, ca_danh_muc] = array("d", sorted(hang[k] for k in (self.dm.dong if ca_danh_muc else self.lech) if k != m))
+        return len(day) - bisect_left(day, muc)
+
+    def so_ma_lech_co_do(self, ma: str, sl: float, bo: str = "") -> int:
+        """
+        Bao nhiêu mã khác đã đếm cũng lệch từ `sl` trở lên, cả về số lẫn về phần trên lượng hàng. Kho nào cũng có mức hao hụt, đếm sót riêng của nó:
+        lệch 3 ở kho mà chục mã cùng lệch 2, 3 thì không nói lên gì, lệch 3 ở kho mà mọi mã khác khớp sổ thì đáng hỏi.
+        """
+        phan = 0.0 if sl <= HAO_HUT + _QTY_TOL else sl / self._co(ma)         # vài đơn vị thì mã tồn ít hay nhiều cũng lệch được như nhau
+        if (tat_ca := self._co_do.get((sl, phan))) is None:
+            tat_ca = self._co_do[sl, phan] = sum(1 for m in self.lech if self._cung_co(m, sl, phan))
+        return tat_ca - sum(1 for m in {ma, bo} if m in self.lech and self._cung_co(m, sl, phan))
+
+    def _co(self, m: str) -> float:
+        return max(self.dm.dong[m].closing_qty, self.dm.dong[m].closing_qty + self.lech.get(m, 0.0), 1.0)
+
+    def _cung_co(self, m: str, sl: float, phan: float) -> bool:
+        d = abs(self.lech[m])
+        return d >= sl - _QTY_TOL and d / self._co(m) >= phan - 1e-9
 
 
-def _so_cap_tinh_co(dm: DanhMuc, a: str, b: str, lech: dict[str, float]) -> float:
+def _tu(day: Sequence[float], muc: float) -> int:
+    """Số phần tử từ `muc` trở lên của một dãy đã xếp."""
+    return len(day) - bisect_left(day, muc)
+
+
+def _so_cap_tinh_co(dm: DanhMuc, a: str, b: str, dem: DaDem) -> float:
     """
     Nếu mọi mã lệch chỉ vì hao hụt thì trong kho trung bình có mấy đôi vừa lệch ngược chiều vừa giống nhau cỡ hai mã này. Kho ba chục mã khác nhau thì gần 0,
     nên một đôi như vậy đáng hỏi; kho vài trăm mã na ná nhau thì có cả chục đôi, và đôi nào cũng chỉ là tình cờ.
     """
     giong, n = dm.giong(a, b), max(len(dm.dong) - 1, 1)
-    phan = max(sum(1 for k in dm.dong if k != m and dm.giong(m, k) >= giong - 1e-9) for m in (a, b)) / n
-    return phan * sum(1 for d in lech.values() if d < -_QTY_TOL) * sum(1 for d in lech.values() if d > _QTY_TOL)
+    phan = max(dem.so_ma_giong(m, giong - 1e-9, True) for m in (a, b)) / n
+    return phan * (len(dem.thieu) - bisect_right(dem.thieu, _QTY_TOL)) * (len(dem.thua) - bisect_right(dem.thua, _QTY_TOL))
 
 
-def _tinh_co(dm: DanhMuc, a: str, da: float, b: str, db: float, lech: dict[str, float]) -> float:
+def _tinh_co(dm: DanhMuc, a: str, da: float, b: str, db: float, dem: DaDem) -> float:
     """
     `a` thiếu, `b` thừa, bù nhau đúng bằng hoặc suýt soát: nếu chỉ do tình cờ thì trong các mã ĐÃ ĐẾM trung bình có mấy đôi như vậy. Ba điều làm nó hiếm: ít mã giống nhau tới mức này,
     ít mã khác lệch cỡ đó, và trong sổ chi tiết có phiếu hợp với việc ghi lẫn. Sổ có nhiều chuyện cùng lúc thì từng đôi vẫn được xét riêng như vậy.
     """
-    sl, ho, giong, dem = min(-da, db), abs(da + db), dm.giong(a, b), [k for k in lech if k in dm.dong]
-    phan = max(sum(1 for k in dem if k != m and dm.giong(m, k) >= giong - 1e-9) for m in (a, b)) / max(len(dem) - 1, 1)
-    khac = [abs(lech[k]) for k in dem if k not in (a, b) and abs(lech[k]) >= sl / 2]          # mã chỉ lệch vặt thì không thể tình cờ lệch cỡ này
-    cung_so = (1 + ho) * (sum(1 for x in khac if abs(x - sl) <= ho + _QTY_TOL) + 0.5 * min(1.0, LECH_RO / sl)) / (len(khac) + 1)
+    sl, ho, giong = min(-da, db), abs(da + db), dm.giong(a, b)
+    phan = max(dem.so_ma_giong(m, giong - 1e-9, False) for m in (a, b)) / max(len(dem.lech) - 1, 1)
+    # Mã chỉ lệch vặt (dưới nửa số này) thì không thể tình cờ lệch cỡ này. Bớt hai mã đang xét ra khỏi các phép đếm.
+    khac = _tu(dem.do_lon, sl / 2) - 2
+    cung_co = _tu(dem.do_lon, max(sl / 2, sl - ho - _QTY_TOL)) - (len(dem.do_lon) - bisect_right(dem.do_lon, sl + ho + _QTY_TOL)) - sum(1 for x in (-da, db) if abs(x - sl) <= ho + _QTY_TOL)
+    cung_so = (1 + ho) * (cung_co + 0.5 * min(1.0, LECH_RO / sl)) / (khac + 1)
     ti = None if dm.dau_vet is None else dm.dau_vet.ti_so(a, b, dm.cong_phieu_lech(a, b, -da, db)[1] or sl)
-    thieu, thua = (sum(1 for k in dem if dau * lech[k] >= sl / 2) for dau in (-1, 1))
+    thieu, thua = _tu(dem.thieu, sl / 2), _tu(dem.thua, sl / 2)
     return phan * thieu * thua * cung_so / math.sqrt(1.0 if ti is None else max(_SAN_PHIEU, min(ti, _PHIEU_CHAC_NHO)))
 
 
@@ -672,6 +724,7 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
     thua = {m: d for m, d in lech.items() if d > _QTY_TOL and m in dm.dong}
     thieu_dau, thua_dau = dict(thieu), dict(thua)
     ra: list[CapMa] = []
+    dem = DaDem(dm, lech)
     lap = Counter(round(abs(d), 2) for d in (*thieu.values(), *thua.values()))      # đúng một mã thiếu và một mã thừa cùng mức này -> 2
 
     cap = [(hang, -c.diem - cong, a, b, c if c.khop or c.doi_bao_bi or so is None else replace(c, so_luong=so)) for a, da in thieu.items() for b, db in thua.items()
@@ -683,7 +736,7 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
             return min(-da, db) >= LECH_RO and -1.0 - _QTY_TOL <= du <= HAO_HUT + _QTY_TOL
         return db >= _SL_KHONG_TAM_THUONG or dm.giong(a, b) >= NGUONG_GIONG      # lệch một, hai cái thì mã nào cũng trùng số với nhau được
 
-    hiem = {(a, b): h for a, da in thieu.items() for b, db in thua.items() if dang_xet(a, da, b, db) for h in (_tinh_co(dm, a, da, b, db, lech),) if h < _HIEM}
+    hiem = {(a, b): h for a, da in thieu.items() for b, db in thua.items() if dang_xet(a, da, b, db) for h in (_tinh_co(dm, a, da, b, db, dem),) if h < _HIEM}
     da_co = {(a, b) for _, _, a, b, _ in cap}
     cap += [(4, h, a, b, CapMa(a, b, dm.cong_phieu_lech(a, b, -thieu[a], thua[b])[1] or min(-thieu[a], thua[b]), dm.giong(a, b), ly_do=(
         "mã này thiếu đúng bằng số mã kia thừa, dù hai tên khác hẳn nhau" if abs(thieu[a] + thua[b]) <= _QTY_TOL else "hai mã lệch ngược chiều, gần bù nhau, dù hai tên khác hẳn nhau",)))
@@ -694,7 +747,7 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
     le_loi = max((abs(d) for m, d in lech.items() if m in dm.dong and khop_voi[m] != 1), default=0.0)
 
     # Mã đang âm trên sổ thì thiếu phiếu nhập, không phải hao hụt.
-    tu_nhien = [abs(d) for m, d in lech.items() if m in dm.dong and khop_voi[m] != 1 and dm.dong[m].closing_qty >= 0]
+    tu_nhien = sorted(abs(d) for m, d in lech.items() if m in dm.dong and khop_voi[m] != 1 and dm.dong[m].closing_qty >= 0)
 
     def chua_chac(a: str, b: str, sl: float) -> bool:
         if max(khop_voi[a], khop_voi[b]) > 1 or (sl < LECH_RO and _GAP_HAO_HUT * le_loi > sl):
@@ -704,7 +757,7 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
             return True         # sổ chi tiết đủ phiếu mà không phiếu nào ghi số đó
         if dm.dau_vet is not None and dm.dau_vet.so_quen(a, b, sl) >= _SO_QUEN:
             return True         # hai mã đều hay bán đúng số này: hai lỗi riêng cũng dễ trùng số
-        if sum(1 for x in tu_nhien if x >= _GAN_HAO_HUT * sl) >= THUONG_TOI_THIEU and (phieu is None or phieu < _PHIEU_CHAC):
+        if _tu(tu_nhien, _GAN_HAO_HUT * sl) >= THUONG_TOI_THIEU and (phieu is None or phieu < _PHIEU_CHAC):
             return True         # chỗ khác trong kho tự nhiên cũng lệch cỡ này; một mã lệch lớn thì có chuyện riêng của nó, chưa phải mức hao hụt của kho
         # Mới đếm một phần thì có thể còn mã khác cũng lệch đúng chừng đó. Phải có phiếu đúng số đó trong sổ chi tiết, hoặc đã đếm phần lớn các mã dễ nhầm với cả hai.
         return dem_chua_du(a, b, sl)
@@ -716,8 +769,8 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
 
     cap = [(hang, d, a, b, replace(c, khop=False) if c.khop and chua_chac(a, b, c.so_luong) else c) for hang, d, a, b, c in cap]
     # Mã đã nằm trong một cặp khớp đúng bằng, lệch hơn vài đơn vị, thì không tính vào mức hao hụt của kho: ba cặp nhầm cùng lúc không làm nhau thành "chuyện thường".
-    nen = {m: d for m, d in lech.items() if khop_voi[m] != 1 or abs(d) <= HAO_HUT + _QTY_TOL}
-    cap = [(hang, d, a, b, replace(c, thuong=max(so_ma_lech_co_do(dm, a, -lech[a], nen, (b,)), so_ma_lech_co_do(dm, b, lech[b], nen, (a,))))) for hang, d, a, b, c in cap]
+    nen = DaDem(dm, {m: d for m, d in lech.items() if khop_voi[m] != 1 or abs(d) <= HAO_HUT + _QTY_TOL})
+    cap = [(hang, d, a, b, replace(c, thuong=max(nen.so_ma_lech_co_do(a, -lech[a], b), nen.so_ma_lech_co_do(b, lech[b], a)))) for hang, d, a, b, c in cap]
     def khong_co_phieu(c: CapMa) -> bool:
         """Sổ chi tiết đủ phiếu mà không phiếu nào ghi cỡ số đó hợp với việc nhầm hai mã này."""
         ti = dm.dau_vet.ti_so(c.so_ghi_thua, c.so_ghi_thieu, c.so_luong) if dm.dau_vet is not None else None
@@ -725,7 +778,7 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
 
     # Hai tên khác hẳn nhau, số cũng không bằng nhau: phải có phiếu làm chứng mới đáng hỏi, không thì mã nào lệch nhiều cũng ghép được với nhau.
     cap = [x for x in cap if x[0] < _HANG_CHI_CO_SO or (x[2], x[3]) in hiem or (dm.dau_vet is not None and (dm.dau_vet.ti_so(x[2], x[3], x[4].so_luong) or 0.0) >= _PHIEU_RO)]
-    ro = [x for x in cap if x[4].khop or x[4].doi_bao_bi or (x[2], x[3]) in hiem or (not khong_co_phieu(x[4]) and x[4].thuong < THUONG_TOI_THIEU or _so_cap_tinh_co(dm, x[2], x[3], lech) < _TINH_CO)]
+    ro = [x for x in cap if x[4].khop or x[4].doi_bao_bi or (x[2], x[3]) in hiem or (not khong_co_phieu(x[4]) and x[4].thuong < THUONG_TOI_THIEU or _so_cap_tinh_co(dm, x[2], x[3], dem) < _TINH_CO)]
     # Lệch cỡ hao hụt thì đôi nào cũng ghép được. Không có cặp nào rõ hơn thì hỏi đúng MỘT đôi hợp lý nhất, phần còn lại để ở danh sách đếm lại.
     cap = sorted(ro, key=lambda x: x[:4]) or sorted(cap, key=lambda x: (x[4].thuong, *x[:4]))[:1]
 
@@ -851,7 +904,8 @@ def anh_em_theo_lech(dm: DanhMuc, ma: str, lech: float, toi_da: int = 2) -> list
         return []
     con = [k for k in dm.dong if k != ma and (lech < 0 or dm.dong[k].closing_qty >= lech - _QTY_TOL)]
     if dm.dau_vet is None or dm.dau_vet.ti_so(ma, ma, abs(lech)) is None:
-        return [k for k in anh_em(dm, ma, len(dm.dong)) if k in con][:toi_da]
+        duoc = set(con)
+        return [k for k in anh_em(dm, ma, len(dm.dong)) if k in duoc][:toi_da]
     diem = {k: dm.giong(ma, k) + _CANH_NHAU * dm.canh_nhau(ma, k) + _NANG_BAO_BI_DEM * dm.bao_bi_gan(ma, k) + (dm.cong_phieu_lech(ma, k, -lech, None) if lech < 0 else dm.cong_phieu_lech(k, ma, None, lech))[0] for k in con}
     if lech < 0:
         diem = {k: v + math.log(dm.dau_vet.so_tung_am(k, -lech)) / _TEN_SO_VOI_PHIEU for k, v in diem.items()}
@@ -865,11 +919,12 @@ def anh_em(dm: DanhMuc, ma: str, toi_da: int = 2) -> list[str]:
     """
     if ma not in dm.dong:
         return []
-    theo_ten = sorted((k for k in dm.dong if k != ma), key=lambda k: (-dm.giong(ma, k), k))
+    muc = dm.hang_giong(ma)
+    theo_ten = sorted((k for k in dm.dong if k != ma), key=lambda k: (-muc[k], k))
     cung_so = [k for k in theo_ten if _chung_so_hieu(dm, ma, k) or cung_ho(dm, ma, k)]
     giong = [k for k in theo_ten if dm.giong(ma, k) >= NGUONG_GIONG]
     xen_ke = [k for cap in zip_longest(cung_so[:_TOI_DA_CUNG_SO], giong) for k in cap if k is not None]
     return list(dict.fromkeys([*xen_ke, *cung_so]))[:toi_da]
 
 
-__all__ = ["CapMa", "DanhMuc", "LECH_RO", "NGUONG_GIONG", "THUONG_TOI_THIEU", "anh_em", "anh_em_theo_lech", "cap_mot_ben", "cap_mot_ben_thieu", "cap_tu_so_dem", "cap_tu_ton_am", "cung_ho", "lech_vat", "quy_cach", "so_ma_lech_co_do"]
+__all__ = ["CapMa", "DaDem", "DanhMuc", "LECH_RO", "NGUONG_GIONG", "THUONG_TOI_THIEU", "anh_em", "anh_em_theo_lech", "cap_mot_ben", "cap_mot_ben_thieu", "cap_tu_so_dem", "cap_tu_ton_am", "cung_ho", "lech_vat", "quy_cach"]
