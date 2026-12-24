@@ -309,3 +309,54 @@ def test_tong_lech_thi_noi_cot_nao_va_ma_nao_dang_xem():
     assert any("mã A1, B1 tự nó cũng không cân" in w for w in hai.warnings)
     khong_ro = parse_inventory_table(_bang_gon([a, b], [17, 5, 5, 40]))
     assert not khong_ro.ok and not any("mã A1" in w or "mã B1" in w for w in khong_ro.warnings)
+
+
+# ── Bảng của phần mềm khác và Excel tự kẻ ────────────────────────────────────
+
+_SO = [10, 1000, 5, 500, 3, 300, 12, 1200]
+_KY = ["Từ ngày 01/07/2026 đến ngày 31/07/2026"]
+
+
+@pytest.mark.parametrize("bang", [
+    [_KY, ["Mã hàng", "Tên hàng", "Tồn đầu kì", "Giá trị đầu kì", "SL nhập", "Giá trị nhập", "SL xuất", "Giá trị xuất", "Tồn cuối kì", "Giá trị cuối kì"],
+     ["SL mặt hàng: 1", None, *_SO], ["A1", "Ống", *_SO]],
+    [_KY, ["Stt", "Mã vật tư", "Tên vật tư", "Đvt", "Tồn đầu", "Dư đầu", "SL nhập", "Tiền nhập", "SL xuất", "Tiền xuất", "Tồn cuối", "Dư cuối"],
+     [1, "A1", "Ống", "cái", *_SO], [None, None, "Tổng cộng", None, *_SO]],
+    [_KY, ["Mã SKU", "Tên phiên bản sản phẩm", "Đơn vị tính", "Tồn đầu kỳ", "Giá trị tồn đầu kỳ", "Nhập trong kỳ", "Giá trị nhập trong kỳ",
+           "Xuất trong kỳ", "Giá trị xuất trong kỳ", "Tồn cuối kỳ", "Giá trị tồn cuối kỳ"], ["A1", "Ống", "cái", *_SO]],
+    [["Tháng 7 năm 2026"], ["Mã VT", "Tên, quy cách", "ĐVT", "Tồn đầu kỳ", None, "Nhập trong kỳ", None, "Xuất trong kỳ", None, "Tồn cuối kỳ", None],
+     [None, None, None, *["SL", "Thành tiền"] * 4], ["A1", "Ống", "cái", *_SO], ["Cộng", None, None, *_SO]],
+], ids=["mot_tang_gia_tri", "ton_va_du", "nhap_trong_ky", "hai_tang_thanh_tien"])
+def test_bang_cua_phan_mem_khac_doc_du_so_luong_va_tien(bang):
+    r = parse_inventory_table(bang)
+    [d] = r.lines
+    assert r.ok and (r.period_start, r.period_end) == ("2026-07-01", "2026-07-31")
+    assert [d.opening_qty, d.opening_value, d.in_qty, d.in_value, d.out_qty, d.out_value, d.closing_qty, d.closing_value] == _SO
+
+
+@pytest.mark.parametrize("cuoi", ["Tồn", "Còn lại", "Dư cuối kỳ"])
+def test_excel_tu_ke_chi_co_so_luong(cuoi):
+    r = parse_inventory_table([["Quý 3/2026"], ["STT", "Mã", "Tên hàng", "Ngày nhập gần nhất", "Tồn đầu", "Nhập", "Xuất", cuoi], [1, "A1", "Ống", "02/07/2026", 10, 5, 3, 12]])
+    [d] = r.lines
+    assert r.ok and (d.opening_qty, d.in_qty, d.out_qty, d.closing_qty, d.closing_value) == (10, 5, 3, 12, None)
+    assert (r.period_start, r.period_end) == ("2026-07-01", "2026-09-30")
+
+
+def test_nhap_xuat_chia_nhieu_cot_thi_bao_thieu_chu_khong_lay_mot_phan():
+    r = parse_inventory_table([_KY, ["Mã hàng", "Tên hàng", "Tồn đầu kỳ", "Nhập NCC", "Nhập trả hàng", "Xuất bán", "Xuất huỷ", "Tồn cuối kỳ"], ["A1", "Ống", 10, 5, 0, 3, 0, 12]])
+    assert not r.ok and any("số lượng nhập, số lượng xuất" in w and "cộng lại thành một cột" in w for w in r.warnings)
+
+
+def test_qua_nua_so_dong_khong_can_thi_coi_la_lay_nham_cot():
+    r = parse_inventory_table([_KY, ["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn cuối"], *([f"A{i}", "Ống", 10, 5, 0, 3] for i in range(4))])
+    assert not r.ok and any("4 trên 4 dòng" in w for w in r.warnings)
+
+
+def test_tong_cong_nam_o_cot_ten_van_duoc_doi_chieu():
+    r = parse_inventory_table([_KY, ["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn cuối"], ["A1", "Ống", 10, 5, 3, 12], [None, "Tổng cộng", 10, 5, 3, 13]])
+    assert not r.ok
+
+
+def test_bang_khong_co_cot_ma_thi_noi_cach_sua():
+    r = parse_inventory_table([_KY, ["Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn cuối"], ["Ống", 10, 5, 3, 12]])
+    assert not r.ok and any("thêm một cột 'Mã'" in w for w in r.warnings)

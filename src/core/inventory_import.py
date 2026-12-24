@@ -26,9 +26,10 @@ Không lớp nào tự sửa dữ liệu. Lệch thì báo, để người quy�
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from src.core.doc_xlsx import TRAN_DONG_BANG_DANH_MUC, doc_dong_xlsx, doc_dong_xlsx_bytes
 from src.core.inventory import InventoryLine
@@ -50,18 +51,44 @@ _THOUSAND_GROUPS_RE = re.compile(r"[+-]?\d{1,3}(?:\.\d{3})+")
 _WAREHOUSE_RE = re.compile(r"(?<!tồn )\bkho\s*:\s*([^,;\n]+)", re.IGNORECASE)
 # Dòng cộng: "Tổng cộng", "Tổng", "Cộng", "Tổng số", "Cộng nhóm hàng..."
 _DONG_CONG_RE = re.compile(r"(tong|cong)(\s+(cong|so)\b.*|\s*:.*)?")
-# Bản xuất chọn cột tay có tiêu đề MỘT tầng: "Số lượng đầu kỳ", "SL tồn cuối kỳ", "Giá trị nhập kho".
-_COT_MOT_TANG_RE = re.compile(r"(so luong|sl|gia tri|don gia)(?: bq| binh quan)?(?: ton)? (dau ky|nhap|xuat|cuoi ky)(?: kho)?(?: trong ky)?")
+# Tên cột ngoài đời, tiêu đề một hay hai tầng: "Số lượng đầu kỳ", "SL tồn cuối kỳ", "Giá trị đầu kì", "Tồn đầu", "Dư cuối", "Tiền nhập", "Nhập trong kỳ", "Còn lại".
+# Tên phải ghép TRỌN từ các mảnh dưới đây. "Ngày nhập gần nhất", "Nhập trả hàng", "Xuất huỷ" có chữ lạ thì không nhận: thà báo thiếu cột còn hơn lấy một phần
+# số nhập làm cả số nhập.
+_GIAI_DOAN = (("opening", r"(?:ton |so du |du )?(?:kho )?dau(?: ky| ki| thang| nam)?"), ("closing", r"(?:ton |so du |du )?(?:kho )?cuoi(?: ky| ki| thang| nam)?|con lai"),
+              ("in", r"nhap(?: kho)?"), ("out", r"xuat(?: kho)?"))
+_LOAI_SO = (("unit", r"don gia(?: bq| binh quan)?|gia (?:bq|binh quan)"), ("value", r"gia tri|gt|tri gia|thanh tien|tien"), ("qty", r"so luong|sl|tong(?: so)?"))
+_TRONG_KY = r"(?: trong (?:ky|ki|thang|nam))?"
+_THANG_RE = re.compile(r"(thang|quy)\s*(\d{1,2})\s*(?:/|-|nam)?\s*(20\d{2})")
 
 # (nhóm cột, cột con) -> tên trường trong InventoryLine
 _GROUPS = {"dau ky": "opening", "nhap": "in", "xuat": "out", "cuoi ky": "closing"}
 _SUBS = {"so luong": "qty", "gia tri": "value", "don gia": "unit"}
-_SUBS_MOT_TANG = {**_SUBS, "sl": "qty"}
 
 
 def _norm(value: Any) -> str:
     """Bỏ dấu, gộp khoảng trắng, hạ chữ thường — để so khớp tên cột."""
     return bo_dau(value)
+
+
+def _doc_ten_cot(text: str) -> tuple[str, str]:
+    """Tên cột đã bỏ dấu → (giai đoạn, loại số); thiếu phần nào thì để trống phần đó. "ton dau ky" → ("opening", ""), "tien nhap" → ("in", "value"), "sl" → ("", "qty")."""
+    for loai, mau in (*_LOAI_SO, ("", "")):
+        truoc = rf"(?:{mau}) (?:ton )?" if mau else ""
+        for giai_doan, mau_gd in _GIAI_DOAN:
+            if re.fullmatch(rf"{truoc}(?:{mau_gd}){_TRONG_KY}", text) or (mau and re.fullmatch(rf"(?:{mau_gd}){_TRONG_KY} (?:{mau})", text)):
+                # "Dư đầu", "Dư cuối" đứng cạnh "Tồn đầu", "Tồn cuối" là tiền; đứng một mình thì không biết là gì, _build_columns xử.
+                return giai_doan, "du" if not loai and re.match(r"(so )?du ", text) else loai
+        if mau and re.fullmatch(mau, text):
+            return "", loai
+    return "", ""
+
+
+def _la_nhom(text: str) -> bool:
+    return any(text.startswith(n) for n in _GROUPS) or bool(_doc_ten_cot(text)[0])
+
+
+def _la_cot_con(text: str) -> bool:
+    return any(text.startswith(n) for n in _SUBS) or (not _doc_ten_cot(text)[0] and bool(_doc_ten_cot(text)[1]))
 
 
 def parse_vn_number(value: Any) -> Optional[float]:
@@ -146,11 +173,12 @@ class ParseResult:
 
 
 def _is_code_label(text: str) -> bool:
-    return text.startswith("ma hang") or text.startswith(("ma vat tu", "ma san pham")) or text in {"ma", "ma vt", "ma sp", "ma hh"}
+    return text.startswith(("ma hang", "ma vat tu", "ma san pham", "ma vthh")) or text in {"ma", "ma vt", "ma sp", "ma hh", "ma sku", "sku", "ma noi bo"}
 
 
-def _row_has(row: list[Any], names: tuple[str, ...]) -> bool:
-    return any(any(_norm(c).startswith(n) for n in names) for c in row)
+def _is_name_label(text: str) -> bool:
+    return (text.startswith(("ten hang", "ten vat tu", "ten san pham", "ten phien ban", "ten vthh", "ten mat hang", "ten, qu", "ten quy cach"))
+            or text in {"ten", "ten vt", "ten sp", "ten hh", "san pham", "mat hang", "hang hoa"})
 
 
 @dataclass
@@ -181,8 +209,8 @@ def _find_header(rows: list[list[Any]]) -> Optional[_Header]:
     Đoán sai một dòng là mất sạch cột số mà vẫn đọc được mã hàng — tức là ra
     một bảng trông bình thường với mọi con số bằng 0.
     """
-    groups = tuple(_GROUPS)
-    subs = tuple(_SUBS)
+    def co(row: list[Any], la: Callable[[str], bool]) -> bool:
+        return any(la(_norm(c)) for c in row)
 
     for i, row in enumerate(rows):
         if not any(_is_code_label(_norm(c)) for c in row):
@@ -190,8 +218,8 @@ def _find_header(rows: list[list[Any]]) -> Optional[_Header]:
         below = rows[i + 1] if i + 1 < len(rows) else []
         above = rows[i - 1] if i > 0 else []
 
-        sub_i = i if _row_has(row, subs) else (i + 1 if _row_has(below, subs) else i)
-        group_i = i if _row_has(row, groups) else (i - 1 if _row_has(above, groups) else i)
+        sub_i = i if co(row, _la_cot_con) else (i + 1 if co(below, _la_cot_con) else i)
+        group_i = i if co(row, _la_nhom) else (i - 1 if co(above, _la_nhom) else i)
         return _Header(label_i=i, group_i=group_i, sub_i=sub_i)
     return None
 
@@ -209,6 +237,8 @@ def _build_columns(rows: list[list[Any]], hdr: _Header) -> dict[str, int]:
     width = max(len(label_row), len(group_row), len(sub_row))
 
     cols: dict[str, int] = {}
+    mot_tang: list[tuple[str, str, int]] = []               # (giai đoạn, loại số, cột) của tên cột tự nó đã nói đủ
+    con_ton = -1                                            # cột chỉ ghi "Tồn": là cuối kỳ khi ba cột kia đã có
     current = ""
     for idx in range(width):
         raw_group = _norm(group_row[idx]) if idx < len(group_row) else ""
@@ -220,7 +250,9 @@ def _build_columns(rows: list[list[Any]], hdr: _Header) -> dict[str, int]:
             # Ô có chữ nhưng không phải tên nhóm. Nếu là tên cột con thì vẫn
             # thuộc nhóm đang mở (header một tầng); ngược lại đã ra khỏi vùng
             # nhóm nên đóng lại, đừng kéo nhầm sang cột kế bên.
-            if raw_group and not any(raw_group.startswith(s) for s in _SUBS):
+            if (gd := _doc_ten_cot(raw_group)[0]):
+                current = gd
+            elif raw_group and not _la_cot_con(raw_group):
                 current = ""
 
         # Nhãn cột lấy từ dòng nhãn; một số bản xuất để nhãn ở dòng cột con.
@@ -228,14 +260,16 @@ def _build_columns(rows: list[list[Any]], hdr: _Header) -> dict[str, int]:
             label = _norm(candidate[idx]) if idx < len(candidate) else ""
             if _is_code_label(label):
                 cols.setdefault("code", idx)
-            elif label.startswith(("ten hang", "ten vat tu", "ten san pham")) or label in {"ten", "ten vt", "ten sp", "ten hh"}:
+            elif _is_name_label(label):
                 cols.setdefault("name", idx)
-            elif label in {"dvt", "don vi tinh"}:
+            elif label in {"dvt", "don vi tinh", "don vi", "dv tinh", "dv"}:
                 cols.setdefault("unit", idx)
             elif label.startswith("ten kho"):
                 cols.setdefault("warehouse", idx)
-            elif (m := _COT_MOT_TANG_RE.fullmatch(label)):
-                cols.setdefault(f"{_GROUPS[m.group(2)]}_{_SUBS_MOT_TANG[m.group(1)]}", idx)
+            elif label in {"ton", "ton kho", "tong ton"}:
+                con_ton = idx
+            elif (doc := _doc_ten_cot(label))[0]:
+                mot_tang.append((*doc, idx))
 
         sub = _norm(sub_row[idx]) if idx < len(sub_row) else ""
         if current:
@@ -243,6 +277,21 @@ def _build_columns(rows: list[list[Any]], hdr: _Header) -> dict[str, int]:
                 if sub.startswith(key):
                     cols.setdefault(f"{current}_{short}", idx)
                     break
+            else:
+                gd, loai = _doc_ten_cot(sub)
+                if loai and not gd:
+                    cols.setdefault(f"{current}_{loai}", idx)
+
+    # Tên nói rõ loại số thì nhận trước. Tên trần ("Nhập", "Tồn đầu") là số lượng, trừ khi cột số lượng của giai đoạn đó đã có. Ô gộp của tiêu đề hai tầng
+    # ("Tồn đầu kỳ" trên "SL" và "Thành tiền") cũng là tên trần, nhưng cột số lượng đã nhận ở vòng trên nên không đè lên được.
+    for gd, loai, idx in sorted(dict.fromkeys(mot_tang), key=lambda x: x[1] in ("", "du")):
+        if loai == "du":
+            co_ton = any(g == gd and lo == "" for g, lo, _ in mot_tang) or f"{gd}_qty" in cols
+            cols.setdefault(f"{gd}_{'value' if co_ton else 'qty'}", idx)
+        else:
+            cols.setdefault(f"{gd}_{loai or 'qty'}", idx)
+    if con_ton >= 0 and all(f"{gd}_qty" in cols for gd in ("opening", "in", "out")):
+        cols.setdefault("closing_qty", con_ton)
     return cols
 
 
@@ -271,6 +320,10 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
         (d0, m0, y0), (d1, m1, y1) = dates[0], dates[1]
         res.period_start = f"{y0}-{int(m0):02d}-{int(d0):02d}"
         res.period_end = f"{y1}-{int(m1):02d}-{int(d1):02d}"
+    elif (m := _THANG_RE.search(_norm(blob))) and 1 <= int(m[2]) <= (12 if m[1] == "thang" else 4):
+        dau, cuoi = (int(m[2]), int(m[2])) if m[1] == "thang" else (int(m[2]) * 3 - 2, int(m[2]) * 3)
+        res.period_start = f"{m[3]}-{dau:02d}-01"
+        res.period_end = f"{m[3]}-{cuoi:02d}-{monthrange(int(m[3]), cuoi)[1]:02d}"
     else:
         res.warnings.append(
             "Không đọc được khoảng thời gian của kỳ — các kiểm tra phụ thuộc số "
@@ -279,7 +332,9 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
 
     hdr = _find_header(rows)
     if hdr is None:
-        res.warnings.append("Không tìm thấy dòng tiêu đề có cột 'Mã hàng'. Bảng sai định dạng?")
+        co_ten = any(any(_is_name_label(_norm(c)) for c in r) and any(_la_nhom(_norm(c)) for c in r) for r in rows[:30])
+        res.warnings.append("Bảng có tên hàng mà không có cột mã hàng: thêm một cột 'Mã', đánh số 1, 2, 3 cũng được, và dùng đúng mã đó trong phiếu đếm." if co_ten
+                            else "Không tìm thấy dòng tiêu đề có cột 'Mã hàng'. Bảng sai định dạng?")
         res.checks = {"missing_columns": ["header"], "mismatches": []}
         return res
 
@@ -293,7 +348,7 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
                if k not in cols]
     if missing:
         res.warnings.append(
-            f"Thiếu cột số lượng: {', '.join(missing)}. Bản xuất có thể bị cắt cột "
+            f"Thiếu cột: {', '.join(_TEN_COT[k] for k in missing)}. Nhập hay xuất chia nhiều cột (nhập mua, nhập trả...) thì cộng lại thành một cột. Bản xuất có thể bị cắt cột "
             "(PDF nhiều trang thường tách Xuất kho / Cuối kỳ sang trang riêng)."
         )
 
@@ -312,7 +367,7 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
 
         name = str(_cell(row, cols.get("name")) or "").strip()
         unit = str(_cell(row, cols.get("unit")) or "").strip()
-        if first.startswith("tong cong") or _norm(code_text).startswith("tong cong"):
+        if first.startswith("tong cong") or _norm(code_text).startswith("tong cong") or (not code_text and _norm(name).startswith("tong cong")):
             totals_row = row
             continue
         if not name and not unit and any(_DONG_CONG_RE.fullmatch(x) for x in (first, _norm(code_text))):
@@ -376,6 +431,7 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
             "khả năng bảng bị LỆCH CỘT lúc đọc. Đối chiếu lại trước khi dùng số."
         )
         res.warnings += _noi_lech_tong(res)
+        res.warnings += [f"{m['số_dòng']} trên {m['trên']} dòng có đầu kỳ cộng nhập trừ xuất khác cuối kỳ: xem cột nào bị lấy nhầm." for m in res.checks["mismatches"] if m["loại"] == "không_cân"]
     return res
 
 
@@ -453,6 +509,11 @@ def _verify(
     """
     mismatches: list[dict[str, Any]] = []
     mismatches += [{"loại": "đơn_giá", **m} for m in unit_mismatches]
+    # Đủ bốn cột mà quá nửa số dòng không cân thì gần như chắc là lấy nhầm cột (nhập chia nhiều cột, cột bị xê). Vài dòng không cân là việc của audit_inventory.
+    if all(f"{gd}_qty" in cols for gd in ("opening", "in", "out", "closing")):
+        lech = sum(abs(d.opening_qty + d.in_qty - d.out_qty - d.closing_qty) > _QTY_TOL for d in res.lines)
+        if lech >= 3 and lech * 2 > len(res.lines):
+            mismatches.append({"loại": "không_cân", "số_dòng": lech, "trên": len(res.lines)})
 
     totals_checked: dict[str, Any] = {}
     if totals_row is None and len(cong_nhom) == 1 and cong_nhom[0][1] in (0, len(res.lines)):
