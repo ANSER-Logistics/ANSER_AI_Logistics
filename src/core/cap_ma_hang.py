@@ -626,7 +626,28 @@ def _bu_nhau(dm: DanhMuc, a: str, da: float, b: str, db: float, duy_nhat: bool) 
     return (5, CapMa(a, b, sl, giong, ly_do=("hai mã lệch ngược chiều, bù nhau một phần",))) if sl >= max(_SL_KHONG_TAM_THUONG, _BU_TOI_THIEU * max(-da, db)) else None
 
 
-def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Optional[DanhMuc] = None) -> list[CapMa]:
+def _cap_cho_ma_hoi(dm: DanhMuc, m: str, lech: dict[str, float]) -> Optional[CapMa]:
+    """
+    Khách đã chỉ đích danh mã `m` lệch: mã đã đếm nào lệch ngược chiều mà hợp nhất với nó. Lệch 2 đơn vị thì cả kho nhìn vào là tình cờ, nhưng người hỏi về đúng mã
+    này cần một câu trả lời, nên nêu một mã, dưới dạng câu hỏi. Không mã nào giống tên và cũng không phiếu nào làm chứng thì thôi.
+    """
+    sl = lech[m]
+
+    def hop(k: str) -> float:
+        thieu, thua = (-sl, lech[k]) if sl < 0 else (-lech[k], sl)
+        hao = thieu - thua              # hao hụt chỉ làm mã thiếu thiếu thêm, hoặc mã thừa bớt thừa
+        return _de_nham(dm, m, sl, k) * (1.0 if abs(hao) <= _QTY_TOL else dm.ti_le_lech / (1 if hao > 0 else 3) if abs(hao) <= HAO_HUT + _QTY_TOL and min(thieu, thua) >= abs(hao) else 0.0)
+
+    ung = {k: x for k, d in lech.items() if k in dm.dong and d * sl < 0 and abs(d) > _QTY_TOL and (x := hop(k)) > 0
+           and (dm.giong(m, k) >= _NGUONG_GIONG_YEU or (dm.cong_phieu_lech(*((m, k, -sl, lech[k]) if sl < 0 else (k, m, -lech[k], sl)))[0] > 0))}
+    if not ung:
+        return None
+    k = max(ung, key=lambda k: (ung[k], k))
+    a, b = (m, k) if sl < 0 else (k, m)
+    return CapMa(a, b, min(abs(sl), abs(lech[k])), dm.giong(m, k), ly_do=("trong các mã đã đếm, mã này lệch ngược chiều và hợp nhất với mã anh/chị hỏi",))
+
+
+def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Optional[DanhMuc] = None, ma_hoi: Iterable[str] = ()) -> list[CapMa]:
     """
     Từ độ lệch (số đếm trừ sổ) của từng mã ĐÃ đếm: các cặp mã giải thích được cho nhau. Mỗi mã nằm trong nhiều nhất một nhóm.
 
@@ -701,6 +722,18 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
                 ra.append(c)
                 del thieu[a], thua[b]
 
+    # Mã khách hỏi mà chưa có cặp rõ thì được chọn trước mã khác: không để mã nó cần bị ghép mất vào một đôi của hai mã chẳng ai hỏi.
+    ro_roi = {m for _, _, a, b, c in cap if c.khop or c.doi_bao_bi for m in (a, b)}
+    rieng: list[CapMa] = []
+    for m in ma_hoi:
+        con = {k: d for k, d in (*thieu.items(), *thua.items()) if k == m or k not in ro_roi}
+        if m not in con or m in ro_roi:
+            continue
+        cua_no = [x for x in cap if (x[2], x[3]) in hiem and m in (x[2], x[3]) and x[2] in con and x[3] in con]
+        x = min(cua_no, key=lambda x: (hiem[x[2], x[3]], *x[:4]))[4] if cua_no else _cap_cho_ma_hoi(dm, m, con)
+        if x is not None:
+            rieng.append(x)
+            del thieu[x.so_ghi_thua], thua[x.so_ghi_thieu]
     for hang, _, a, b, c in sorted(cap, key=lambda x: (hiem.get((x[2], x[3]), 0.0), *x[:4])):
         if (a, b) in hiem and a in thieu and b in thua:
             ra.append(c)
@@ -744,10 +777,10 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
         it_dau_hieu = dm.giong(c.so_ghi_thua, c.so_ghi_thieu) < NGUONG_GIONG or du > HAO_HUT + _QTY_TOL
         return c.so_luong <= HAO_HUT + _QTY_TOL or (it_dau_hieu and ((dm.dau_vet.ti_so(c.so_ghi_thua, c.so_ghi_thieu, c.so_luong) or 0.0) if dm.dau_vet is not None else 0.0) < _PHIEU_RO)
 
-    yeu = [c for c in ra if not c.khop and doi_yeu(c)]
+    yeu = [*rieng, *(c for c in ra if not c.khop and doi_yeu(c))]
     # Một thùng chiết ra hai cỡ chai là một chuyện, giữ cả hai dòng.
     bo = [c for c in yeu[1:] if not (c.doi_bao_bi and {c.so_ghi_thua, c.so_ghi_thieu} & {yeu[0].so_ghi_thua, yeu[0].so_ghi_thieu})]
-    return [c for c in ra if c not in bo]
+    return [*rieng, *(c for c in ra if c not in bo)]
 
 
 def _luong_quy_ra(dm: DanhMuc, ma: str, sl: float) -> float:

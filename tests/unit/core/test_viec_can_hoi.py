@@ -531,3 +531,19 @@ def test_ma_o_hai_kho_ma_dem_lech_thi_khong_vang_va_khong_neu_so_sai():
     k = lap_viec(lines, [], KiemKe(so_dem={d.code: d.closing_qty for d in lines} | {"NX08": 45}), CUOI)
     assert not any("NX08" in v["ma"] for v in k.viec)
     assert k.lech is not None and k.lech.nhieu_dong == ["NX08"]
+
+
+def test_ma_khach_hoi_lech_2_thi_duoc_ghep_truoc_doi_yeu_cua_ma_khac():
+    """A thiếu 2, B thừa 2, C thiếu 2: khách hỏi về A thì nêu A với B, không để B bị ghép mất với C."""
+    lines = [_d("A", "Sơn dầu Alpha xám đậm 0,45L"), _d("B", "Sơn dầu Alpha xám nhạt 0,45L"), _d("C", "Sơn dầu Alpha xám 0,45L"), *_kho()]
+    dem = KiemKe(so_dem={d.code: d.closing_qty for d in lines} | {"A": 48, "B": 52, "C": 48})
+    for hoi in ("A", "C"):
+        cap = [v for v in lap_viec(lines, [], dem, CUOI, ma_chon=[hoi]).viec if v["cap_ma"]]
+        assert (cap[0]["cap_ma"][0]["so_ghi_thua"], cap[0]["cap_ma"][0]["so_ghi_thieu"]) == (hoi, "B")
+        assert cap[0]["chac_chan"] == NGHI
+
+
+def test_ma_khach_hoi_ma_khong_ma_nao_hop_thi_khong_ghep_bua():
+    lines = [_d("A", "Sơn dầu Alpha 0,45L xám"), _d("Z", "Bugi Epsilon 7"), *_kho()]
+    dem = KiemKe(so_dem={d.code: d.closing_qty for d in lines} | {"A": 48, "Z": 52})
+    assert not [v for v in lap_viec(lines, [], dem, CUOI, ma_chon=["A"]).viec if v["cap_ma"]]

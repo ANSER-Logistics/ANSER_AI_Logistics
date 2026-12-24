@@ -776,6 +776,7 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
     da_co: set[str] = set()
     lech: dict[str, float] = {}
 
+    chon, ra.ma_chon_la = _khop_ma_chon(ma_chon, dm)
     if kiem_ke is not None and lines:
         ra.lech = so_voi_so_sach(lines, kiem_ke, cuoi_ky)
         lech = {m: d for m, d in ra.lech.lech.items() if m in dm.dong}
@@ -794,7 +795,7 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
                 ra.viec.append(chuyen)
                 da_co |= set(bu)
                 con = {m: d for m, d in con.items() if m not in bu}
-        cap = cap_tu_so_dem(lines, {m: d for m, d in lech.items() if m not in da_co}, dm)
+        cap = cap_tu_so_dem(lines, {m: d for m, d in lech.items() if m not in da_co}, dm, chon)
         trong_cap = {m for c in cap for m in (c.so_ghi_thua, c.so_ghi_thieu)}
         for nhom in _gom_ho(_gom_cap(cap), dm):
             trong = {m for c in nhom for m in (c.so_ghi_thua, c.so_ghi_thieu)}
@@ -823,7 +824,6 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
     else:
         con = {}
 
-    chon, ra.ma_chon_la = _khop_ma_chon(ma_chon, dm)
     chua_doi = {m for m in con if m in lech and (m in chon or not lech_vat(dong[m], lech[m]))}        # lệch thật mà chưa mã đã đếm nào giải thích được
     # Phần lệch đã có lời giải ở việc khác thì không đem giải thích thêm cho một mã âm: chỉ còn phần chưa ghép.
     ung_vien = cap_tu_ton_am(lines, {m: con.get(m, 0.0) if m in da_co else d for m, d in lech.items()}, dm)
