@@ -263,3 +263,30 @@ def test_dem_ca_kho_hai_ma_ke_nhau_lech_nguoc_dung_bang_thi_neu_cap():
     hao = {"BL1": -1.0, "BL5": -2.0, "BL9": 1.0}
     c = cap_tu_so_dem(lines, {**dict.fromkeys(KHAC_TEN, 0.0), **hao, "KE05": -10.0, "KE06": 9.0}, DanhMuc.tu(lines, dau_vet_phieu(so, lines)))
     assert ("KE05", "KE06", 9.0) in [(x.so_ghi_thua, x.so_ghi_thieu, x.so_luong) for x in c]
+
+
+# Hai mã khác ngành đứng ở hai đầu danh mục, xếp theo mã hay theo tên đều vậy: đứng kề nhau thì có thể là bấm lệch dòng, và máy được phép hỏi.
+KHAC_NGANH = {"AO": "Bạt che mưa 3x4m", **TEN, "ZD": "Đá cắt sắt 355x3,0x25mm"}
+
+
+def _nhieu_chuyen(lech, am=None, ten=KHAC_NGANH):
+    """Đếm cả kho, mỗi mã tồn sổ 100 trừ mã `am`; `lech` là số đếm trừ sổ. Trả việc có cặp mã và mọi việc."""
+    lines = [_dong(m, t, "Cái", 100, 0, 107 if m == am else 0, 50_000) for m, t in ten.items()]
+    return lap_viec(lines, [], KiemKe(so_dem={d.code: d.closing_qty + lech.get(d.code, 0.0) for d in lines})).viec
+
+
+def test_mot_ma_am_lech_lon_khong_lam_cap_khop_dung_bang_thanh_chua_chac():
+    v = _nhieu_chuyen({"BL3": -24.0, "BL0": 24.0, "AO": 60.0}, am="AO")
+    cap = [x for x in v if x["cap_ma"] and x["cap_ma"][0]["so_ghi_thua"] == "BL3"]
+    assert [x["chac_chan"] for x in cap] == [KHOP]
+
+
+def test_ma_da_co_loi_giai_thi_khong_ghep_them_voi_ma_am():
+    """BL3 thiếu 45 đã bù đúng BL0. Mã âm đếm thừa 40, tên gần giống BL3: đó là chuyện thiếu hoá đơn mua, không phải lẫn với BL3 lần nữa."""
+    v = _nhieu_chuyen({"BL3": -45.0, "BL0": 45.0, "ZD": 40.0}, am="ZD", ten={**TEN, "ZD": "Bu lông M8x55 cấp 8.8"})
+    assert [[c["so_ghi_thua"] for c in x["cap_ma"] or []] for x in v if "ZD" in x["ma"]] == [[]]
+
+
+def test_hai_ten_khac_han_so_gan_bang_nhau_ma_khong_co_phieu_thi_khong_ghep():
+    v = _nhieu_chuyen({"ZD": -13.0, "AO": 12.0})
+    assert not [x for x in v if x["cap_ma"] and {"ZD", "AO"} <= set(x["ma"])]

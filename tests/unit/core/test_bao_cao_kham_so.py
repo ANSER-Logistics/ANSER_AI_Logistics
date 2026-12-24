@@ -152,6 +152,14 @@ def test_cli_ghi_ngoai_repo_va_tu_choi_ghi_trong_repo(tmp_path, capsys):
     assert not (cli.GOC_REPO / "ket_qua").exists()
 
 
+def test_cli_xem_danh_muc_chi_ghi_mot_tep_va_khong_lap_bao_cao(tmp_path, capsys):
+    tep = mau.ghi_xlsx(tmp_path / "nxt.xlsx")
+    assert cli.main(["--ton-kho", str(tep), "--ra", str(tmp_path / "ra"), "--xem-danh-muc"]) == 0
+    assert [t.name for t in (tmp_path / "ra").iterdir()] == ["xem_danh_muc.txt"]
+    assert (tmp_path / "ra" / "xem_danh_muc.txt").read_text(encoding="utf-8").strip()
+    assert "DN-CAT-20" not in capsys.readouterr().out
+
+
 def test_so_thieu_hoac_dem_trung_phai_mang_nhan():
     khach = [Partner(code="K1", balance=1_000_000, role=KHACH_HANG), Partner(code="K2", balance=None, role=KHACH_HANG)]
     ncc = [Partner(code="N1", balance=1_000_000, role=NHA_CUNG_CAP)] * 2

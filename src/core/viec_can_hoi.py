@@ -175,11 +175,16 @@ def _viec_cap_khop(nhom: list[CapMa], dong: dict[str, InventoryLine], lech: dict
         lon, nho = list(dict.fromkeys(x.so_ghi_thua for x in nhom)), list(dict.fromkeys(x.so_ghi_thieu for x in nhom))
         phieu = (f"Nếu đúng thì phiếu còn thiếu là: xuất {' và '.join(f'{_sl(lech[m], dong[m].unit)} {m}' for m in lon)}, "
                  f"nhập {' và '.join(f'{_sl(lech[m], dong[m].unit)} {m}' for m in nho)}.")
+        # Một bao đếm sót giữa trăm bao, cạnh một lần nhầm mã khác, cũng ra y như đã chiết. Mới đếm một phần kho thì vài đơn vị đã là chưa rõ; đếm cả kho thì thiếu hai phuy trên bảy phuy không phải đếm sót.
+        it = min(ma, key=lambda k: abs(lech[k]))
+        chua_ro = lech_vat(dong[it], lech[it]) or (abs(lech[it]) <= _DEM_LECH_VAT + _QTY_TOL and any(m not in lech for m in dong))
+        # Chỗ khác trong kho tự nhiên cũng lệch cỡ đó thì đây có thể chỉ là hao hụt. Hai mã đã bù nhau đúng bằng thì có lý do riêng, không tính.
+        bu = {-round(x, 2) for x in lech.values() if abs(x) > LECH_RO / 2}
+        chua_ro = chua_ro or any(m not in ma and m in dong and round(x, 2) not in bu and abs(x) >= max(abs(lech[k]) for k in ma) for m, x in lech.items())
         return _viec(
             "doi_bao_bi", SO_CAN_SUA, "trung bình", f"Nghi đã chiết {_ds([dong[m].name or m for m in lon])} sang {_ds([dong[m].name or m for m in nho])} mà chưa lập phiếu",
             so_lieu=[*so_lieu, c.ly_do[0].capitalize() + ".", phieu], ma=ma, cap_ma=[x.ra_dict() for x in nhom], tien=tien, tien_la=tien_la, hoi_ai=THU_KHO,
-            # Thiếu một phuy cạnh mười can dư: một phuy đếm sót cộng một lần nhầm mã khác cũng ra y như vậy. Bên ít hơn phải lệch quá mức đếm sót mới nói chắc.
-            chac_chan=NGHI if min(abs(lech[k]) for k in ma) <= _DEM_LECH_VAT + _QTY_TOL or any(m not in ma and m in dong and abs(x) >= max(abs(lech[k]) for k in ma) for m, x in lech.items()) else KHOP,
+            chac_chan=NGHI if chua_ro else KHOP,
             cau_hoi=f"Trong kỳ kho có mở {_ds([_ten(dong[m]) for m in lon])} để chiết hoặc đóng lại thành {_ds([_ten(dong[m]) for m in nho])} không? Nếu có thì gửi kế toán số lượng để lập phiếu chuyển đổi.",
             nguyen_nhan=["Mở bao bì lớn chiết ra bao bì nhỏ (hoặc gộp lại) mà chưa lập phiếu xuất và phiếu nhập", "Phiếu ghi nhầm giữa hai loại bao bì"])
     khop, mot_cap = all(x.khop for x in nhom) and not ho, len(nhom) == 1 and not ho
@@ -803,7 +808,8 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
 
     chon, ra.ma_chon_la = _khop_ma_chon(ma_chon, dm)
     chua_doi = {m for m in con if m in lech and (m in chon or not lech_vat(dong[m], lech[m]))}        # lệch thật mà chưa mã đã đếm nào giải thích được
-    ung_vien = cap_tu_ton_am(lines, lech, dm)
+    # Phần lệch đã có lời giải ở việc khác thì không đem giải thích thêm cho một mã âm: chỉ còn phần chưa ghép.
+    ung_vien = cap_tu_ton_am(lines, {m: con.get(m, 0.0) if m in da_co else d for m, d in lech.items()}, dm)
     for d in lines:
         if d.closing_qty < -_QTY_TOL and d.code not in da_co:
             da_co.add(d.code)

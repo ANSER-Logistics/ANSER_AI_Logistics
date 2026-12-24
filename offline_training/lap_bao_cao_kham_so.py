@@ -11,6 +11,7 @@ Dùng khi chưa có màn hình bên Body: người được phép xem tệp củ
 `--chung-tu-den`: ngày cuối mà kế toán nói đã nhập hết chứng từ. `--dem-them`: mã người dùng muốn đếm, máy kèm thêm mã dễ nhầm với chúng. `--so-ma-dem`: phiếu đếm dài bao nhiêu mã.
 `--phieu-ky-truoc`: phiếu đã đếm ở kỳ trước, để phiếu kỳ này nhường chỗ cho mã chưa đếm lần nào.
 `--so-chi-tiet`: sổ chi tiết vật tư hàng hoá cùng kỳ, cùng kho, của các mã đang lệch; có nó thì báo cáo chỉ ra phiếu nên mở trước.
+`--xem-danh-muc`: chỉ đọc tên hàng, ghi `xem_danh_muc.txt` nói máy đọc được tới đâu, mã nào dễ lẫn; làm trước khi nhờ ai đếm kho.
 `--ton-kho-2`, `--kiem-ke-2`: kho thứ hai, để nhận ra hàng chuyển kho quên ghi phiếu.
 
 Ghi ra: báo cáo (.html, .docx), `tin_nhan_kho.txt` hỏi người giữ kho trước, `tin_nhan_ke_toan.txt` hỏi kế toán sau, và `phieu_dem_1.xlsx` gồm các mã nên đếm. Điền số đếm vào phiếu đó rồi chạy
@@ -41,6 +42,7 @@ from src.core.kiem_ke import KiemKe, load_kiem_ke_xlsx_bytes
 from src.core.so_chi_tiet import load_so_chi_tiet_xlsx_bytes
 from src.core.utils import hom_nay_vn
 from src.core.viec_can_hoi import TOI_DA_MA_DEM
+from src.core.xem_danh_muc import xem_danh_muc
 
 GOC_REPO = Path(__file__).resolve().parents[1]
 
@@ -111,6 +113,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--so-ma-dem", type=int, default=TOI_DA_MA_DEM, help=f"số mã trên phiếu đếm, mặc định {TOI_DA_MA_DEM}")
     ap.add_argument("--phieu-ky-truoc", type=Path, nargs="*", default=[], help="các phiếu đã đếm ở kỳ trước")
     ap.add_argument("--so-chi-tiet", type=Path, help="sổ chi tiết vật tư hàng hoá, để chỉ ra phiếu nên mở trước")
+    ap.add_argument("--xem-danh-muc", action="store_true", help="chỉ xem tên hàng máy đọc được tới đâu, không lập báo cáo")
     ap.add_argument("--ton-kho-2", type=Path)
     ap.add_argument("--kiem-ke-2", type=Path)
     a = ap.parse_args(argv)
@@ -124,6 +127,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     if bo:
         _ghi_bo_cuc(ra, bo)          # ghi TRƯỚC khi lập: không đọc được tệp nào là lúc cần bố cục nhất
         print(f"Đã ghi bo_cuc_tep_khong_doc.txt vào {ra}")
+    if a.xem_danh_muc:
+        if "ton_kho" not in du_lieu:
+            print("Không đọc được tệp tồn kho nên chưa xem được danh mục.")
+            return 1
+        ra.mkdir(parents=True, exist_ok=True)
+        (ra / "xem_danh_muc.txt").write_text("\n".join(xem_danh_muc(du_lieu["ton_kho"].lines)) + "\n", encoding="utf-8")
+        print(f"Đã ghi xem_danh_muc.txt vào {ra}")
+        return 0
     if "ton_kho" not in du_lieu:
         du_lieu.pop("ton_kho_truoc", None)
     elif a.kiem_ke is not None:

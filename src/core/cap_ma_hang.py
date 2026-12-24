@@ -49,6 +49,7 @@ _LECH_KHAC_TEN = 5
 LECH_RO = 10                    # lệch bằng nhau mà dưới chừng này đơn vị thì còn phải xem trong kho có mã khác cũng lệch cỡ đó không
 _GAP_HAO_HUT = 2                # số nhỏ thì phải gấp hai lần mức lệch lẻ loi lớn nhất trong kho mới nói chắc
 _GAN_HAO_HUT = 0.7              # số lớn thì chỉ cần lớn hơn hẳn mức lệch lẻ loi đó
+_HANG_CHI_CO_SO = 6             # hạng của cặp chỉ có con số gần bằng nhau, tên không dính gì nhau
 _CON_LAI = 0.5              # mã chưa đếm còn chiếm từ nửa khả năng trở lên thì mới đoán
 _DEM_QUANH_DU = 10              # đã đếm chừng này mã giống nó mà không mã nào bù được thì thôi đoán
 # Mã âm mà không có anh em nào qua ngưỡng: hạ xuống mức này để vẫn có mã mà đối chiếu ("Lọc nhớt Mazda 3" với "Lọc nhiên liệu Mazda 3").
@@ -588,14 +589,17 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
     # Số nhỏ mà chỗ khác trong kho cũng đang lệch cỡ đó thì trùng nhau là chuyện tình cờ.
     le_loi = max((abs(d) for m, d in lech.items() if m in dm.dong and khop_voi[m] != 1), default=0.0)
 
+    # Mã đang âm trên sổ thì thiếu phiếu nhập, không phải hao hụt.
+    tu_nhien = [abs(d) for m, d in lech.items() if m in dm.dong and khop_voi[m] != 1 and dm.dong[m].closing_qty >= 0]
+
     def chua_chac(a: str, b: str, sl: float) -> bool:
         if max(khop_voi[a], khop_voi[b]) > 1 or (sl < LECH_RO and _GAP_HAO_HUT * le_loi > sl):
             return True
         phieu = dm.dau_vet.ti_so(a, b, sl) if dm.dau_vet is not None else None
         if phieu is not None and phieu < _KHONG_PHIEU:
             return True         # sổ chi tiết đủ phiếu mà không phiếu nào ghi số đó
-        if le_loi >= _GAN_HAO_HUT * sl and (phieu is None or phieu < _PHIEU_CHAC):
-            return True         # chỗ khác trong kho tự nhiên cũng lệch cỡ này
+        if sum(1 for x in tu_nhien if x >= _GAN_HAO_HUT * sl) >= THUONG_TOI_THIEU and (phieu is None or phieu < _PHIEU_CHAC):
+            return True         # chỗ khác trong kho tự nhiên cũng lệch cỡ này; một mã lệch lớn thì có chuyện riêng của nó, chưa phải mức hao hụt của kho
         # Mới đếm một phần thì có thể còn mã khác cũng lệch đúng chừng đó. Phải có phiếu đúng số đó trong sổ chi tiết, hoặc đã đếm phần lớn các mã dễ nhầm với cả hai.
         return dem_chua_du(a, b, sl)
 
@@ -613,6 +617,8 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
         ti = dm.dau_vet.ti_so(c.so_ghi_thua, c.so_ghi_thieu, c.so_luong) if dm.dau_vet is not None else None
         return ti is not None and ti < _KHONG_PHIEU and c.so_luong < LECH_RO
 
+    # Hai tên khác hẳn nhau, số cũng không bằng nhau: phải có phiếu làm chứng mới đáng hỏi, không thì mã nào lệch nhiều cũng ghép được với nhau.
+    cap = [x for x in cap if x[0] < _HANG_CHI_CO_SO or (dm.dau_vet is not None and (dm.dau_vet.ti_so(x[2], x[3], x[4].so_luong) or 0.0) >= _PHIEU_RO)]
     ro = [x for x in cap if x[4].khop or x[4].doi_bao_bi or (not khong_co_phieu(x[4]) and x[4].thuong < THUONG_TOI_THIEU or _so_cap_tinh_co(dm, x[2], x[3], lech) < _TINH_CO)]
     # Lệch cỡ hao hụt thì đôi nào cũng ghép được. Không có cặp nào rõ hơn thì hỏi đúng MỘT đôi hợp lý nhất, phần còn lại để ở danh sách đếm lại.
     cap = sorted(ro, key=lambda x: x[:4]) or sorted(cap, key=lambda x: (x[4].thuong, *x[:4]))[:1]
