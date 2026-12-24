@@ -141,3 +141,73 @@ def test_cac_cach_ghi_cot_thue_suat(monkeypatch, tieu_de_cot):
 def test_nhan_mst_co_chu_viet_tat_va_logo_canh_nhan_khong_bi_coi_la_hai_cot(monkeypatch, sua):
     kq = chay(monkeypatch, [*sua(dau_to()), TIEU_DE, hang(1, "Dầu mẫu A", "2", "1.000.000", "2.000.000"), *chan("2.000.000", "160.000", "2.160.000")])
     assert kq["chieu"] == "mua" and kq["nhap"] is not None and not loai(kq)
+
+
+@pytest.mark.parametrize("sau", [
+    [hang(2, "Hàng tặng mẫu", "1", "0", "0"), hang(3, "Dầu mẫu C", "1", "6.100.000", "6.100.000")],
+    [dong("", "Dầu mẫu B", "can", "1", "6.100.000", "6.100.000", "8%")],
+    [hang(2, "Hàng tặng mẫu", "1", "0", "0")],
+    [dong("", "Thuê kho mẫu", "tháng", "1", "6.100.000", "6.100.000", "8%")],
+    [dong("", "Công lắp đặt mẫu", "", "", "", "600.000")],
+])
+def test_moi_dong_hang_sau_dong_chiet_khau_deu_duoc_bao(monkeypatch, sau):
+    kq = chay(monkeypatch, [*dau_to(), TIEU_DE, hang(1, "Dầu mẫu A", "2", "1.000.000", "2.000.000"), "Chiết khấu thương mại: 500.000",
+                            *sau, *chan("1.500.000", "120.000", "1.620.000")])
+    assert any(f["kind"] == "number_unreadable" and "PDF: dòng nằm sau phần tổng" in str(f) for f in kq["findings"])
+
+
+@pytest.mark.parametrize("tong", [
+    [dong("", "Cộng tiền hàng:", "", "", "", "2.000.000"), dong("", "Tiền thuế GTGT:", "", "", "", "160.000"),
+     dong("", "Tổng cộng tiền thanh toán:", "", "", "", "2.160.000")],
+    [dong("", "Cộng:", "", "", "", "2.000.000", "160.000"), dong("8%", "", "", "", "", "2.000.000"), dong("", "Phí vận chuyển:", "", "", "", "100.000"),
+     dong("", "Đã thanh toán", "", "", "", "1.000.000"), dong("", "Còn lại", "", "", "", "1.160.000")],
+])
+def test_dong_tong_nam_duoi_cot_tien_khong_bi_bao_la_dong_hang(monkeypatch, tong):
+    kq = chay(monkeypatch, [*dau_to(), TIEU_DE, hang(1, "Dầu mẫu A", "2", "1.000.000", "2.000.000"), *tong])
+    assert "PDF: dòng nằm sau phần tổng" not in str(kq["findings"])
+
+
+def test_khong_doc_duoc_ma_so_thue_ben_ban_thi_khong_ket_luan_mua_vao(monkeypatch):
+    dau = ["HÓA ĐƠN GIÁ TRỊ GIA TĂNG", "CÔNG TY TNHH VẬN TẢI MẪU        Khách hàng: Nguyễn Văn Mẫu", f"Mã số thuế: {CTY}        Địa chỉ: 2 đường Hư Cấu"]
+    kq = chay(monkeypatch, [*dau, TIEU_DE, hang(1, "Dầu mẫu A", "2", "1.000.000", "2.000.000"), *chan("2.000.000", "160.000", "2.160.000")])
+    assert kq["chieu"] is None and kq["nhap"] is None and "bên bán" in kq["ly_do_chieu"]
+
+
+def test_cot_thanh_tien_chua_co_thue_khong_bi_nham_la_cot_sau_thue():
+    assert pdf._cot_cua("thanh tien chua co thue gtgt") == "thanh_tien"
+    assert pdf._cot_cua("thanh tien co thue gtgt") == "sau_thue"
+
+
+def test_o_tieu_de_qua_dai_khong_chay_regex():
+    assert pdf._cot_cua("%" * 200_000) == "?"
+
+
+def test_mot_dong_qua_dai_thi_tu_choi(monkeypatch):
+    monkeypatch.setattr(pdf, "_dong_co_toa_do", lambda _t: [("%" * (pdf.TOI_DA_CHU_MOI_DONG + 1), 700.0, 9.0)])
+    from pypdf import PdfWriter
+
+    w, buf = PdfWriter(), BytesIO()
+    w.add_blank_page(595, 842)
+    w.write(buf)
+    with pytest.raises(ValueError, match="quá nhiều ký tự"):
+        pdf.doc_hoa_don_pdf(buf.getvalue())
+
+
+def test_dung_giai_nen_ngay_khi_vuot_tran(monkeypatch):
+    class Luong:
+        def __init__(self, n):
+            self.n, self.da_doc = n, False
+
+        def get_object(self):
+            return self
+
+        def get_data(self):
+            self.da_doc = True
+            return b"x" * self.n
+
+    from pypdf.generic import ArrayObject
+
+    cac = [Luong(600) for _ in range(16)]
+    assert pdf._co_noi_dung({"/Contents": ArrayObject(cac)}, 1000) == 1200
+    assert [c.da_doc for c in cac] == [True, True] + [False] * 14
+

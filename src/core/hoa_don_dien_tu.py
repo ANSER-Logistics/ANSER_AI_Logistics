@@ -395,6 +395,9 @@ def doc_va_kiem(du: bytes, ma_so_thue_cong_ty: str = "") -> dict[str, Any]:
     else:
         hd = doc_hoa_don_xml(du)
     chieu, ly_do = xac_dinh_chieu(hd, ma_so_thue_cong_ty)
+    # PDF: bố cục hai bên in cạnh nhau có thể gán mã số thuế của mình cho bên mua. Không đọc được bên bán thì không kết luận là mua vào.
+    if nguon == "pdf" and chieu == "mua" and not hd["ben_ban"]["ma_so_thue"]:
+        chieu, ly_do = None, "Không đọc được mã số thuế bên bán trên PDF: không chắc đây là hoá đơn mua vào."
     phat_hien = kiem_so_hoc(hd, nguon)
     if chieu == "mua":
         tong = hd["tong_thanh_toan"]

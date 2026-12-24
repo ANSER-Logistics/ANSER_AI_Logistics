@@ -29,6 +29,9 @@ logger = logging.getLogger("projecta.hoa_don_pdf")
 
 TOI_DA_TRANG = 20
 TOI_DA_CHU_MOI_TRANG = 100_000      # trang có toạ độ chữ bất thường làm chế độ layout sinh chuỗi khổng lồ: từ chối thay vì đọc
+TOI_DA_CHU_MOI_DONG = 1_000           # nhiều mẫu regex chạy theo dòng chậm theo bình phương độ dài, mà `re` giữ GIL: chặn trước
+TOI_DA_CHU = 300_000                  # cả tệp
+TOI_DA_CHU_O_TIEU_DE = 100            # ô tiêu đề bảng thật vài chục ký tự; dài hơn thì không nhận diện cột
 TOI_DA_NOI_DUNG_TRANG = 1_000_000  # byte lệnh vẽ sau giải nén; dựng chữ tốn CPU và RAM theo số này, nên chặn TRƯỚC khi dựng
 TOI_DA_NOI_DUNG = 2_000_000        # cả tệp (tệp hư cấu lớn nhất trong bộ test: 15 KB một trang)
 _CHU_TOI_THIEU = 50                 # trung bình ký tự mỗi trang, dưới mức này là PDF scan
@@ -96,8 +99,8 @@ def _dong_co_toa_do(trang: Any) -> list[tuple[str, float, float]]:
     return ra
 
 
-def _co_noi_dung(trang: Any) -> int:
-    """Số byte lệnh vẽ của một trang sau giải nén."""
+def _co_noi_dung(trang: Any, tran: int) -> int:
+    """Số byte lệnh vẽ của một trang sau giải nén. Vượt `tran` thì dừng ngay, không giải nén các luồng còn lại (tệp vài KB nở ra hàng GB)."""
     from pypdf.generic import ArrayObject
 
     noi_dung = trang.get("/Contents")
@@ -105,7 +108,12 @@ def _co_noi_dung(trang: Any) -> int:
         return 0
     noi_dung = noi_dung.get_object()
     cac = noi_dung if isinstance(noi_dung, ArrayObject) else [noi_dung]
-    return sum(len(c.get_object().get_data()) for c in cac)
+    tong = 0
+    for c in cac:
+        tong += len(c.get_object().get_data())
+        if tong > tran:
+            break
+    return tong
 
 
 def _doc_trang(du: bytes) -> list[list[Dong]]:
@@ -127,14 +135,20 @@ def _doc_trang(du: bytes) -> list[list[Dong]]:
             raise ValueError("PDF không có trang nào.")
         if so_trang > TOI_DA_TRANG:
             raise ValueError(f"PDF có {so_trang} trang, vượt trần {TOI_DA_TRANG}. Tải từng hoá đơn một. {_XIN_XML}")
-        co = [_co_noi_dung(p) for p in reader.pages]
-        if max(co) > TOI_DA_NOI_DUNG_TRANG or sum(co) > TOI_DA_NOI_DUNG:
-            raise ValueError(f"PDF có trang vẽ quá nặng, không đọc. {_XIN_XML}")
+        ve = 0
+        for p in reader.pages:
+            tran = min(TOI_DA_NOI_DUNG_TRANG, TOI_DA_NOI_DUNG - ve)
+            co = _co_noi_dung(p, tran)
+            if co > tran:
+                raise ValueError(f"PDF có trang vẽ quá nặng, không đọc. {_XIN_XML}")
+            ve += co
         trang: list[list[Dong]] = []
-        tong = 0
+        tong = ky_tu = 0
         for so, p in enumerate(reader.pages):
             cac_dong = [(unicodedata.normalize("NFC", c).rstrip(), y, cao) for c, y, cao in _dong_co_toa_do(p)]
-            if sum(len(c) for c, _, _ in cac_dong) > TOI_DA_CHU_MOI_TRANG:
+            dai = [len(c) for c, _, _ in cac_dong]
+            ky_tu += sum(dai)
+            if sum(dai) > TOI_DA_CHU_MOI_TRANG or max(dai, default=0) > TOI_DA_CHU_MOI_DONG or ky_tu > TOI_DA_CHU:
                 raise ValueError(f"PDF có trang chứa quá nhiều ký tự, không đọc. {_XIN_XML}")
             co_chu = sum(len("".join(c.split())) for c, _, _ in cac_dong)
             if co_chu < 20 and len(p.images) > 0:
@@ -205,7 +219,7 @@ _COT = (
     ("so_luong", r"so luong|quantity|^sl\b"),
     ("ck_ty_le", r"(ty le|%).*(chiet khau|\bck\b)|(chiet khau|\bck\b).*%"),
     ("chiet_khau", r"chiet khau|discount|\bck\b"),
-    ("sau_thue", r"sau thue|co thue|gom thue"),
+    ("sau_thue", r"sau thue|(?<!chua )co thue|(?<!chua )(?<!khong )gom thue"),
     ("tien_thue", r"tien thue|vat amount"),
     ("thue_suat", r"thue suat|vat rate|(thue|gtgt|vat)\b.*%|%.*\b(thue|gtgt|vat)|\bts\b|^\(?\s*%\s*\)?$"),
     ("thanh_tien", r"thanh tien|amount"),
@@ -219,9 +233,17 @@ _HET_BANG = re.compile(
 _BO_QUA = re.compile(r"trang \d+\s*/\s*\d+|cong chuyen trang|mang sang|tiep theo trang|trang tiep theo|\(tiep theo\)|chuyen trang sau")
 _KHUYEN_MAI = re.compile(r"khuyen mai|hang tang|khong thu tien")
 _CO_NHOM_NGHIN = re.compile(r"\d{1,3}(\.\d{3})+")
+# Nhãn của các dòng tổng, thuế, phí đứng dưới bảng. Dòng có tiền dưới cột của bảng mà KHÔNG mang nhãn nào ở đây thì coi là dòng hàng chưa đọc.
+# Cố ý đòi cả cụm ("tien thue", không phải "thue"): bỏ dấu thì "Thuê kho" thành "thue kho".
+_DONG_TONG = re.compile(
+    r"\s*(cong( tien| thanh| khong| chiu|\s*[:(]|\s*$)|tong\b|tien thue|thue suat|thue gtgt|thue vat|chiet khau|tien chiet khau|so tien|ty gia|"
+    r"da thanh toan|con (lai|phai)|lam tron|loai thue|bang tong hop|tien hang|gia tri|hang hoa[^:]*chiu thue|tien (le )?phi|(le )?phi\b[^:]*:|"
+    r"total|vat|grand total|sub ?total|discount|amount|\d{1,2}([.,]\d+)? ?%|kct|kkknt|khong chiu thue|khong ke khai)")
 
 
 def _cot_cua(chu_bd: str) -> str:
+    if len(chu_bd) > TOI_DA_CHU_O_TIEU_DE:
+        return "?"
     for ten, mau in _COT:
         if re.search(mau, chu_bd):
             return ten
@@ -360,6 +382,25 @@ class _Bang:
             "so_luong": so_luong, "don_gia": don_gia, "chiet_khau": chiet_khau,
             "thanh_tien": thanh_tien, "thue_suat": _nhan_suat(gia.get("thue_suat", "")),
         })
+
+    def la_dong_hang_sot(self, d: Dong) -> bool:
+        """Một dòng nằm SAU chỗ hết bảng mà trông vẫn là dòng hàng: có ô số nằm đúng dưới cột của bảng và không phải dòng tổng."""
+        if _DONG_TONG.match(d.bd):
+            return False
+        duoi_cot: dict[str, str] = {}
+        for c in d.o:
+            if not _la_gia_tri(c):
+                continue
+            for j in self.cot_so:
+                truoc = self._giua(j - 1) if j else -1.0
+                sau = self._giua(j + 1) if j + 1 < len(self.cot) else 1e9
+                if truoc < c.giua < sau and _chong(c, self.cot[j][1]) >= 0:
+                    duoi_cot[self.ten[j]] = c.chu
+                    break
+        if any(_CO_NHOM_NGHIN.search(duoi_cot.get(k, "")) for k in ("don_gia", "thanh_tien")):
+            return True
+        # hàng tặng 0 đồng: không có tiền, nhưng có số thứ tự và ít nhất hai ô số
+        return bool(re.match(r"\s*\d{1,4}\s", d.chu)) and len(duoi_cot) >= 2
 
     def la_dong_ten(self, o: list[OChu]) -> bool:
         """Dòng chỉ có chữ, nằm trọn trong vùng cột tên: phần tên hàng xuống dòng."""
@@ -506,11 +547,9 @@ def _doc_bang(trang: list[list[Dong]], doc_so: _DocSoPdf, hong: list[dict[str, s
                     hong.append({"chỗ": "bảng hàng", "thẻ": "PDF: dòng không có số thứ tự", "giá_trị": d.chu.strip()[:40]})
     if bang is None:
         raise ValueError(f"Không nhận ra bảng hàng hoá trong PDF. {_XIN_XML}")
-    # Đã gặp dấu hết bảng (vd. "Chiết khấu thương mại") mà phía sau còn dòng mang số thứ tự kế tiếp và có tiền: các dòng đó chưa được đọc.
-    ke = max(bang.stt, default=0) + 1
+    # Đã gặp dấu hết bảng (vd. "Chiết khấu thương mại") mà phía sau còn dòng trông như dòng hàng: các dòng đó chưa được đọc.
     for d in sau:
-        m = re.match(r"\s*(\d{1,4})\s", d.chu)
-        if m and int(m.group(1)) == ke and any(_la_gia_tri(c) and _CO_NHOM_NGHIN.search(c.chu) for c in d.o):
+        if bang.la_dong_hang_sot(d):
             hong.append({"chỗ": "bảng hàng", "thẻ": "PDF: dòng nằm sau phần tổng", "giá_trị": d.chu.strip()[:40]})
             break
     return dau, bang.dung(muc), sau
@@ -640,7 +679,7 @@ def _hai_ben(dau: list[Dong]) -> tuple[dict[str, str], dict[str, str]]:
 
 def _tien_te(toan: str, hong: list[dict[str, str]]) -> Optional[str]:
     """Đơn vị tiền. Có dấu hiệu ngoại tệ mà không chắc: "?" (không bao giờ coi là VND)."""
-    ro = re.search(r"(?:dong tien(?: thanh toan)?|loai tien)\s*(?:\([^)]*\))?\s*[:.]\s*([a-z]{3})\b", toan)
+    ro = re.search(r"(?:dong tien(?: thanh toan)?|loai tien)[ \t]*(?:\([^)\n]{0,60}\))?\s*[:.]\s*([a-z]{3})\b", toan)
     if ro:
         return ro.group(1).upper()
     chu_so = re.search(r"viet bang chu[^\n]*?\b(dong|do la|euro|yen|nhan dan te)\b\.?\s*(chan\.?)?\s*$", toan, re.MULTILINE)
