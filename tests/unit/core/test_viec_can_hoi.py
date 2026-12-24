@@ -2,9 +2,11 @@
 
 import datetime as dt
 import re
+import time
 
 import pytest
 
+from src.core.cap_ma_hang import DanhMuc
 from src.core.inventory import InventoryLine, audit_inventory
 from src.core.kiem_ke import KiemKe
 from src.core.viec_can_hoi import (
@@ -17,6 +19,7 @@ from src.core.viec_can_hoi import (
     TIN,
     KhoKhac,
     _phieu_sai_don_vi,
+    _viec_gia_lit,
     hoi_truoc,
     lap_viec,
     tin_nhan_ke_toan,
@@ -570,3 +573,20 @@ def test_ma_khach_hoi_ma_khong_ma_nao_hop_thi_khong_ghep_bua():
     lines = [_d("A", "Sơn dầu Alpha 0,45L xám"), _d("Z", "Bugi Epsilon 7"), *_kho()]
     dem = KiemKe(so_dem={d.code: d.closing_qty for d in lines} | {"A": 48, "Z": 52})
     assert not [v for v in lap_viec(lines, [], dem, CUOI, ma_chon=["A"]).viec if v["cap_ma"]]
+
+
+def test_danh_muc_5000_ma_trung_ten_van_chay_trong_muoi_giay():
+    """Nhà phân phối có một thứ hàng nhiều cỡ, nhiều hãng nên tên trùng nhau hàng loạt. Bản cũ mất cả phút ở đây, quá giờ chờ của lời gọi."""
+    kho = [_d(f"M{i:05d}", f"Nhớt loại {i % 37} can {i % 5}L", -3 - i % 7 if i % 100 == 0 else 20 + i % 50, "can") for i in range(5000)]
+    phat_hien = audit_inventory(kho)["findings"]
+    dau = time.perf_counter()
+    assert lap_viec(kho, phat_hien).viec
+    assert time.perf_counter() - dau < 10
+
+
+def test_gia_mot_lit_chi_so_trong_cung_mot_thu_hang():
+    """Gom theo tên trước khi so thì vẫn phải ra đủ mọi đôi chênh giá, theo thứ tự của bảng."""
+    kho = [_d("A1", "Dầu Alpha can 18L", dvt="can", gia=1_800_000), _d("B1", "Dầu Beta can 18L", dvt="can", gia=1_800_000),
+           _d("A2", "Dầu Alpha phuy 200L", dvt="phuy", gia=2_000_000), _d("B2", "Dầu Beta phuy 200L", dvt="phuy", gia=2_000_000), _d("A3", "Dầu Alpha chai 1L", gia=1_000_000)]
+    ma = [v["ma"] for v in _viec_gia_lit(kho, DanhMuc.tu(kho), set()) if len(v["ma"]) == 2]
+    assert ma == [["A1", "A2"], ["A1", "A3"], ["B1", "B2"], ["A2", "A3"]]

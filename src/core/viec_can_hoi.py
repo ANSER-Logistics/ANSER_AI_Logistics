@@ -504,9 +504,13 @@ def _viec_gia_lit(lines: list[InventoryLine], dm: DanhMuc, bo: set[str]) -> list
     """
     co = [(d, g / v, dv) for d in lines if d.code in dm.dong and d.code not in bo and (g := gia_von(d)) and (v := dm.mot_don_vi(d.code)[0]) and (dv := dm.mot_don_vi(d.code)[1])]
     ra, da_neu = [], set()
+    theo_hang: dict[tuple[str, tuple[str, ...]], list[tuple[int, InventoryLine, float]]] = defaultdict(list)          # chỉ so trong cùng một thứ hàng, không so mọi đôi của danh mục
+    for i, (d, g, dv_ma) in enumerate(co):
+        if goc := dm.khoa_goc(d.code):
+            theo_hang[dv_ma, goc].append((i, d, g))
     for i, (x, gx, dvx) in enumerate(co):
-        for y, gy, dvy in co[i + 1:]:
-            if dvx != dvy or not dm.cung_goc(x.code, y.code) or max(gx, gy) < _GIA_LIT_GAP * min(gx, gy):
+        for j, y, gy in theo_hang.get((dvx, dm.khoa_goc(x.code)), []):
+            if j <= i or max(gx, gy) < _GIA_LIT_GAP * min(gx, gy):
                 continue
             dv = "lít" if dvx == "l" else "kg"
             da_neu |= {x.code, y.code}

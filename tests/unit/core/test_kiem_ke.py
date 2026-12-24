@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import unicodedata
 from io import BytesIO
 
 import pytest
@@ -140,6 +141,18 @@ def test_hai_ma_dem_tro_ve_mot_ma_tren_so_thi_cong_lai_va_noi_ra():
     lk = so_voi_so_sach([_so("0012", 30), _so("B1", 5)], KiemKe(so_dem={"0012": 10, "12": 20}))
     assert lk.lech == {"0012": 0}
     assert any("0012 và 12" in g and "30" in g for g in lk.ghi_chu)
+
+
+def test_ma_thieu_so_0_o_dau_van_khop_nhung_phai_noi_ra():
+    lk = so_voi_so_sach([_so("0012", 30), _so("B1", 5)], _dem(**{"12": 28, "B1": 5}))
+    assert lk.lech == {"0012": -2, "B1": 0}
+    assert [g for g in lk.ghi_chu if "12 là 0012" in g] and not any("B1" in g for g in lk.ghi_chu)
+
+
+def test_ma_go_unicode_to_hop_va_dung_san_la_mot():
+    """Unikey có kiểu gõ tổ hợp: hai mã trông y hệt nhau mà chuỗi khác nhau."""
+    lk = so_voi_so_sach([_so(unicodedata.normalize("NFC", "DẦU1"), 30)], KiemKe(so_dem={unicodedata.normalize("NFD", "DẦU1"): 30}))
+    assert list(lk.lech.values()) == [0] and not lk.ngoai_so and not lk.chua_dem
 
 
 def test_dong_cong_nhom_khong_phai_ma_hang_nhung_ma_co_that_thi_giu():

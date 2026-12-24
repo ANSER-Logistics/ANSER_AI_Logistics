@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -81,8 +82,8 @@ def _ma(value: Any) -> str:
 
 
 def khoa_ma(ma: str) -> str:
-    """Khoá so mã giữa hai tệp: không phân biệt hoa thường, khoảng trắng."""
-    return re.sub(r"\s+", "", ma).upper()
+    """Khoá so mã giữa hai tệp: không phân biệt hoa thường, khoảng trắng, hay chữ có dấu gõ kiểu dựng sẵn với kiểu tổ hợp."""
+    return unicodedata.normalize("NFC", re.sub(r"\s+", "", ma).upper())
 
 
 def _tinh_phep_dem(tho: Any) -> Optional[float]:
@@ -306,15 +307,20 @@ def so_voi_so_sach(lines: list[InventoryLine], kk: KiemKe, cuoi_ky: Optional[dt.
         khong_0 = {}
     dem: dict[str, list[str]] = {}         # một mã trên sổ -> các mã trên bảng đếm trỏ về nó ("0012" và "12")
     dong_cong: list[str] = []
+    bu_0: dict[str, str] = {}
     for ma, sl in kk.so_dem.items():
         k = khoa_ma(ma)
-        k = k if k in theo else khong_0.get(k.lstrip("0"), k)
+        if k not in theo and (dai := khong_0.get(k.lstrip("0"))) is not None:
+            k = dai
+            bu_0[k] = f"{ma} là {theo[k][0].code}"
         if k in theo:
             dem.setdefault(k, []).append(ma)
         elif _CONG_NHOM.fullmatch(bo_dau(ma)):
             dong_cong.append(ma)
         elif sl > _QTY_TOL:
             ra.ngoai_so[ma] = sl
+    if doan := [cau for k, cau in bu_0.items() if len(dem[k]) == 1]:            # hai cách viết cùng có trong bảng đếm thì câu ở dưới đã nói
+        ra.ghi_chu.append(f"Bảng đếm viết mã khác sổ ở số 0 đầu mã, máy coi {ke_ma(doan, 5)}. Nếu là mã khác nhau thì sửa lại mã ở bảng đếm.")
     chua_tach: list[str] = []
     for k, cac_ma in dem.items():
         ds, sl = theo[k], sum(kk.so_dem[m] for m in cac_ma)

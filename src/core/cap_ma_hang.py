@@ -62,6 +62,7 @@ _DEM_SOT_TOI_DA = 0.1           # nhưng năm phuy mà đếm ra bốn thì khô
 HAO_HUT = 3                     # vài đơn vị mất, vỡ, đếm sót chồng lên một lần nhầm mã là chuyện thường; chỉ làm mã đang thiếu thiếu thêm
 _SAI_SO_DOI_BAO_BI = 0.05       # mở phuy chiết can luôn hao một ít
 _TOI_DA_UNG_VIEN = 3
+_TOI_DA_NHO_TEN = 200_000       # số đôi tên nhớ lại một lúc, để danh mục lớn không ăn hết bộ nhớ
 _TOI_DA_CUNG_SO = 4             # phiếu đếm quanh một mã: chừng này chỗ cho mã cùng số hiệu, còn lại cho mã giống tên nhất
 _TEN_SO_VOI_PHIEU = 9.0         # tên giống thêm 0,1 đáng giá bằng phiếu hợp hơn chừng 2,5 lần (chọn trên bộ tập, không phải bộ đề kín)
 THUONG_TOI_THIEU = 2          # từ chừng này mã khác trong kho lệch cũng cỡ đó thì đó là mức hao hụt của kho này, không phải chuyện của riêng hai mã
@@ -149,6 +150,8 @@ class DanhMuc:
     ti_le_lech: float = 0.1                             # phần mã đã đếm lệch vài đơn vị: kho này hao hụt, đếm sót nhiều hay ít
     dau_vet: Optional[DauVet] = None                    # có sổ chi tiết thì xếp thứ tự bằng cả phiếu, không chỉ bằng tên
     # Đọc cỡ bao bì từ tên một lần cho mỗi mã: kho 5.000 mã mà đọc lại ở từng cặp thì mất cả chục giây.
+    _nho_goc: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    _nho_ten: dict[tuple[tuple[str, ...], tuple[str, ...]], float] = field(default_factory=dict)          # một thứ hàng có nhiều cỡ: so tên một lần cho cả nhóm
     _nho_le: dict[str, tuple[list[str], Optional[float], str]] = field(default_factory=dict)
     _nho_don_vi: dict[str, tuple[Optional[float], str]] = field(default_factory=dict)
 
@@ -158,6 +161,7 @@ class DanhMuc:
         dem = Counter(d.code for d in lines)
         dm = cls(dong={d.code: d for d in lines if d.code and dem[d.code] == 1}, dau_vet=dau_vet)
         dm._ten = {ma: _tach(d) for ma, d in dm.dong.items()}
+        dm._nho_goc = {ma: tuple(sorted(t.goc)) for ma, t in dm._ten.items()}
         n = max(len(dm.dong), 1)
         for lay, dich in ((lambda t: t.goc, dm._idf_ten), (lambda t: t.ma, dm._idf_ma)):
             df = Counter(x for t in dm._ten.values() for x in set(lay(t)))
@@ -180,7 +184,10 @@ class DanhMuc:
         `it_nhat`: người gọi bỏ mọi đôi dưới mức này, nên tên đã quá khác thì trả 0 luôn, khỏi so mã (danh mục 5.000 mã có vài trăm nghìn đôi phải xét).
         """
         ta, tb = self._ten[a], self._ten[b]
-        ten = 0.8 * _jaccard_mem(ta.goc, tb.goc, self._idf_ten)
+        if (ten := self._nho_ten.get((ta.goc, tb.goc))) is None:
+            if len(self._nho_ten) >= _TOI_DA_NHO_TEN:
+                self._nho_ten.clear()
+            ten = self._nho_ten[ta.goc, tb.goc] = 0.8 * _jaccard_mem(ta.goc, tb.goc, self._idf_ten)
         return 0.0 if ten + 0.2 < it_nhat - 1e-9 else ten + 0.2 * _jaccard_mem(ta.ma, tb.ma, self._idf_ma)
 
     def canh_nhau(self, a: str, b: str) -> float:
@@ -222,7 +229,11 @@ class DanhMuc:
 
     def cung_goc(self, a: str, b: str) -> bool:
         """Cùng một thứ hàng, chỉ khác bao bì."""
-        return bool(self._ten[a].goc) and sorted(self._ten[a].goc) == sorted(self._ten[b].goc)
+        return bool(ga := self._nho_goc[a]) and ga == self._nho_goc[b]
+
+    def khoa_goc(self, ma: str) -> tuple[str, ...]:
+        """Hai mã `cung_goc` khi và chỉ khi khoá này bằng nhau và không rỗng."""
+        return self._nho_goc[ma]
 
     def chiet_duoc(self, lon: str, nho: str) -> float:
         """
@@ -368,7 +379,7 @@ def _gia_nhap_khop_hon(a: InventoryLine, b: InventoryLine, sl: float) -> float:
 def _diem_ton_am(dm: DanhMuc, a: InventoryLine, b: InventoryLine, giong: float, thieu: float, da_dem: Optional[float]) -> tuple[float, tuple[str, ...]]:
     diem, ly_do = giong, ["cùng loại hàng, khác bao bì" if dm.cung_goc(a.code, b.code) else "tên hàng gần giống nhau" if giong >= _NGUONG_GIONG_YEU
                          else "hai mã đứng cạnh nhau trong danh sách hàng, dễ chọn nhầm dòng" if dm.canh_nhau(a.code, b.code) else "số trên phiếu khớp nhau, dù tên không giống"]
-    if a.unit and b.unit and bo_dau(a.unit) == bo_dau(b.unit):
+    if a.unit and b.unit and (a.unit == b.unit or bo_dau(a.unit) == bo_dau(b.unit)):
         diem += 0.03
     diem += _NANG_BAO_BI * dm.bao_bi_gan(a.code, b.code)
     if dm.gia_nhap_la(a.code) and (giai_thich := _gia_nhap_khop_hon(a, b, thieu)) > 0:
@@ -540,8 +551,10 @@ def _chia_ung_vien(dm: DanhMuc, ung_vien: dict[str, list[CapMa]]) -> dict[str, l
         def can(c: CapMa) -> float:
             return c.so_luong / (dm.chiet_duoc(c.so_ghi_thua, c.so_ghi_thieu) or 1.0) if c.doi_bao_bi else c.so_luong
 
-        du = [c for c in ds if con[c.so_ghi_thua] >= can(c) - _QTY_TOL]
-        ra[ma] = du + [c for c in ds if c not in du]
+        # Tách một lượt: `c not in du` so từng cặp dataclass, danh mục 5.000 mã trùng tên thì mất cả phút.
+        con_du = [con[c.so_ghi_thua] >= can(c) - _QTY_TOL for c in ds]
+        du = [c for c, x in zip(ds, con_du) if x]
+        ra[ma] = du + [c for c, x in zip(ds, con_du) if not x]
         if du:
             con[du[0].so_ghi_thua] -= can(du[0])
     return {ma: ra[ma] for ma in ung_vien}
