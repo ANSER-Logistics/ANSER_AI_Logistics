@@ -146,7 +146,7 @@ class ParseResult:
 
 
 def _is_code_label(text: str) -> bool:
-    return text.startswith("ma hang") or text in {"ma vt", "ma sp", "ma hh"}
+    return text.startswith("ma hang") or text in {"ma", "ma vt", "ma sp", "ma hh", "ma vat tu", "ma san pham"}
 
 
 def _row_has(row: list[Any], names: tuple[str, ...]) -> bool:
@@ -228,7 +228,7 @@ def _build_columns(rows: list[list[Any]], hdr: _Header) -> dict[str, int]:
             label = _norm(candidate[idx]) if idx < len(candidate) else ""
             if _is_code_label(label):
                 cols.setdefault("code", idx)
-            elif label.startswith("ten hang"):
+            elif label.startswith("ten hang") or label in {"ten", "ten vt", "ten sp", "ten hh", "ten vat tu", "ten san pham"}:
                 cols.setdefault("name", idx)
             elif label in {"dvt", "don vi tinh"}:
                 cols.setdefault("unit", idx)
@@ -375,7 +375,40 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
             f"{len(res.checks['mismatches'])} điểm không khớp khi tự kiểm — nhiều "
             "khả năng bảng bị LỆCH CỘT lúc đọc. Đối chiếu lại trước khi dùng số."
         )
+        res.warnings += _noi_lech_tong(res)
     return res
+
+
+_TEN_COT = {"opening_qty": "số lượng đầu kỳ", "opening_value": "giá trị đầu kỳ", "in_qty": "số lượng nhập", "in_value": "giá trị nhập",
+            "out_qty": "số lượng xuất", "out_value": "giá trị xuất", "closing_qty": "số lượng cuối kỳ", "closing_value": "giá trị cuối kỳ"}
+
+
+def _noi_lech_tong(res: ParseResult) -> list[str]:
+    """
+    Dòng Tổng cộng không khớp thì nói cột nào, và mã nào đáng xem trước: mã nằm ở hai dòng mà thừa ra đúng bằng một dòng của nó, hay dòng có
+    đầu kỳ cộng nhập trừ xuất khác cuối kỳ đúng bằng số lệch. Chỉ nói tên cột và mã; không sửa gì.
+    """
+    lech = {m["cột"]: m["tính_lại"] - m["trong_file"] for m in res.checks["mismatches"] if m["loại"] == "tổng_cộng"}
+    if not lech:
+        return []
+    cau = f"Dòng tổng của bảng không bằng các dòng cộng lại ở cột {', '.join(_TEN_COT[c] for c in lech)}."
+
+    def bang(x: Optional[float], cot: str) -> bool:
+        return abs((x or 0.0) - lech[cot]) <= (_QTY_TOL if cot.endswith("qty") else _VALUE_TOL)
+
+    dem = Counter(d.code for d in res.lines)
+    lap = {d.code for d in res.lines if dem[d.code] > 1 and all(bang(getattr(d, c), c) for c in lech)}
+    if lap:
+        return [f"{cau} Phần thừa đúng bằng một dòng của mã {', '.join(sorted(lap)[:3])}, mã này nằm ở nhiều dòng: xem có bị chép lặp không."]
+    dau = {"opening": 1, "in": 1, "out": -1, "closing": -1}
+
+    def tu_lech(d: InventoryLine, cot: str) -> bool:
+        nhom, loai = cot.rsplit("_", 1)
+        du, sai = sum(s * (getattr(d, f"{t}_{loai}") or 0.0) for t, s in dau.items()), _QTY_TOL if loai == "qty" else _VALUE_TOL
+        return abs(du) > sai and abs(du - dau[nhom] * lech[cot]) <= sai
+
+    nghi = [d.code for d in res.lines if any(tu_lech(d, c) for c in lech)]
+    return [cau + (f" Dòng của mã {', '.join(nghi[:3])} tự nó cũng không cân, lệch đúng chừng đó: xem dòng này trước." if nghi else "")]
 
 
 def _kiem_cong_nhom(lines: list[InventoryLine], cong_nhom: list[tuple[list[Any], int]], cols: dict[str, int]) -> list[dict[str, Any]]:

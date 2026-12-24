@@ -412,7 +412,7 @@ def _viec_thua_chua_doi(b: InventoryLine, ung_vien: list[CapMa], dong: dict[str,
     kia = [dong[c.so_ghi_thua] for c in ung_vien]
     ten_uv = " hay ".join(_ten(d) for d in kia)
     vat, yeu = lech_vat(b, thua), all(c.yeu for c in ung_vien)
-    kho_doan = ", chưa rõ vì sao" if yeu else f", có thể lẫn mã với {kia[0].name or kia[0].code}"
+    kho_doan = ", chưa rõ vì sao" if yeu else f", đếm thêm {kia[0].name or kia[0].code} mới biết có lẫn mã không"
     ro = f"Nếu mã nào thiếu khoảng {_sl(thua, b.unit)} so với sổ thì " + (
         f"mới nghi có phiếu ghi nhầm giữa mã đó và {_ten(b)}; khớp cả thì tìm xem có hàng về hay khách trả nào chưa lập phiếu không." if yeu else f"nhiều khả năng có phiếu ghi nhầm giữa mã đó và {_ten(b)}.")
     viec = _viec("nham_ma", SO_CAN_SUA, "trung bình", f"Đếm lại {b.name or b.code}: kho thừa {_sl(thua, b.unit)}" if vat else f"Kho thừa {_sl(thua, b.unit)} {b.name or b.code}{kho_doan}",
@@ -421,7 +421,7 @@ def _viec_thua_chua_doi(b: InventoryLine, ung_vien: list[CapMa], dong: dict[str,
                  cau_hoi=(f"Đếm lại giúp {_dem_cu(b, thua)}. Nếu vẫn ra số cũ thì đếm thêm" if vat else "Đếm thêm giúp") + f" {ten_uv}. {ro}",
                  nguyen_nhan=[*(["Đếm dư một, hai đơn vị"] if vat else []), f"Phiếu ghi nhầm giữa {_goi(b)} và {' hoặc '.join(_goi(d) for d in kia)}",
                               "Hàng đã về mà phiếu nhập hoặc hoá đơn mua chưa vào sổ", "Khách trả lại hàng mà chưa lập phiếu", *([] if vat else ["Đếm nhầm hoặc đếm hai lần"])])
-    viec["chua_ro"] = yeu           # bảng chia khoản lệch không được xếp mã này vào "nghi lẫn mã"
+    viec["chua_ro"] = True          # mã kia chưa đếm: bảng chia khoản lệch không được xếp mã này vào "nghi lẫn mã"
     return viec
 
 
@@ -429,12 +429,14 @@ def _viec_thieu_chua_doi(a: InventoryLine, ung_vien: list[CapMa], dong: dict[str
     """Đếm thiếu nhiều mà mã anh em CHƯA đếm: đếm nốt mã kia rồi mới nghĩ tới mất hàng."""
     kia = [dong[c.so_ghi_thieu] for c in ung_vien]
     ten_uv = " hay ".join(_ten(d) for d in kia)
-    return _viec("nham_ma", SO_CAN_SUA, "trung bình", f"Kho thiếu {_sl(thieu, a.unit)} {a.name or a.code}, có thể lẫn mã với {kia[0].name or kia[0].code}",
+    viec = _viec("nham_ma", SO_CAN_SUA, "trung bình", f"Kho thiếu {_sl(thieu, a.unit)} {a.name or a.code}, đếm thêm {kia[0].name or kia[0].code} mới biết lẫn mã hay thiếu thật",
                  so_lieu=[f"{_ten(a)}: sổ ghi {_luong(a.closing_qty)}, đếm được {_luong(a.closing_qty - thieu)}, thiếu {_sl(thieu, a.unit)}.",
                           "Mã dễ nhầm với nó mà chưa đếm: " + "; ".join(f"{_ten(d)}, sổ còn {_sl(d.closing_qty, d.unit)}" for d in kia) + "."],
                  ma=[a.code, *(d.code for d in kia)], cap_ma=[c.ra_dict() for c in ung_vien], tien=_tien_hang([(a, -thieu)]), tien_la="giá vốn của số hàng lệch, chưa chắc là tiền mất", hoi_ai=THU_KHO,
                  cau_hoi=f"Đếm thêm giúp {ten_uv}. Nếu mã nào thừa khoảng {_sl(thieu, a.unit)} so với sổ thì nhiều khả năng có phiếu ghi nhầm giữa mã đó và {_ten(a)}; khớp cả thì tìm tiếp theo hướng thiếu hàng.",
                  nguyen_nhan=[f"Phiếu ghi nhầm giữa {_goi(a)} và {' hoặc '.join(_goi(d) for d in kia)}", "Hàng đã giao mà chưa lập phiếu xuất", "Đếm sót, hàng để chỗ khác", "Mất hoặc hỏng hàng"])
+    viec["chua_ro"] = True          # như trên: chưa thấy mã nào thừa thì chưa được tính tiền vào "nghi lẫn mã"
+    return viec
 
 
 def _lech_lon(nhom: list[tuple[InventoryLine, float]], gia_tri_ton: float) -> bool:
@@ -885,6 +887,10 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
     if phieu_nhap:
         ra.viec += _viec_gia_phieu(dong, phieu_nhap, {m for v in ra.viec if v["loai"] in ("sai_don_vi", "don_gia_la") for m in v["ma"]})
     _he_qua_don_gia(ra.viec, findings, dong, lech)
+    if ra.lech is not None:
+        for v in ra.viec:
+            if v["loai"] in _VIEC_KHO:
+                v["so_lieu"] += [cau for m in dict.fromkeys(v["ma"]) if (cau := ra.lech.nhac.get(m))]
     if kiem_ke is not None and kiem_ke.ghi_chu:
         ghi_theo = {khoa_ma(m): ghi for m, ghi in kiem_ke.ghi_chu.items()}
         for v in ra.viec:

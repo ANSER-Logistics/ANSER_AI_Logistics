@@ -230,7 +230,8 @@ class DotAm:
 
 def dot_am(phieu: Iterable[Phieu], d: InventoryLine) -> list[DotAm]:
     """Cộng dồn sổ chi tiết theo ngày. Cùng ngày thì tính phiếu nhập trước, để không báo âm oan vì thứ tự ghi trong ngày."""
-    cua = [p for p in phieu if p.ma == khoa_ma(d.code)]
+    ma = khoa_ma(d.code)
+    cua = [p for p in phieu if p.ma == ma]
     if any(p.ngay is None for p in cua):
         return []
     ra: list[DotAm] = []
@@ -253,7 +254,10 @@ def am_giua_ky(so: SoChiTiet, lines: Iterable[InventoryLine]) -> list[tuple[Inve
     """Mã có lúc âm trong kỳ dù cuối kỳ không âm. Bảng tổng hợp không thấy được chỗ này; thường là phiếu nhập ghi ngày muộn hơn phiếu xuất."""
     ds = list(lines)
     khop = khop_bang_tong(so.phieu, ds)
-    ra = [(d, dot) for d in ds if d.closing_qty >= -_TOL and khoa_ma(d.code) in khop and (dot := dot_am(so.phieu, d))]
+    theo_ma: dict[str, list[Phieu]] = defaultdict(list)          # tách một lần; mỗi mã mà duyệt cả sổ thì kho 5.000 mã mất vài phút
+    for p in so.phieu:
+        theo_ma[p.ma].append(p)
+    ra = [(d, dot) for d in ds if d.closing_qty >= -_TOL and khoa_ma(d.code) in khop and (dot := dot_am(theo_ma.get(khoa_ma(d.code), []), d))]
     return sorted(ra, key=lambda x: (min(o.sau_nhat for o in x[1]), x[0].code))
 
 

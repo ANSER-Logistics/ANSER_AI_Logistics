@@ -291,3 +291,19 @@ def test_nhieu_kho_thi_noi_ten_kho_va_bao_ma_lap():
 
 def test_ten_bao_cao_co_chu_kho_khong_thanh_ten_kho():
     assert not parse_inventory_table([["Tổng hợp tồn kho: tháng 6"], _MOT_TANG, _HANG_A]).warehouse
+
+
+def _bang_gon(hang, tong):
+    return [["Mã", "Tên", "ĐVT", "Đầu kỳ", "Nhập kho", "Xuất kho", "Cuối kỳ"], ["", "", ""] + ["Số lượng"] * 4, *hang, ["Tổng cộng", "", "", *tong]]
+
+
+def test_tong_lech_thi_noi_cot_nao_va_ma_nao_dang_xem():
+    a, b = ["A1", "Hàng A", "cái", 10, 5, 3, 12], ["B1", "Hàng B", "cái", 7, 0, 2, 5]
+    assert parse_inventory_table(_bang_gon([a, b], [17, 5, 5, 17])).ok
+    lap = parse_inventory_table(_bang_gon([a, a, b], [17, 5, 5, 17]))
+    assert not lap.ok and any("một dòng của mã A1" in w for w in lap.warnings)
+    sua = parse_inventory_table(_bang_gon([a, [*b[:6], 9]], [17, 5, 5, 17]))
+    [cau] = [w for w in sua.warnings if "Dòng tổng của bảng" in w]
+    assert not sua.ok and "số lượng cuối kỳ" in cau and "số lượng nhập" not in cau and "mã B1 tự nó cũng không cân" in cau
+    khong_ro = parse_inventory_table(_bang_gon([a, b], [17, 5, 5, 40]))
+    assert not khong_ro.ok and not any("mã A1" in w or "mã B1" in w for w in khong_ro.warnings)

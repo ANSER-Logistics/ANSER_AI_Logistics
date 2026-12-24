@@ -429,4 +429,45 @@ def test_ma_thua_chua_ro_vi_sao_khong_xep_vao_nghi_lan_ma():
                       period_start="2026-01-01", period_end="2026-06-30")
     dem = tu_cac_dong([("A42", "", "vòng", 62), ("A45", "", "vòng", 50)], dt.date(2026, 6, 30))
     kq = lap_bao_cao(ngay=NGAY, ton_kho=kho, kiem_ke=dem)
-    assert "A42, chưa rõ vì sao" in kq["html"] and "Nghi lẫn mã với nhau" not in kq["html"] and "Chưa ghép được với gì" in kq["html"]
+    assert "A42, chưa rõ vì sao" in kq["html"] and "Nghi lẫn mã với nhau" not in kq["html"] and "Đang chờ đếm thêm mã dễ lẫn" in kq["html"]
+
+
+def test_cli_xem_danh_muc_chi_can_ma_ten_don_vi(tmp_path):
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    for dong in (["Mã hàng", "Tên hàng", "ĐVT"], ["A1", "Ống nhựa D21 Bình Minh", "cây"], ["A2", "Ống nhựa D27 Bình Minh", "cây"]):
+        wb.active.append(dong)
+    wb.save(tmp_path / "dm.xlsx")
+    assert cli.main(["--ton-kho", str(tmp_path / "dm.xlsx"), "--ra", str(tmp_path / "ra"), "--xem-danh-muc"]) == 0
+    assert "Danh mục có 2 mã." in (tmp_path / "ra" / "xem_danh_muc.txt").read_text(encoding="utf-8")
+
+
+def test_cli_khong_lap_duoc_thi_ghi_ly_do_ra_tep_khong_in_ma_ra_man_hinh(tmp_path, capsys):
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    for dong in (["Mã hàng", "Tên hàng", "ĐVT", "Đầu kỳ", "Nhập kho", "Xuất kho", "Cuối kỳ"], [None] * 3 + ["Số lượng"] * 4,
+                 ["LAP1", "Hàng A", "cái", 10, 5, 3, 12], ["LAP1", "Hàng A", "cái", 10, 5, 3, 12], ["Tổng cộng", None, None, 10, 5, 3, 12]):
+        wb.active.append(dong)
+    wb.save(tmp_path / "nxt.xlsx")
+    assert cli.main(["--ton-kho", str(tmp_path / "nxt.xlsx"), "--ra", str(tmp_path / "ra")]) == 1
+    assert "một dòng của mã LAP1" in (tmp_path / "ra" / "vi_sao_khong_doc_duoc.txt").read_text(encoding="utf-8")
+    assert "LAP1" not in capsys.readouterr().out
+
+
+def test_cli_qua_40_ma_chua_dem_thi_ghi_danh_sach_du(tmp_path):
+    from openpyxl import Workbook
+
+    nxt, dem = Workbook(), Workbook()
+    for dong in (["Mã hàng", "Tên hàng", "ĐVT", "Đầu kỳ", "Nhập kho", "Xuất kho", "Cuối kỳ"], [None] * 3 + ["Số lượng"] * 4,
+                 *([f"M{i:02}", "=1+1" if i == 7 else f"Hàng số {i}", "cái", 10, 0, 0, 10] for i in range(50))):
+        nxt.active.append(dong)
+    nxt.active["B10"].data_type = "s"
+    for dong in (["Mã hàng", "Số lượng thực tế"], ["M00", 10]):
+        dem.active.append(dong)
+    nxt.save(tmp_path / "nxt.xlsx")
+    dem.save(tmp_path / "dem.xlsx")
+    assert cli.main(["--ton-kho", str(tmp_path / "nxt.xlsx"), "--kiem-ke", str(tmp_path / "dem.xlsx"), "--ra", str(tmp_path / "ra")]) == 0
+    dong = (tmp_path / "ra" / "ma_chua_dem.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert len(dong) == 50 and dong[1] == '"M01";"Hàng số 1";"cái";"10"' and '"\'=1+1"' in dong[7]

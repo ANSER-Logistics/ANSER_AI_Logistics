@@ -21,8 +21,9 @@ from __future__ import annotations
 import datetime as dt
 import re
 import unicodedata
-from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import lru_cache
 from io import BytesIO
 from typing import Any, Optional
 
@@ -64,6 +65,7 @@ class KiemKe:
     ngay: Optional[dt.date] = None
     ghi_chu: dict[str, str] = field(default_factory=dict)         # người đếm viết gì cạnh mã đó: "khách chưa lấy 5", "gửi hộ"
     warnings: list[str] = field(default_factory=list)
+    cac_lan: dict[str, list[float]] = field(default_factory=dict)         # mã có số đếm ở nhiều dòng: từng số một
 
     @property
     def ok(self) -> bool:
@@ -81,6 +83,7 @@ def _ma(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
+@lru_cache(maxsize=65536)          # ghép cặp có sổ chi tiết hỏi khoá của cùng vài nghìn mã hàng triệu lần
 def khoa_ma(ma: str) -> str:
     """Khoá so mã giữa hai tệp: không phân biệt hoa thường, khoảng trắng, hay chữ có dấu gõ kiểu dựng sẵn với kiểu tổ hợp."""
     return unicodedata.normalize("NFC", re.sub(r"\s+", "", ma).upper())
@@ -225,7 +228,7 @@ def tu_cac_dong(dong: list[tuple[str, str, str, Any]], ngay: Optional[dt.date] =
     khong_phai_so: list[str] = []
     am: list[str] = []
     phep: list[str] = []
-    so_lan: Counter[str] = Counter()
+    cac_lan: dict[str, list[float]] = defaultdict(list)
     goc: dict[str, str] = {}
     for ma, ten, dvt, tho in dong:
         ma = goc.setdefault(khoa_ma(ma), ma)
@@ -242,7 +245,7 @@ def tu_cac_dong(dong: list[tuple[str, str, str, Any]], ngay: Optional[dt.date] =
         if sl < 0:
             am.append(ma)
             continue
-        so_lan[ma] += 1
+        cac_lan[ma].append(sl)
         kk.so_dem[ma] = kk.so_dem.get(ma, 0.0) + sl
     kk.chua_dem = [m for m in kk.ten if m not in kk.so_dem]
 
@@ -255,7 +258,8 @@ def tu_cac_dong(dong: list[tuple[str, str, str, Any]], ngay: Optional[dt.date] =
         kk.warnings.append(f"Ô đếm không phải một con số nên coi là chưa đếm: {vi_du(khong_phai_so)}.")
     if am:
         kk.warnings.append(f"Số đếm âm nên coi là chưa đếm: {vi_du(am)}.")
-    if (nhieu := [m for m, n in so_lan.items() if n > 1]):
+    kk.cac_lan = {m: ds for m, ds in cac_lan.items() if len(ds) > 1}
+    if (nhieu := list(kk.cac_lan)):
         kk.warnings.append(f"Mã đếm ở nhiều dòng, đã cộng lại: {vi_du(nhieu)}.")
     if not kk.so_dem:
         kk.warnings.append("Bảng đếm kho chưa có ô nào ghi số đếm.")
@@ -280,6 +284,7 @@ class LechKho:
     nhieu_dong: list[str] = field(default_factory=list)           # mã nằm ở nhiều dòng trên sổ mà tổng không khớp: đã đếm, chưa biết lệch ở dòng nào
     chua_dem: list[str] = field(default_factory=list)             # còn số trên sổ mà không có số đếm
     ghi_chu: list[str] = field(default_factory=list)
+    nhac: dict[str, str] = field(default_factory=dict)            # mã -> điều phải nói cạnh số đếm của nó: cộng từ nhiều dòng, tên trên phiếu là tên mã khác
 
     @property
     def so_khop(self) -> int:
@@ -289,6 +294,27 @@ class LechKho:
 def ke_ma(ds: list[str], toi_da: int = 40) -> str:
     """Kể tên mã, không cắt im lặng: người đọc phải biết đúng mã nào chưa được soát."""
     return ", ".join(ds[:toi_da]) + (f" và {len(ds) - toi_da} mã nữa" if len(ds) > toi_da else "")
+
+
+def _ten_lech_ma(theo: dict[str, list[InventoryLine]], kk: KiemKe, dem: dict[str, list[str]], ra: LechKho) -> None:
+    """Phiếu đếm ghi mã một đằng, tên một nẻo: tên đó trên sổ là của mã KHÁC. Máy so theo mã, nên phải nói ra: lệch của hai mã này có thể chỉ do phiếu đếm."""
+    def gon(x: str) -> str:
+        return " ".join(bo_dau(x).split())
+
+    ten_so: dict[str, set[str]] = defaultdict(set)
+    for k, ds in theo.items():
+        ten_so[gon(ds[0].name or "")].add(k)
+    cau: list[str] = []
+    for k, cac_ma in dem.items():
+        for m in cac_ma:
+            ten = gon(kk.ten.get(m, ""))
+            if ten and ten != gon(theo[k][0].name or "") and len(cua := ten_so.get(ten, set())) == 1 and k not in cua:
+                ma_so, ma_kia = theo[k][0].code, theo[next(iter(cua))][0].code
+                cau.append(f"{ma_so} ghi tên của {ma_kia}")
+                loi = f"Phiếu đếm ghi mã {ma_so} nhưng tên lại là tên của {ma_kia}: xem phiếu đếm có ghi nhầm mã không trước khi mở sổ."
+                ra.nhac[ma_so] = f"{ra.nhac[ma_so]} {loi}" if ma_so in ra.nhac else loi
+    if cau:
+        ra.ghi_chu.append(f"Phiếu đếm ghi mã và tên không cùng một mặt hàng, máy so theo mã: {ke_ma(cau, 10)}.")
 
 
 def so_voi_so_sach(lines: list[InventoryLine], kk: KiemKe, cuoi_ky: Optional[dt.date] = None) -> LechKho:
@@ -322,6 +348,7 @@ def so_voi_so_sach(lines: list[InventoryLine], kk: KiemKe, cuoi_ky: Optional[dt.
     if doan := [cau for k, cau in bu_0.items() if len(dem[k]) == 1]:            # hai cách viết cùng có trong bảng đếm thì câu ở dưới đã nói
         ra.ghi_chu.append(f"Bảng đếm viết mã khác sổ ở số 0 đầu mã, máy coi {ke_ma(doan, 5)}. Nếu là mã khác nhau thì sửa lại mã ở bảng đếm.")
     chua_tach: list[str] = []
+    dong_lap: list[str] = []
     for k, cac_ma in dem.items():
         ds, sl = theo[k], sum(kk.so_dem[m] for m in cac_ma)
         ma_so, tren_so = ds[0].code, round(sum(d.closing_qty for d in ds), 6)
@@ -334,11 +361,20 @@ def so_voi_so_sach(lines: list[InventoryLine], kk: KiemKe, cuoi_ky: Optional[dt.
             ra.nhieu_dong.append(ma_so)
             cong = " + ".join(_so_gon(d.closing_qty) for d in ds)
             chua_tach.append(f"{ma_so} (sổ {cong} = {_so_gon(tren_so)}, đếm được {_so_gon(sl)})")
+        elif (lan := [x for m in cac_ma for x in kk.cac_lan.get(m, [])]) and lan[0] > _QTY_TOL and all(abs(x - tren_so) <= _QTY_TOL for x in lan):
+            # Hai dòng cùng ghi đúng số sổ: chép lặp dòng thì cộng lại thành thừa gấp đôi, rồi đi hỏi kế toán về hàng không có thật.
+            dong_lap.append(f"{ma_so} ({len(lan)} dòng cùng ghi {_so_gon(lan[0])}, sổ cũng ghi {_so_gon(tren_so)})")
         else:
             ra.lech[ma_so] = round(sl - tren_so, 6)
+            if lan and abs(ra.lech[ma_so]) > _QTY_TOL:
+                ra.nhac[ma_so] = (f"Số đếm của {ma_so} cộng từ {len(lan)} dòng trên phiếu: {' + '.join(_so_gon(x) for x in lan)}."
+                                  + (" Các dòng ghi giống hệt nhau, xem có bị chép lặp không." if len(set(lan)) == 1 else ""))
     ra.chua_dem = [ds[0].code for k, ds in theo.items() if k not in dem and abs(sum(d.closing_qty for d in ds)) > _QTY_TOL]
     if dong_cong:
         ra.ghi_chu.append(f"Bỏ qua dòng cộng ở cột mã hàng của bảng đếm: {ke_ma(dong_cong, 5)}.")
+    if dong_lap:
+        ra.ghi_chu.append(f"Nhiều khả năng phiếu đếm bị lặp dòng nên chưa so: {ke_ma(dong_lap, len(dong_lap))}. Đếm ở hai chỗ thật thì gộp thành một dòng rồi chạy lại.")
+    _ten_lech_ma(theo, kk, dem, ra)
     if chua_tach:
         ra.ghi_chu.append(f"Mã nằm ở nhiều dòng trên sổ mà tổng khác số đếm, chưa biết lệch ở dòng nào: {ke_ma(chua_tach, len(chua_tach))}. "
                           "Gửi bảng và số đếm riêng từng kho thì mới so được.")

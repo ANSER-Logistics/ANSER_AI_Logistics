@@ -380,9 +380,11 @@ def lap_bao_cao(
         khoi.append(("h2", ten))
         _phat_hien(khoi, fs)
 
+    chua_dem = set(kv.lech.chua_dem) if kv.lech is not None else set()
     return {
         "tom_tat": tom_tat,
         "chua_kiem": chua_kiem,
+        "ma_chua_dem": [{"ma": d.code, "ten": d.name, "dvt": d.unit, "so_ghi": d.closing_qty} for d in (ton_kho.lines if ton_kho else []) if d.code in chua_dem],
         "viec": kv.viec,
         "tin_nhan_ke_toan": tin_nhan,
         "tin_nhan_kho": tin_kho,
@@ -446,6 +448,7 @@ def _man_dau(kv: KetQuaViec, da_kiem: list[str], tin_nhan: str, tin_kho: str = "
 
 _CHIA = (("sai_don_vi", "Nghi phiếu nhập ghi sai đơn vị tính"), ("chuyen_kho", "Nghi chuyển kho chưa ghi phiếu"), ("doi_bao_bi", "Nghi chiết, đóng lại chưa lập phiếu"),
          ("nham_ma", "Nghi lẫn mã với nhau"), ("ton_am", "Sổ đang âm, chưa rõ vì sao"), ("don_gia_la", "Mã có đơn giá nhập lạ"))
+_CHO_DEM = "Đang chờ đếm thêm mã dễ lẫn, chưa rõ vì sao"
 
 
 def _chia_lech(lech: list[tuple[inv.InventoryLine, float]], viec: list[dict[str, Any]]) -> list[_Khoi]:
@@ -456,6 +459,9 @@ def _chia_lech(lech: list[tuple[inv.InventoryLine, float]], viec: list[dict[str,
             if v["loai"] == loai and not v.get("chua_ro"):
                 for m in v["ma"]:
                     thuoc.setdefault(khoa_ma(m), ten)
+    for v in viec:
+        if v.get("chua_ro"):
+            thuoc.setdefault(khoa_ma(v["ma"][0]), _CHO_DEM)
     dong: dict[str, list[float]] = {}
     for d, x in lech:
         o = dong.setdefault(thuoc.get(khoa_ma(d.code), "Chưa ghép được với gì, phải hỏi kho"), [0, 0.0, 0.0, 0])
@@ -465,7 +471,7 @@ def _chia_lech(lech: list[tuple[inv.InventoryLine, float]], viec: list[dict[str,
         o[1 if x < 0 else 2] += abs(x) * (g or 0)
     if not dong:
         return []
-    thu_tu = [ten for _, ten in _CHIA if ten in dong] + [t for t in dong if t not in {ten for _, ten in _CHIA}]
+    thu_tu = [ten for _, ten in _CHIA if ten in dong] + sorted((t for t in dong if t not in {ten for _, ten in _CHIA}), key=lambda t: t != _CHO_DEM)
     cong = [sum(o[i] for o in dong.values()) for i in range(4)]
     khoi: list[_Khoi] = [("h3", "Khoản lệch đi về đâu"), ("bang", ["Nhóm", "Số mã", "Thiếu", "Thừa"], [
         *([t, str(int(dong[t][0])), _dong(dong[t][1]), _dong(dong[t][2])] for t in thu_tu), ["Cộng", str(int(cong[0])), _dong(cong[1]), _dong(cong[2])]])]

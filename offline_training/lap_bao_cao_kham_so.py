@@ -17,6 +17,8 @@ Dùng khi chưa có màn hình bên Body: người được phép xem tệp củ
 Ghi ra: báo cáo (.html, .docx), `tin_nhan_kho.txt` hỏi người giữ kho trước, `tin_nhan_ke_toan.txt` hỏi kế toán sau, và `phieu_dem_1.xlsx` gồm các mã nên đếm. Điền số đếm vào phiếu đó rồi chạy
 lại với `--kiem-ke phieu_dem_1.xlsx` thì báo cáo chỉ ra được mã nào đang ghi nhầm sang mã nào.
 
+Quá 40 mã chưa đếm thì ghi thêm `ma_chua_dem.csv`, đủ mọi mã. Không lập được báo cáo thì `vi_sao_khong_doc_duoc.txt` nói cột nào, mã nào đáng xem trước.
+
 Tệp nào bị bỏ thì ghi thêm `bo_cuc_tep_khong_doc.txt`: bố cục ĐÃ CHE (`tom_tat_cau_truc.py`), để biết kiểu tệp nào cần
 thêm mà không phải gửi tệp. Người chạy đọc lại trước khi gửi.
 
@@ -94,6 +96,12 @@ def _ghi_bo_cuc(ra: Path, bo: list[tuple[str, Path]]) -> None:
     (ra / "bo_cuc_tep_khong_doc.txt").write_text("\n".join(dong) + "\n", encoding="utf-8")
 
 
+def _o_csv(x: str) -> str:
+    """Ô mở đầu bằng = + - @ thì Excel coi là công thức; chữ của khách phải ra đúng là chữ."""
+    x = f"'{x}" if x[:1] in {"=", "+", "@"} else x
+    return '"' + x.replace('"', '""') + '"'
+
+
 def _ngay_vn(chu: str) -> dt.date:
     try:
         return dt.datetime.strptime(chu.strip(), "%d/%m/%Y").date()
@@ -128,11 +136,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         _ghi_bo_cuc(ra, bo)          # ghi TRƯỚC khi lập: không đọc được tệp nào là lúc cần bố cục nhất
         print(f"Đã ghi bo_cuc_tep_khong_doc.txt vào {ra}")
     if a.xem_danh_muc:
-        if "ton_kho" not in du_lieu:
-            print("Không đọc được tệp tồn kho nên chưa xem được danh mục.")
+        # Chỉ đọc mã, tên, đơn vị tính: tệp không có cột số lượng, hay số không cân, vẫn xem được.
+        dong = inv_import.load_xlsx_bytes(a.ton_kho.read_bytes()).lines if a.ton_kho else []
+        if not dong:
+            print("Không tìm thấy cột Mã hàng và dòng hàng nào trong tệp nên chưa xem được danh mục.")
             return 1
         ra.mkdir(parents=True, exist_ok=True)
-        (ra / "xem_danh_muc.txt").write_text("\n".join(xem_danh_muc(du_lieu["ton_kho"].lines)) + "\n", encoding="utf-8")
+        (ra / "xem_danh_muc.txt").write_text("\n".join(xem_danh_muc(dong)) + "\n", encoding="utf-8")
         print(f"Đã ghi xem_danh_muc.txt vào {ra}")
         return 0
     if "ton_kho" not in du_lieu:
@@ -171,6 +181,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         kq = lap_bao_cao(ngay=hom_nay_vn(), ten_cong_ty=a.ten, chua_kiem_them=ghi_chu, **du_lieu)
     except ValueError as exc:
         print(f"Không lập được: {exc}. Tệp không dùng được: {len(bo)}.")
+        if ghi_chu:          # lý do có tên mã nên để trong tệp trên máy người chạy, không in ra màn hình
+            ra.mkdir(parents=True, exist_ok=True)
+            (ra / "vi_sao_khong_doc_duoc.txt").write_text("\n".join(ghi_chu) + "\n", encoding="utf-8")
+            print(f"Lý do nằm ở vi_sao_khong_doc_duoc.txt trong {ra}")
         return 1
 
     ra.mkdir(parents=True, exist_ok=True)
@@ -187,6 +201,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             so += 1
         phieu.write_bytes(kq["phieu_dem"])
         print(f"Phiếu đếm: {phieu.name}")
+    if len(kq["ma_chua_dem"]) > 40:          # báo cáo chỉ kể 40 mã đầu
+        (ra / "ma_chua_dem.csv").write_text("\ufeff" + "\n".join(["Mã hàng;Tên hàng;ĐVT;Sổ còn", *(
+            ";".join(_o_csv(x) for x in (m["ma"], m["ten"], m["dvt"], f"{m['so_ghi']:g}".replace(".", ","))) for m in kq["ma_chua_dem"])]) + "\n", encoding="utf-8")
+        print(f"Danh sách đủ {len(kq['ma_chua_dem'])} mã chưa đếm: ma_chua_dem.csv")
     dem = kq["tom_tat"]["so_phat_hien"]
     # Chưa có màn hình bên Body thì đây là đường khách nhận báo cáo: không đếm thì tuần có báo cáo thành tuần không ai dùng.
     if not a.khong_dem:

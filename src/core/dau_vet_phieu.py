@@ -87,7 +87,16 @@ class DauVet:
                 self._thap[ma] = min([self._thap[ma], *self._duoi[ma][1]])
         # Sổ hầu như không mã nào từng âm thì phiếu vào sổ đúng ngày, nên trái ngày gần như loại hẳn; sổ hay nhập muộn thì chỉ trừ điểm.
         self._trai_ngay = min(_TRAI_NGAY, max(_TRAI_NGAY_IT_NHAT, 0.5 * sum(1 for x in self._thap.values() if x < -_TOL) / max(len(self._thap), 1)))
+        self._nen_am = (sum(1 for x in self._thap.values() if x < -_TOL) + 1) / (len(self._thap) + 10)
         self._tong = max(sum(self._ma.values()), 1)
+        self._tong_nha_cung_cap = max(sum(self._nha_cung_cap.values()), 1)
+        self._cung_khach: dict[str, list[list[Phieu]]] = {}           # các phiếu xuất của một mã, gom theo khách, chỉ khách có từ hai phiếu
+        for ma, cua in self._xuat.items():
+            theo: dict[str, list[Phieu]] = defaultdict(list)
+            for p in cua:
+                if p.doi_tuong:
+                    theo[p.doi_tuong].append(p)
+            self._cung_khach[ma] = [ds for ds in theo.values() if len(ds) > 1]
         self._so_ma = max(len(self._gia), 1)
         xuat = [p for ds in self._xuat.values() for p in ds]
         self._sl = Counter(round(p.xuat, 2) for p in xuat)
@@ -105,7 +114,7 @@ class DauVet:
         Sổ của `ma` có lúc âm trong kỳ: hoặc phiếu xuất ghi nhầm vào nó, hoặc phiếu nhập vào sổ muộn. Kho nào nhập sổ muộn thì nhiều mã cùng âm, nên so với
         tỉ lệ mã từng âm của CHÍNH SỔ NÀY. Âm sâu hơn số lệch thì ghi nhầm chừng đó chưa giải thích được. Trả tỉ số khả dĩ của việc `ma` là mã bị ghi thêm.
         """
-        nen = (sum(1 for x in self._thap.values() if x < -_TOL) + 1) / (len(self._thap) + 10)
+        nen = self._nen_am
         x = self._thap.get(khoa_ma(ma), 0.0)
         return min(_NHAM_THI_AM / nen, _TRAN_TUNG_AM) if -sl - _TOL <= x < -_TOL else (1 - _NHAM_THI_AM) / (1 - nen)
 
@@ -168,7 +177,7 @@ class DauVet:
 
     def _hay_ban(self, p: "Phieu", ma: str, bot: int) -> float:
         """Nhà cung cấp của phiếu này trước giờ có bán mã `ma` không."""
-        nen = self._nha_cung_cap[p.doi_tuong] / max(sum(self._nha_cung_cap.values()), 1)
+        nen = self._nha_cung_cap[p.doi_tuong] / self._tong_nha_cung_cap
         return (self._ban[p.doi_tuong, ma] - bot + self._quen_ban * nen) / (self._ma_nhap[ma] - bot + self._quen_ban)
 
     def _nhap_nham(self, p: "Phieu", a: str, b: str) -> float:
@@ -197,16 +206,17 @@ class DauVet:
         a, b = khoa_ma(a), khoa_ma(b)
         if a not in self._khop or b not in self._khop:
             return None
+        if sl < 0 and not it_nhat:
+            return _NEN                  # không phiếu nào có số âm: chỉ còn mức nền
         hop = (lambda q: q >= sl - _TOL) if it_nhat else (lambda q: abs(q - sl) <= _TOL)
         diem = _NEN
         diem += sum(self._xuat_nham(p, a, b, biet_so=not it_nhat) for p in self._xuat.get(b, []) if hop(p.xuat))
         diem += sum(self._nhap_nham(p, a, b) for p in self._nhap.get(a, []) if hop(p.nhap))
         if not it_nhat:
-            theo: dict[str, list[Phieu]] = defaultdict(list)
-            for p in self._xuat.get(b, []):
-                if p.doi_tuong and p.xuat < sl:
-                    theo[p.doi_tuong].append(p)
-            for ds in theo.values():
+            for cua in self._cung_khach.get(b, []):
+                ds = [p for p in cua if p.xuat < sl]
+                if len(ds) < 2:
+                    continue
                 doi = [(p, k) for i, p in enumerate(ds) for k in ds[i + 1:] if abs(p.xuat + k.xuat - sl) <= _TOL]
                 diem += _HAI_PHIEU / len(ds) * sum((self._xuat_nham(p, a, b, cung=2) * self._xuat_nham(k, a, b, cung=2)) ** 0.5 for p, k in doi)
         return diem

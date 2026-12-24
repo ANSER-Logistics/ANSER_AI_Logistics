@@ -2,6 +2,7 @@
 
 import datetime as dt
 
+from src.core.bao_cao_kham_so import _chia_lech
 from src.core.cap_ma_hang import (
     DanhMuc,
     anh_em_theo_lech,
@@ -105,6 +106,8 @@ def test_thieu_nhieu_ma_ma_anh_em_chua_dem_thi_hoi_dem_not():
     assert cap_mot_ben_thieu(dm, {"BL0": 3.0}, {"BL0": -3.0}) == {}                                   # hao hụt thường ngày
     v = next(v for v in lap_viec(lines, [], KiemKe(so_dem={"BL0": 80.0})).viec if v["cap_ma"])
     assert v["chac_chan"] != KHOP and "Đếm thêm giúp" in v["cau_hoi"] and any("Mất" in n for n in v["nguyen_nhan"])
+    assert v["chua_ro"] and "mới biết lẫn mã hay thiếu thật" in v["tieu_de"]                        # chưa thấy mã nào thừa thì chưa được gọi là lẫn mã
+    assert "Nghi lẫn mã với nhau" not in str(_chia_lech([(d, -20.0) for d in lines if d.code == "BL0"], [v]))
 
 
 def test_moi_dem_hai_ma_khong_co_phieu_thi_khong_noi_chac():

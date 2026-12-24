@@ -16,6 +16,7 @@ from src.core.kiem_ke import (
     parse_bang_dem,
     phieu_dem_xlsx,
     so_voi_so_sach,
+    tu_cac_dong,
 )
 
 openpyxl = pytest.importorskip("openpyxl")
@@ -174,3 +175,24 @@ def test_phieu_dem_bo_ky_tu_dieu_khien():
     b = phieu_dem_xlsx([("A\x0b1", "Nhớt\x0b X", "cha\x01i")], "Kho\x0c A")
     o = [c for r in openpyxl.load_workbook(BytesIO(b)).active.iter_rows(values_only=True) for c in r if c]
     assert "PHIẾU ĐẾM KHO: Kho A" in o and {"A1", "Nhớt X", "chai"} <= set(o)
+
+
+def test_phieu_dem_lap_dong_dung_bang_so_so_thi_khong_so_va_noi_ra():
+    """Chép lặp một dòng rồi cộng lại thành thừa gấp đôi là đi hỏi kế toán về hàng không có thật."""
+    lk = so_voi_so_sach([_so("DP1", 61), _so("B1", 5)], tu_cac_dong([("DP1", "", "", 61), ("DP1", "", "", 61), ("B1", "", "", 5)]))
+    assert lk.lech == {"B1": 0} and not lk.chua_dem
+    assert any("bị lặp dòng" in g and "DP1 (2 dòng cùng ghi 61, sổ cũng ghi 61)" in g for g in lk.ghi_chu)
+
+
+def test_so_dem_cong_tu_nhieu_dong_thi_ke_tung_so_o_ma_lech():
+    lk = so_voi_so_sach([_so("A", 20), _so("B", 10), _so("C", 9)], tu_cac_dong([("A", "", "", 6), ("A", "", "", 4), ("B", "", "", 6), ("B", "", "", 4), ("C", "", "", 6), ("C", "", "", 6)]))
+    assert lk.lech == {"A": -10, "B": 0, "C": 3}
+    assert "6 + 4" in lk.nhac["A"] and "chép lặp" not in lk.nhac["A"] and "chép lặp" in lk.nhac["C"] and "B" not in lk.nhac
+
+
+def test_phieu_dem_ghi_ma_nay_ten_kia_thi_noi_ra():
+    lines = [_so("A1", 5), _so("B1", 9), _so("C1", 2)]
+    lk = so_voi_so_sach(lines, tu_cac_dong([("A1", "HÀNG  b1", "", 9), ("B1", "Hàng A1", "", 5), ("C1", "tên viết tắt", "", 2)]))
+    assert lk.lech == {"A1": 4, "B1": -4, "C1": 0}
+    assert "tên của B1" in lk.nhac["A1"] and "tên của A1" in lk.nhac["B1"] and "C1" not in lk.nhac
+    assert [g for g in lk.ghi_chu if "A1 ghi tên của B1, B1 ghi tên của A1" in g]
