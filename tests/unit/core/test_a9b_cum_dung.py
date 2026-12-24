@@ -74,6 +74,9 @@ def test_ten_sau_cum_mo_ta_co_am_tiet_da_nghia_cung_bi_xoa():
         "khách hàng liên quan có phải kê khai giao dịch liên kết không",
         "khách mua thường xuyên được chiết khấu thì hạch toán thế nào",
         "nhà xe kém hiệu quả có bị phạt hợp đồng không",
+        "công ty đóng thuế môn bài chậm thì bị phạt không",
+        "công ty đóng bảo hiểm xã hội cho nhân viên thế nào",
+        "khách đóng phí trước bạ ở cơ quan nào",
     ],
 )
 def test_cau_cong_khai_co_cum_dung_di_nguyen_van(cau):

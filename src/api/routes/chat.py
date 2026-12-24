@@ -55,12 +55,15 @@ from src.core.engine import TASK_REGISTRY
 from src.core.grounding import LOI_SUY_BIEN, guard_answer, kiem_suy_bien
 from src.core.ket_qua_gan_nhat import KetQuaGanNhat, khoi_giai_thich, la_khoi_giai_thich
 from src.core.retrieval_policy import (
+    KHONG_GUI_TRA_CUU,
     NGUON_LOI_NGUOI_DUNG,
     cau_khi_kho_khong_co,
     decide_web_fallback,
     dieu_nguoi_dung_da_noi,
     ghi_chu_kien_thuc_chung,
     ghi_chu_nguon,
+    ghi_chu_truy_van,
+    loc_truy_van_web,
     phai_noi_khong_co_tai_lieu,
     tach_nguon_web,
 )
@@ -1165,18 +1168,25 @@ async def chat_endpoint(
                 # hàng ("có cách nào giữ khách của mình không") thì trả lời như hội thoại thường.
                 nhu_hoi_thoai = metric.router_method == "noi_bo" and not phai_noi_khong_co_tai_lieu(user_msg)
                 luu_y = ghi_chu_kien_thuc_chung(user_msg, kho_tra_duoc=kho_tra_duoc) if nhu_hoi_thoai else ""
-                metric.web_fallback = quyet.allow
+                # Được phép tra web chưa chắc đã gửi được: lọc xong không còn gì đủ để tra thì không gọi, và nói rõ.
+                truy_van = loc_truy_van_web(user_msg) if quyet.allow else ""
+                khong_gui = quyet.allow and not truy_van
+                metric.web_fallback = quyet.allow and not khong_gui
                 logger.info(
-                    "RETRIEVAL: web=%s (%s)", quyet.allow, quyet.reason,
+                    "RETRIEVAL: web=%s (%s)%s", quyet.allow, quyet.reason, ", không gửi sau khi lọc" if khong_gui else "",
                     extra={"request_id": request_id},
                 )
-                if quyet.allow:
+                if khong_gui:
+                    chu_thich_nguon = KHONG_GUI_TRA_CUU
+                elif quyet.allow:
                     web_results = await chay_ngoai_loop(web_search_fallback, user_msg)
                     doc_cho_mo_hinh, nguon_tra_cuu = tach_nguon_web(web_results or "")
                     context_docs = (
                         f"[KẾT QUẢ TÌM KIẾM]\n{doc_cho_mo_hinh}" if web_results else ""
                     )
-                    chu_thich_nguon = ghi_chu_nguon([], nguon_tra_cuu, not web_results)
+                    chu_thich_nguon = "\n\n".join(
+                        x for x in (ghi_chu_truy_van(user_msg, truy_van), ghi_chu_nguon([], nguon_tra_cuu, not web_results)) if x
+                    )
                 elif (not nhu_hoi_thoai or luu_y) and (da_noi := dieu_nguoi_dung_da_noi(user_msg, history)):
                     # Người dùng đã tự nói điều này ở lượt trước. Đi đúng đường của tài liệu: chỉ trả lời theo các câu đó, số qua chốt neo.
                     context_docs = "[NGƯỜI DÙNG ĐÃ NÓI Ở CÁC LƯỢT TRƯỚC]\n" + "\n".join(f"- {c}" for c in da_noi)
