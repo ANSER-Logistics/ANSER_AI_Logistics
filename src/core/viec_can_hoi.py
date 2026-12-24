@@ -178,7 +178,8 @@ def _viec_cap_khop(nhom: list[CapMa], dong: dict[str, InventoryLine], lech: dict
         return _viec(
             "doi_bao_bi", SO_CAN_SUA, "trung bình", f"Nghi đã chiết {_ds([dong[m].name or m for m in lon])} sang {_ds([dong[m].name or m for m in nho])} mà chưa lập phiếu",
             so_lieu=[*so_lieu, c.ly_do[0].capitalize() + ".", phieu], ma=ma, cap_ma=[x.ra_dict() for x in nhom], tien=tien, tien_la=tien_la, hoi_ai=THU_KHO,
-            chac_chan=NGHI if any(m not in ma and m in dong and abs(x) >= max(abs(lech[k]) for k in ma) for m, x in lech.items()) else KHOP,      # mất một bao này, dư hai bao kia thì kho nào cũng có
+            # Thiếu một phuy cạnh mười can dư: một phuy đếm sót cộng một lần nhầm mã khác cũng ra y như vậy. Bên ít hơn phải lệch quá mức đếm sót mới nói chắc.
+            chac_chan=NGHI if min(abs(lech[k]) for k in ma) <= _DEM_LECH_VAT + _QTY_TOL or any(m not in ma and m in dong and abs(x) >= max(abs(lech[k]) for k in ma) for m, x in lech.items()) else KHOP,
             cau_hoi=f"Trong kỳ kho có mở {_ds([_ten(dong[m]) for m in lon])} để chiết hoặc đóng lại thành {_ds([_ten(dong[m]) for m in nho])} không? Nếu có thì gửi kế toán số lượng để lập phiếu chuyển đổi.",
             nguyen_nhan=["Mở bao bì lớn chiết ra bao bì nhỏ (hoặc gộp lại) mà chưa lập phiếu xuất và phiếu nhập", "Phiếu ghi nhầm giữa hai loại bao bì"])
     khop, mot_cap = all(x.khop for x in nhom) and not ho, len(nhom) == 1 and not ho

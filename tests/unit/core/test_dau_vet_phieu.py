@@ -231,8 +231,9 @@ def test_ma_kia_hut_them_thi_lay_so_tren_phieu():
 def test_mat_mot_bao_du_hai_bao_nho_o_kho_hay_hao_thi_khong_noi_chac():
     lines = [*_kho([], TEN)[0], _dong("XM50", "Keo dán gạch xám bao 50kg", "Bao", 100, 0, 0, 400_000), _dong("XM25", "Keo dán gạch xám bao 25kg", "Bao", 100, 0, 0, 210_000)]
     hao = {m: -2.0 for m in list(TEN)[:6]}
-    for them, chac in (({}, True), (hao, False)):
-        viec = lap_viec(lines, [], KiemKe(so_dem={m: 100.0 + {"XM50": -1.0, "XM25": 2.0, **them}.get(m, 0.0) for m in (*TEN, "XM50", "XM25")})).viec
+    # Một bao thiếu có thể chỉ là đếm sót; ba bao thiếu cạnh sáu bao dư thì không, trừ khi cả kho cũng lệch cỡ đó.
+    for them, bao, chac in (({}, 1.0, False), ({}, 3.0, True), ({m: 4 * x for m, x in hao.items()}, 3.0, False)):
+        viec = lap_viec(lines, [], KiemKe(so_dem={m: 100.0 + {"XM50": -bao, "XM25": 2 * bao, **them}.get(m, 0.0) for m in (*TEN, "XM50", "XM25")})).viec
         v = [v for v in viec if v["loai"] == "doi_bao_bi"]
         assert [x["chac_chan"] == KHOP for x in v] == [chac]
 

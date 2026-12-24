@@ -43,6 +43,8 @@ _TOI_DA_DO_HAO = 10            # số ghi nhầm nằm giữa hai số lệch: d
 _PHIEU_RO = 1.0                # phiếu hợp với ghi nhầm hơn ghi đúng thì mới lấy số trên phiếu làm số ghi nhầm
 _PHIEU_DU = 0.3                # hai mã đều đã đếm, lệch ngược nhau: phiếu chỉ còn phải cho biết SỐ LƯỢNG, nên không cần rõ tới mức trên
 _PHIEU_CHAC = 20.0            # để nói chắc thì phiếu phải hợp hơn hẳn: số 5, số 10 ở phiếu nào cũng gặp
+_PHIEU_CHAC_NHO = 50.0       # số nhỏ dễ trùng tình cờ hơn, nên đòi phiếu hợp hơn nữa
+_CON_LAI_CHAC = 0.25         # để nói chắc thì các mã chưa đếm chỉ được chiếm dưới chừng này khả năng
 _LECH_KHAC_TEN = 5
 LECH_RO = 10                    # lệch bằng nhau mà dưới chừng này đơn vị thì còn phải xem trong kho có mã khác cũng lệch cỡ đó không
 _GAP_HAO_HUT = 2                # số nhỏ thì phải gấp hai lần mức lệch lẻ loi lớn nhất trong kho mới nói chắc
@@ -380,7 +382,7 @@ def _ma_con_lai(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float]) -> list
     return [CapMa(a, b, abs(sl), dm.giong(ma, k), yeu=True, ly_do=("các mã giống hơn đều đã đếm và không bù được, đây là mã chưa đếm hợp nhất",))]
 
 
-def _da_dem_quanh(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float], so_toi_thieu: int = _DEM_QUANH_DU) -> bool:
+def _da_dem_quanh(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float], so_toi_thieu: int = _DEM_QUANH_DU, con_lai: float = _CON_LAI) -> bool:
     """
     Các mã đã đếm (mà không mã nào bù được) đã chiếm gần hết khả năng là mã kia chưa: tới mức đó thì đoán tiếp một mã chưa đếm phần lớn là đoán sai, để phiếu đếm sau lo.
     Đo bằng độ dễ nhầm chứ không bằng số mã: đếm mười mã ngẫu nhiên khác hẳn đếm đúng mười mã dễ nhầm nhất. `sl` > 0 khi `ma` thừa, < 0 khi thiếu.
@@ -394,7 +396,7 @@ def _da_dem_quanh(dm: DanhMuc, ma: str, sl: float, lech: dict[str, float], so_to
     con = sum(cac)
     if so_toi_thieu and abs(sl) >= LECH_RO and cac and max(cac) >= _TROI_HAN * con:
         return False
-    return con < _CON_LAI * (da + con)
+    return con < con_lai * (da + con)
 
 
 def cap_mot_ben_thieu(dm: DanhMuc, thieu: dict[str, float], lech: dict[str, float]) -> dict[str, list[CapMa]]:
@@ -599,7 +601,8 @@ def cap_tu_so_dem(lines: list[InventoryLine], lech: dict[str, float], dm: Option
 
     def dem_chua_du(a: str, b: str, sl: float) -> bool:
         phieu = dm.dau_vet.ti_so(a, b, sl) if dm.dau_vet is not None else None
-        return (phieu is None or phieu < _PHIEU_CHAC) and not (_da_dem_quanh(dm, a, -sl, lech, 0) and _da_dem_quanh(dm, b, sl, lech, 0))
+        can = _PHIEU_CHAC if sl >= LECH_RO else _PHIEU_CHAC_NHO
+        return (phieu is None or phieu < can) and not (_da_dem_quanh(dm, a, -sl, lech, 0, _CON_LAI_CHAC) and _da_dem_quanh(dm, b, sl, lech, 0, _CON_LAI_CHAC))
 
     cap = [(hang, d, a, b, replace(c, khop=False) if c.khop and chua_chac(a, b, c.so_luong) else c) for hang, d, a, b, c in cap]
     # Mã đã nằm trong một cặp khớp đúng bằng, lệch hơn vài đơn vị, thì không tính vào mức hao hụt của kho: ba cặp nhầm cùng lúc không làm nhau thành "chuyện thường".
