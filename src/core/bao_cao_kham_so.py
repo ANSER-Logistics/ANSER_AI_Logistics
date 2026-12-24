@@ -85,7 +85,7 @@ def _tien_dong(kq: dict[str, Any]) -> dict[str, Any]:
         co = [f["money_impact"] for f in fs if f["money_impact"] is not None and f["money_impact"] >= 0]
         phan[loai] = {"cac_dong": fs, "gia_tri": sum(co) if co or not fs else None, "thieu_gia_tri": len(fs) - len(co)}
     biet = [p["gia_tri"] for p in phan.values() if p and p["gia_tri"] is not None]
-    hong = sum(1 for f in kq["findings"] if f["kind"] == "balance_mismatch")        # dòng không tự cân thì không soát được mã đó có đứng im không
+    hong = sum(1 for f in kq["findings"] if f["kind"] == "balance_mismatch" and f["severity"] == "cao")        # dòng không tự cân thì không soát được mã đó có đứng im không
     day_du = not hong and all(p is not None and not p["thieu_gia_tri"] for p in phan.values())
     # Tổng 0 chỉ có nghĩa "không có tiền đọng" khi cả hai phép kiểm đã chạy đủ; thiếu một nửa thì 0 là chưa biết.
     tong = sum(biet) if biet and (day_du or any(biet)) else None

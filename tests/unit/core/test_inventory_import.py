@@ -250,6 +250,34 @@ def test_moi_kieu_dong_cong_deu_khong_thanh_ma_hang(nhan):
     assert [ln.code for ln in r.lines] == ["A1", "B1"] and r.checks["mismatches"] == []
 
 
+_CONG_A, _CONG_B = ["Cộng", "", "", *_HANG_A[3:]], ["Cộng", "", "", *_HANG_B[3:]]
+_CONG_CA_HAI = ["Cộng", "", "", 11, 1_100, 5, 500, 3, 300, 13, 1_300]
+
+
+@pytest.mark.parametrize("bang", [
+    [["Kho: HN"], _HANG_A, _CONG_A, ["Kho: SG"], _HANG_B, _CONG_B],                     # mỗi kho một dòng Cộng
+    [_HANG_A, _CONG_A, _HANG_B, _CONG_B, _CONG_CA_HAI],                                 # thêm một dòng Cộng cho cả bảng
+    [_HANG_A, _CONG_A, _HANG_B, _CONG_B, ["Tổng cộng", *_CONG_CA_HAI[1:]]],
+    [_HANG_A, _CONG_A, _HANG_B],                                                        # kho sau không có dòng Cộng
+])
+def test_dong_cong_theo_tung_kho_khong_bi_coi_la_doc_sai(bang):
+    """Thành, PR #403: bảng cộng theo kho mà không có "Tổng cộng" vẫn phải soát được."""
+    r = parse_inventory_table([_MOT_TANG, *bang])
+    assert r.ok and [ln.code for ln in r.lines] == ["A1", "B1"]
+
+
+def test_dong_cong_theo_kho_ma_lech_thi_van_bao_doc_sai():
+    r = parse_inventory_table([_MOT_TANG, ["Kho: HN"], _HANG_A, _CONG_A, ["Kho: SG"], _HANG_B, ["Cộng", "", "", 1, 100, 7, 0, 0, 0, 1, 100]])
+    assert not r.ok
+    assert [(m["loại"], m["cột"], m["trong_file"], m["tính_lại"]) for m in r.checks["mismatches"]] == [("cộng_nhóm", "in_qty", 7, 0)]
+
+
+def test_dong_nho_ten_kho_tu_cot_hoac_tu_dong_nhom():
+    theo_nhom = parse_inventory_table([_MOT_TANG, ["Tên kho : HN (1)"], _HANG_A, ["Tên kho : SG (1)"], _HANG_B])
+    theo_cot = parse_inventory_table([["Tên kho", *_MOT_TANG], ["HN", *_HANG_A], ["SG", *_HANG_B]])
+    assert [ln.warehouse for ln in theo_nhom.lines] == [ln.warehouse for ln in theo_cot.lines] == ["HN", "SG"]
+
+
 def test_ma_hang_bat_dau_bang_chu_tong_van_la_ma_hang():
     r = parse_inventory_table([_MOT_TANG, ["TONG01", "Tông đơ mẫu", "Cái", *_HANG_A[3:]]])
     assert [ln.code for ln in r.lines] == ["TONG01"]

@@ -329,6 +329,7 @@ class InventoryLineIn(_ToolIn):
     out_value: Optional[float] = Field(None, description="Giá trị xuất kho = giá vốn hàng bán")
     closing_qty: float = 0.0
     closing_value: Optional[float] = None
+    warehouse: str = Field("", description="Tên kho của dòng, khi bảng gồm nhiều kho")
 
 
 class InventoryAuditRequest(_ToolIn):

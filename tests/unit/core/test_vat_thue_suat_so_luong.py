@@ -60,6 +60,9 @@ def _vat(items, cau, history=None, **kw):
     ("tính 10%", "10"),
     ("thuế suất 8", "8"),
     ("Dầu 500.000\nchưa gồm VAT\n8%", "8"),                 # trả lời ngắn nằm trên một dòng riêng
+    ("Tính VAT giúp em, giá chưa gồm VAT\nDầu nhớt: 500.000\nem lấy 8 nhé", None),   # số lượng, không phải thuế suất
+    ("lấy 10 thôi", None),
+    ("Dầu nhớt: 500.000\nem lấy 8% nhé", "8"),
     ("chiết khấu 10% cho khách, chưa gồm VAT", None),      # 10% này không phải thuế suất
     ("thuế 8% hay 10% đây", None),                         # nói cả hai: mâu thuẫn
     ("không nói gì về thuế suất", None),
@@ -289,6 +292,26 @@ def test_tra_loi_sai_loai_cau_hoi_khong_duoc_ghep():
     hoi_gom_vat = [{"role": "user", "content": HOA_DON}, {"role": "assistant", "content": CAU_HOI_THUE}]
     assert noi_tra_loi_hoi_thue("8%", hoi_gom_vat) is None                   # trả lời thuế suất cho câu hỏi "gồm VAT"
     assert noi_tra_loi_hoi_thue("xin chào", hoi_thue_suat) is None
+
+
+def test_so_luong_khong_bi_doc_thanh_thue_suat():
+    """Thành, PR #403: "em lấy 8 nhé" cạnh hoá đơn là 8 can, "em lấy 10" trả lời câu "lấy mấy can?" cũng vậy."""
+    cau = f"Tính VAT giúp em, giá chưa gồm VAT\n{HANG_DUOC_GIAM}: 500.000\nem lấy 8 nhé"
+    _, hoi, ly_do = _vat([{"name": HANG_DUOC_GIAM, "price": 500_000, "qty": 1}], cau)
+    assert ly_do == "thue_suat" and hoi and MOC_HOI_THUE_SUAT in hoi
+    ls = [{"role": "user", "content": "cho em dầu nhớt"}, {"role": "assistant", "content": "Bạn lấy mấy can?"}, {"role": "user", "content": "em lấy 10"}]
+    assert thue_suat_nguoi_dung_da_noi(ls) is None
+
+
+@pytest.mark.parametrize("tra_loi, muc, giam", [("em lấy 8 nhé", "8", True), ("lấy 10 thôi", "10", False)])
+def test_vua_hoi_thue_suat_thi_tra_loi_khong_co_dau_phan_tram_van_hieu(tra_loi, muc, giam):
+    hoa_don = f"Tính VAT giúp em, giá chưa gồm VAT\n{HANG_DUOC_GIAM}: 500.000"
+    ls = [{"role": "user", "content": hoa_don}, {"role": "assistant", "content": cau_hoi_thue_suat([(HANG_DUOC_GIAM, "căn cứ")])}]
+    gop = noi_tra_loi_hoi_thue(tra_loi, ls)
+    assert gop
+    args, hoi, ly_do = _vat([{"name": HANG_DUOC_GIAM, "price": 500_000, "qty": 1}], gop, history=ls)
+    assert ly_do == "ok" and hoi is None and args["items"][0]["is_reduced_vat"] is giam
+    assert thue_suat_nguoi_dung_da_noi([*ls, {"role": "user", "content": tra_loi}]) == muc
 
 
 def test_chuoi_ghep_chay_het_duong_ra_ket_qua_tinh_voi_8_phan_tram():

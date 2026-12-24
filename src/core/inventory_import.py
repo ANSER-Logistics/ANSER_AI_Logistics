@@ -301,6 +301,8 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
     totals_row: Optional[list[Any]] = None
     unit_mismatches: list[dict[str, Any]] = []
     ten_kho: list[str] = []
+    kho_nhom = ""                                           # kho của nhóm đang đọc ("Tên kho : Kho chính")
+    cong_nhom: list[tuple[list[Any], int]] = []             # dòng "Cộng" và số dòng hàng đã đọc trước nó
     dong_nhom = 0
 
     for row in rows[hdr.data_start:]:
@@ -310,9 +312,11 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
 
         name = str(_cell(row, cols.get("name")) or "").strip()
         unit = str(_cell(row, cols.get("unit")) or "").strip()
-        if first.startswith("tong cong") or _norm(code_text).startswith("tong cong") or (
-                not name and not unit and any(_DONG_CONG_RE.fullmatch(x) for x in (first, _norm(code_text)))):
+        if first.startswith("tong cong") or _norm(code_text).startswith("tong cong"):
             totals_row = row
+            continue
+        if not name and not unit and any(_DONG_CONG_RE.fullmatch(x) for x in (first, _norm(code_text))):
+            cong_nhom.append((row, len(res.lines)))
             continue
         # Bản xuất gộp nhóm ("Tên kho : Kho chính", "Nhóm VTHH: ...") để tên nhóm ở cột mã, có khi kèm số cộng của nhóm. Đọc nó thành mã hàng là
         # đếm hai lần cả nhóm; dòng tổng mà cũng vắng thì không lớp tự kiểm nào kêu.
@@ -320,13 +324,15 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
         if nhom and not name and not unit:
             dong_nhom += 1
             if _norm(nhom).startswith(("ten kho", "kho")):
-                ten_kho.append(re.sub(r"\s*\(\s*\d+\s*\)\s*$", "", nhom.split(":", 1)[1]).strip())
+                kho_nhom = re.sub(r"\s*\(\s*\d+\s*\)\s*$", "", nhom.split(":", 1)[1]).strip()
+                ten_kho.append(kho_nhom)
             continue
         if not code_text:
             continue
 
-        line = InventoryLine(code=code_text, name=name, unit=unit)
-        if (kho := str(_cell(row, cols.get("warehouse")) or "").strip()):
+        kho = str(_cell(row, cols.get("warehouse")) or "").strip()
+        line = InventoryLine(code=code_text, name=name, unit=unit, warehouse=kho or kho_nhom)
+        if kho:
             ten_kho.append(kho)
         for stage in ("opening", "in", "out", "closing"):
             qty = parse_vn_number(_cell(row, cols.get(f"{stage}_qty")))
@@ -362,7 +368,7 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
             f"{len(lap)} mã nằm ở nhiều dòng (ví dụ {', '.join(lap[:3])}), có thể vì bảng gồm nhiều kho: mỗi dòng được soát riêng, và các mã này không được ghép cặp."
         )
 
-    res.checks = _verify(res, totals_row, cols, unit_mismatches)
+    res.checks = _verify(res, totals_row, cong_nhom, cols, unit_mismatches)
     res.checks["missing_columns"] = missing
     if res.checks["mismatches"]:
         res.warnings.append(
@@ -372,17 +378,54 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
     return res
 
 
+def _kiem_cong_nhom(lines: list[InventoryLine], cong_nhom: list[tuple[list[Any], int]], cols: dict[str, int]) -> list[dict[str, Any]]:
+    """
+    Mỗi dòng "Cộng" phải bằng tổng các dòng hàng đứng ngay trên nó, bắt đầu từ một dòng "Cộng" trước đó hoặc từ đầu bảng (cộng nhóm nằm trong cộng kho).
+
+    Mọi cột của một dòng "Cộng" phải khớp cùng MỘT đoạn. Không đoạn nào khớp thì báo theo đoạn gần nhất.
+    """
+    lech_het: list[dict[str, Any]] = []
+    moc = [0]
+    for row, den in cong_nhom:
+        gan_nhat: Optional[list[dict[str, Any]]] = None
+        for tu in sorted({m for m in moc if m < den}, reverse=True):
+            lech: list[dict[str, Any]] = []
+            for stage in ("opening", "in", "out", "closing"):
+                for kind, tol in (("qty", _QTY_TOL), ("value", _VALUE_TOL)):
+                    stated = parse_vn_number(_cell(row, cols.get(f"{stage}_{kind}")))
+                    if stated is None:
+                        continue
+                    computed = sum(v for ln in lines[tu:den] if (v := getattr(ln, f"{stage}_{kind}")) is not None)
+                    if abs(computed - stated) > max(tol, abs(stated) * 1e-6):
+                        lech.append({"loại": "cộng_nhóm", "dòng_hàng": f"{tu + 1}-{den}", "cột": f"{stage}_{kind}", "trong_file": stated, "tính_lại": round(computed, 2)})
+            gan_nhat = lech if gan_nhat is None else gan_nhat
+            if not lech:
+                gan_nhat = []
+                break
+        lech_het += gan_nhat or []
+        moc.append(den)
+    return lech_het
+
+
 def _verify(
     res: ParseResult,
     totals_row: Optional[list[Any]],
+    cong_nhom: list[tuple[list[Any], int]],
     cols: dict[str, int],
     unit_mismatches: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Lớp tự kiểm 1 (đơn giá) + lớp 2 (dòng Tổng cộng của chính file)."""
+    """
+    Lớp tự kiểm 1 (đơn giá) + lớp 2 (dòng Tổng cộng của chính file).
+
+    Không có "Tổng cộng" thì đối chiếu bằng các dòng "Cộng": một dòng "Cộng" duy nhất, đứng cuối (hoặc đứng đầu) là tổng cả bảng; nhiều dòng thì mỗi dòng là tổng của
+    kho hay nhóm đứng ngay trên nó.
+    """
     mismatches: list[dict[str, Any]] = []
     mismatches += [{"loại": "đơn_giá", **m} for m in unit_mismatches]
 
     totals_checked: dict[str, Any] = {}
+    if totals_row is None and len(cong_nhom) == 1 and cong_nhom[0][1] in (0, len(res.lines)):
+        totals_row, cong_nhom = cong_nhom[0][0], []
     if totals_row is not None:
         for stage in ("opening", "in", "out", "closing"):
             for kind, tol in (("qty", _QTY_TOL), ("value", _VALUE_TOL)):
@@ -400,6 +443,9 @@ def _verify(
                         "loại": "tổng_cộng", "cột": f"{stage}_{kind}",
                         "trong_file": stated, "tính_lại": round(computed, 2),
                     })
+    elif cong_nhom:
+        mismatches += _kiem_cong_nhom(res.lines, cong_nhom, cols)
+        totals_checked["note"] = f"Bản xuất không có dòng 'Tổng cộng'; đã đối chiếu {len(cong_nhom)} dòng cộng theo kho hoặc nhóm."
     else:
         totals_checked["note"] = (
             "Bản xuất không có dòng 'Tổng cộng' — mất một lớp đối chiếu."
