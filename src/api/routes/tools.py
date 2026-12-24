@@ -33,7 +33,7 @@ from datetime import date, datetime, timezone
 from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from src.api import dependencies as _deps
 from src.api.chay_ngoai_loop import chay_ngoai_loop
@@ -42,6 +42,7 @@ from src.core import bang_gia_van_tai as bgvt
 from src.core import bao_cao_kham_so as bcks
 from src.core import bieu_mau as bm
 from src.core import carrier_selection as cs
+from src.core import doi_chieu_dau_vao as dcdv
 from src.core import forecasting as fc
 from src.core import han_nghia_vu, metrics
 from src.core import hoa_don_dien_tu as hddt
@@ -905,6 +906,87 @@ async def tool_einvoice_match(body: EinvoiceMatchIn, x_api_token: Optional[str] 
     matches = await chay_ngoai_loop(
         hddt.khop_hang, [d.model_dump() for d in body.lines], [p.model_dump() for p in body.products], body.direction)
     return {"ok": True, "matches": matches}
+
+
+class HoaDonLienQuanIn(_ToolIn):
+    """Hoá đơn gốc mà hoá đơn này thay thế hoặc điều chỉnh (như `lien_quan` của `/einvoice-import`)."""
+    tinh_chat: str = Field("", max_length=20)
+    ky_hieu: str = Field("", max_length=20)
+    so: str = Field("", max_length=20)
+    ngay: str = Field("", max_length=20)
+    mau_so: str = Field("", max_length=10)
+    loai: str = Field("", max_length=10)
+
+
+class HoaDonVaoIn(_ToolIn):
+    """Một hoá đơn mua đã đọc. Trường trống là CHƯA BIẾT, không phải 0."""
+    ref: str = Field("", max_length=200, description="Tên tệp hoặc mã của bên gọi, trả lại nguyên trong kết quả")
+    mst_ban: str = Field("", max_length=20)
+    ten_ban: str = Field("", max_length=500)
+    mau_so: str = Field("", max_length=10)
+    ky_hieu: str = Field("", max_length=20)
+    so: str = Field("", max_length=20)
+    ngay_lap: str = Field("", max_length=20)
+    tien_te: Optional[str] = Field(None, max_length=3)
+    tong_thanh_toan: Optional[float] = Field(None, allow_inf_nan=False)
+    tong_thue: Optional[float] = Field(None, allow_inf_nan=False)
+    tong_chua_thue: Optional[float] = Field(None, allow_inf_nan=False)
+    chieu: Optional[Literal["mua", "ban"]] = None
+    lien_quan: Optional[HoaDonLienQuanIn] = None
+
+
+TOI_DA_HOA_DON_DOI_CHIEU = 2000
+_DS_HOA_DON = TypeAdapter(Annotated[list[HoaDonVaoIn], Field(min_length=1, max_length=TOI_DA_HOA_DON_DOI_CHIEU)])
+
+
+def _doi_chieu_mua(data: bytes, sheet: Optional[str], hoa_don: list[HoaDonVaoIn], tu: Optional[date], den: Optional[date]) -> dict[str, Any]:
+    bang = dcdv.doc_bang_mua_xlsx(data, sheet)
+    if not bang.ok:
+        return {"ok": False, "warnings": bang.warnings, "checks": bang.checks, "ket_qua": None}
+    ket_qua = dcdv.doi_chieu([dcdv.tu_dict(h.model_dump()) for h in hoa_don], bang, tu, den)
+    return {"ok": True, "warnings": ket_qua.pop("warnings"), "checks": bang.checks, "ket_qua": ket_qua}
+
+
+@router.post("/purchase-reconcile")
+async def tool_purchase_reconcile(
+    request: Request,
+    file: UploadFile = File(..., description="Bảng mua hàng xuất từ MISA (.xlsx)"),
+    # Mặc định rỗng chứ không bắt buộc ở tầng form: để tệp quá trần vẫn ra 413 như mọi route nhận tệp. Rỗng thì 422 ở dưới.
+    invoices: str = Form("", description="Bắt buộc. JSON: danh sách hoá đơn mua đã đọc (xem HoaDonVaoIn)"),
+    sheet: Optional[str] = Form(None),
+    period_start: Optional[date] = Form(None, description="Đầu kỳ của bảng mua hàng, nếu biết"),
+    period_end: Optional[date] = Form(None, description="Cuối kỳ của bảng mua hàng, nếu biết"),
+    x_api_token: Optional[str] = Header(None),
+):
+    """
+    Đối chiếu hoá đơn đầu vào với sổ mua hàng: hoá đơn chưa vào sổ, sổ không có hoá đơn, lệch tiền, trùng, không so được.
+    Không ghi gì. File không lưu. Chỉ tìm được hoá đơn CÓ TỆP mà chưa vào sổ.
+    """
+    require_api_token(x_api_token)
+    data = await _doc_file(request, file)
+    try:
+        hoa_don = _DS_HOA_DON.validate_json(invoices)
+    except ValidationError as exc:
+        # Chỉ trả vị trí và loại lỗi: giá trị gửi lên có thể là dữ liệu của khách.
+        loi = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors(include_input=False, include_url=False)[:20]]
+        raise HTTPException(status_code=422, detail={"invoices": loi})
+    if (period_start is None) != (period_end is None):
+        raise HTTPException(status_code=422, detail="Khai cả period_start và period_end, hoặc bỏ cả hai.")
+    if period_start and period_end and period_start > period_end:
+        raise HTTPException(status_code=422, detail="period_start phải không sau period_end.")
+    try:
+        ra = await chay_ngoai_loop(_doi_chieu_mua, data, sheet, hoa_don, period_start, period_end)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    kq = ra["ket_qua"]
+    if kq is None:
+        metrics.dem_phat_hien(0, True)
+    else:
+        can_xem = sum(len(kq[k]) for k in ("thieu_trong_so", "khong_co_tep", "lech_tien", "trung"))
+        metrics.dem_phat_hien(can_xem, bool(kq["khong_du_thong_tin"]))
+    return ra
 
 
 # ===========================================================================
