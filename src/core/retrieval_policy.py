@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -435,7 +436,7 @@ _CUM_MO_TA = tuple(sorted(
         ("vận", "tải"), ("xây", "dựng"), ("thương", "mại"), ("dịch", "vụ"), ("sản", "xuất"), ("cổ", "phần"),
         ("nhà", "nước"), ("nước", "ngoài"), ("cá", "nhân"), ("doanh", "nghiệp"), ("mới", "thành", "lập"), ("mới",),
         ("nhỏ", "và", "vừa"), ("cho", "thuê"), ("xăng", "dầu"), ("logistics",), ("tư", "nhân"), ("phân", "phối"),
-        ("trách", "nhiệm", "hữu", "hạn"), ("hữu", "hạn"), ("tài", "chính"), ("bảo", "hiểm"), ("đại", "lý"), ("gia", "công"),
+        ("trách", "nhiệm", "hữu", "hạn"), ("hữu", "hạn"), ("tài", "chính"), ("bảo", "hiểm"), ("đại", "lý"), ("gia", "công"), ("xã", "hội"),
     ),
     key=len, reverse=True,
 ))
@@ -456,6 +457,9 @@ def _do_dai_mo_ta(tu: list[str], j: int, cum: tuple = _CUM_MO_TA) -> int:
 _CUM_DUNG = tuple(sorted(
     (
         ("thanh", "toán"), ("gia", "đình"), ("trung", "thành"), ("thành", "lập"), ("xử", "lý"), ("liên", "quan"), ("hiệu", "quả"), ("thường", "xuyên"),
+        ("đóng", "thuế"), ("đóng", "bảo", "hiểm"), ("đóng", "phí"), ("đóng", "lệ", "phí"), ("đóng", "tiền"), ("đóng", "mã"), ("đóng", "cửa"),
+        ("đóng", "bhxh"), ("đóng", "bhyt"), ("đóng", "đủ"), ("đóng", "thiếu"), ("đóng", "chậm"), ("đóng", "trễ"), ("đóng", "muộn"),
+        ("đóng", "thêm"), ("đóng", "các"), ("đóng", "những"), ("đóng", "gì"), ("đóng", "loại"), ("đóng", "mấy"), ("đóng", "bao", "nhiêu"),
     ),
     key=len, reverse=True,
 ))
@@ -563,6 +567,209 @@ def _xoa_ten_rieng(query: str, cum_mo_ta: tuple = _CUM_MO_TA, cum_dung: tuple = 
     return " ".join(ra)
 
 
+# ---------------------------------------------------------------------------
+# Lớp cuối: CHỈ GỬI từ và cụm từ công khai đã liệt kê (V5, 22/12/2026)
+# ---------------------------------------------------------------------------
+# Các lớp trên là danh sách CHẶN: chỉ xoá tên đứng sau vài từ đánh dấu. Đo 22/12/2026 trên 30 câu bịa đi qua cổng chủ đề: 22 câu
+# còn nguyên tên người, tên cửa hàng hoặc email ("anh ... nộp thuế TNCN", "cửa hàng ... xuất hoá đơn", tên đứng đầu câu). Không
+# đuổi theo được từng cách nhắc tên. Nên lớp này làm ngược lại: từ nào KHÔNG có trong danh sách dưới đây thì không rời hệ thống.
+#
+# HAI LUẬT khi thêm mục:
+#   1. Âm tiết đứng riêng (`_TU_GUI_DUOC`) không được là TÊN NGƯỜI. Âm tiết vừa là tên vừa là từ thường ("minh", "thu", "công",
+#      "thành", "lý", "gia"...) chỉ được vào trong cả cụm (`_CUM_GUI_DUOC`: "thu nhập", "công ty", "thành lập").
+#   2. Cả hai khớp theo dấu chính xác (lý do ở `_TU_THONG_DUNG`).
+# `tests/unit/core/test_loc_tra_web_danh_sach_cho.py` canh luật 1 bằng một danh sách tên.
+#
+# CÒN SÓT: tên ghép hoàn toàn từ từ và cụm công khai, viết thường ("cửa hàng hoa hồng", một người tên "Được").
+# GIÁ PHẢI TRẢ: từ công khai chưa liệt kê (tên nước, từ chuyên ngành) bị bỏ, truy vấn cụt đi. Đo 22/12/2026 trên 108 câu công
+# khai trong repo: 107 câu vẫn tra được. Danh sách dựng trước khi nhìn bộ câu bỏ 23% số từ; mở rộng từ một nửa bộ câu thì nửa
+# còn lại bỏ 18%; mở rộng tiếp từ nửa đó thì còn 6 đến 9%. Số cuối không còn nửa nào để kiểm độc lập.
+_TU_GUI_DUOC = frozenset(
+    """
+    có không phải được bị thì là và hay hoặc nếu khi nào gì sao đâu bao nhiêu mấy của cho với để ở tại trong ngoài trên dưới
+    giữa sau trước từ đến theo về do vì nên cần muốn đã đang sẽ chưa rồi cũng chỉ rất quá lắm hơn này kia đó ấy những các một
+    mọi mỗi từng cả mới cũ vậy khác nhau giống lại nữa luôn ngay đúng sai qua vào ra lên xuống hết còn thiếu đủ dư
+    tôi mình chúng họ bạn người việc loại khoản mức suất số lượng tổng phần trăm
+    thuế nộp kê khai phạt chậm hạn luật phí cước giấy phép đơn tiền nợ lãi vốn bán mua nhập xuất trả đòi chịu đóng trừ miễn
+    giảm toán quy mẫu biểu sổ sách tính ghi gửi nhận đặt hủy huỷ đổi dùng làm tìm hiểu đưa cộng chia tách gộp riêng
+    chung lúc ngày tuần tháng kỳ đầu cuối hôm nay
+    hàng xe đường bộ biển cảng kho bãi giá điện tử online offline app solar logistics freight forwarder startup email
+    dầu xăng lít chai gạo túi rượu bia mồi nhậu
+    gồm những nghiệp vụ hộ kinh cổ khẩu sản mại dịch cửa nhà nước nội địa lẻ sỉ mẹ con phụ thuộc thân tiềm năng mục tiêu
+    hài lòng khó vãng lai quen lịch cọc hiểm kiểm lớn nhỏ xác lo ngại kém quả phối cạnh tranh trẻ độc
+    gọi hỏi chợ khoán thuê chạy chủ nghỉ lấy lâu xoá xóa căn mở ký xong vừa
+    cách mô kèm so tích động hành ảnh phẩm mềm kiện sửa chữa nhượng bổ mặt ứng cầu sánh máy in nhãn cháy phòng bút phân bên tin
+    biệt thay giờ thêm vùng đi phiếu tránh viết đầy sức mực yêu tả nối tạp ngưỡng hỗn lắp bảng điểm hình hưởng báo cáo sàn
+    platform vs api workflow n8n panel trade promotion fob cif usd combo marketplace sme template format pos flow sms marketing
+    franchise royalty goodwill automation vas pccc tv
+    chuỗi thẻ tặng ngành tên chế cấm yếu mất mắt xích chuyển thuốc bệnh thô nhóm chở cấp tải nói
+    vat gtgt tncn tndn tnhh cp ctcp mtv xnk sx tm dv bhxh bhyt bhtn mst hđđt tmđt ttđb tscđ evn nđ tt qđ nq ubnd tp hcm
+    """.split()
+)
+
+# Tên loại văn bản, thủ tục và sắc thuế: hay được viết Hoa Từng Chữ, nên viết hoa vẫn được gửi (review #385). Chỉ liệt kê cả cụm khó làm tên
+# người hay tên cửa hàng; "hoa hồng", "trung thành", "an toàn" cố ý không có ở đây.
+_TEN_VAN_BAN_THUE = tuple(tuple(c.split()) for c in (
+    "nghị định", "thông tư", "nghị quyết", "bộ luật", "tờ khai", "hoá đơn", "hóa đơn", "điện tử", "hoá đơn điện tử", "hóa đơn điện tử",
+    "hoá đơn đỏ", "hóa đơn đỏ", "môn bài", "thu nhập", "thu nhập cá nhân", "thu nhập doanh nghiệp", "cá nhân", "doanh nghiệp",
+    "giá trị gia tăng", "tiêu thụ đặc biệt", "trước bạ", "lệ phí trước bạ", "xuất khẩu", "nhập khẩu", "bảo hiểm xã hội", "bảo hiểm y tế",
+    "bảo hiểm thất nghiệp", "bộ luật lao động", "lao động", "đất đai", "nhà ở", "kế toán", "dân sự", "quản lý thuế", "giao thông đường bộ",
+))
+# "Quyết Định", "Công Văn" có thể là tên người: chỉ giữ khi đứng trước số hiệu.
+_VAN_BAN_CAN_SO = (("quyết", "định"), ("công", "văn"))
+
+_CUM_GUI_DUOC = tuple(sorted(
+    set(_TEN_VAN_BAN_THUE) | {tuple(c.split()) for c in """
+    giá trị gia tăng; thu nhập; cá nhân; thu nhập cá nhân; doanh nghiệp; kinh doanh; doanh thu; doanh số; lợi nhuận; môn bài
+    nhà thầu; tiêu thụ; tiêu thụ đặc biệt; đặc biệt; đầu vào; đầu ra; đầu tư; khấu trừ; khấu hao; quyết toán; tờ khai; mã số; chi phí
+    hoa hồng; chiết khấu; khuyến mãi; tài trợ; tài sản; tài khoản; tài chính; tài liệu; kế toán; kiểm toán; kiểm tra; thanh tra
+    cơ quan; cơ sở; tổng cục; cục thuế; chi cục; chi nhánh; trụ sở; bộ tài chính; kế hoạch; sở kế hoạch; chính phủ; quốc hội
+    pháp luật; pháp lý; phương pháp; địa phương; bảo hiểm; xã hội; y tế; thất nghiệp; lao động; hợp đồng; tiền lương; tối thiểu; tối đa
+    phụ thuộc; giảm trừ; gia cảnh; gia đình; gia công; gia hạn; tư nhân; cá thể; công ty; cong ty; cổ phần; trách nhiệm; hữu hạn
+    thành viên; thành lập; giải thể; phá sản; tạm ngừng; tạm thời; vận tải; vận chuyển; giao hàng; giao dịch; bàn giao; dịch vụ
+    sản xuất; sản phẩm; thương mại; điện tử; hoá đơn; hóa đơn; hàng hoá; hàng hóa; mặt hàng; nguyên liệu; vật liệu; bán hàng; mua hàng
+    trả hàng; đổi hàng; giao nhận; khách hàng; khach hang; khách; nhà cung cấp; cung cấp; nhà xe; nha xe; đối tác; doi tac; đại lý; phân phối
+    nhà phân phối; bán lẻ; bán buôn; bán sỉ; cửa hàng; khách sạn; nhà hàng; dầu nhớt; dầu nhờn; xăng dầu; hải quan; quốc tế; trong nước
+    nước ngoài; thu hồi; thu chi; khoản thu; thu phí; thu tiền; công nợ; quá hạn; đến hạn; thời hạn; thời điểm; thời gian; hàng tháng
+    hàng quý; theo quý; quý này; mỗi quý; hàng năm; mỗi năm; năm nay; năm trước; năm sau; bao nhiêu năm; kỳ khai; quy định; quy trình
+    nghị định; nghị quyết; thông tư; thông báo; quyết định; công văn; văn bản; bộ luật; thủ tục; hồ sơ; chứng từ; chứng chỉ; công chứng
+    giấy phép; đăng ký; đăng kiểm; giấy tờ; chứng nhận; thanh toán; chuyển khoản; tiền mặt; ngân hàng; tỷ lệ; tỷ giá; giá cả; giá trị
+    thuế suất; lệ phí; đặt cọc; đột xuất; xử lý; sử dụng; áp dụng; thực hiện; liên quan; hiệu lực; hiệu quả; đại diện; uỷ quyền; ủy quyền
+    quyền lợi; nghĩa vụ; ưu tiên; chuẩn bị; lưu trữ; lưu giữ; bao lâu; bao gồm; thế nào; như thế; như vậy; cũng như; thế thì; thay thế
+    điều chỉnh; mới nhất; cao nhất; thấp nhất; ít nhất; nhiều nhất; cao hơn; đường bộ; đường biển; đường sắt; hàng không; tiếng anh
+    bằng tiếng anh; bằng cách; bằng tiền; tăng giá; tăng thêm; gia tăng; xây dựng; cho thuê; thuê xe; thuê nhà; nhà đất; bất động sản
+    gia công sản phẩm; chương trình; lắp đặt; hệ thống; phân loại; kèm theo; cần thiết; bắt buộc; được phép; không được; quán cà phê
+    cà phê; tiệm vàng; khởi kiện; điện thoại; số điện thoại; hoạt động; tổng cục thuế; thu cước; phát sinh; cầu đường; quốc lộ; miền bắc; miền nam; miền trung; trung thành; hạch toán; sai sót; năm ngoái; liên kết; thường xuyên; hành vi; phạm vi; vi phạm; tác động; hợp tác; tổng hợp; trường hợp; phù hợp; tích hợp; hỗn hợp; tự động
+    tự do; chính sách; ngoại lệ; nhân viên; quan trọng; thông tin; phân biệt; năm tài chính; một năm; nguyên lý; quản lý; thanh lý; xác định
+    định nghĩa; chiến lược; ngoại hối; yêu cầu; chênh lệch; giải trình; tình huống; dữ liệu; cập nhật; hỗ trợ; tư vấn; chu kỳ; lũy tiến
+    thuế; luật; hoá đơn đỏ; hóa đơn đỏ; hoàn thuế; hoàn trả; hoàn thành; lập hoá đơn; lập hóa đơn; lập hệ thống; độc quyền; thân thiết
+    cần thiết; thiết bị; thiết kế; điền vào; giao nhiệm vụ; dân sự; sự cố; hoa kỳ; thái lan; thực phẩm; chức năng; thực tế; tổ chức; đảm bảo; bảo quản; sang tên; chuyển sang; mở rộng; mở rộng sang
+    điều kiện; điều khoản; chế độ; giải thích; giải quyết; góp vốn; trả góp; toàn bộ; an toàn; vệ sinh; chi tiết; chi trả; cơ chế; phát hành
+    ưu đãi; rủi ro; hiện hành; hiện tại; thị trường; tuân thủ; ví dụ; biến động; nguyên tắc; vô hiệu; cấp phép; nhất định; niêm yết; đồng thời
+    kết hợp; vật tư; linh kiện; đào tạo; giáo dục; tự nguyện; thông thường; chính xác; kéo dài; hiệp định; xuất xứ; châu âu; truyền thống
+    cụ thể; đối với; tranh chấp; sấy khô; căn cứ; trực tiếp; tỉ lệ; trung quốc; quản trị; đám mây; quà tặng; hai lần; nhiều lần; danh sách
+    danh mục; chứng khoán; cổ phiếu; đánh thuế; khu vực; việt nam; hà nội; hải phòng; đà nẵng; cần thơ; hồ chí minh; tp hồ chí minh
+    tài nguyên; môi trường; bảo vệ; bảo vệ môi trường; trước bạ; lệ phí trước bạ; giấy phép lái xe; lái xe; tài xế; bằng lái; xe tải; ô tô
+    xe máy; hạng a; hạng b; hạng c; hạng d; hạng e; bao nhiêu tấn; mấy tấn; tải trọng; quá tải; phù hiệu; đất đai; nhà ở; sử dụng đất; giao thông
+    cao tốc; tốc độ; nồng độ cồn; biển số; niên hạn; hành trình; giám sát; xử phạt; hành chính; vi phạm hành chính; khoáng sản; phòng cháy
+    chữa cháy; người tiêu dùng; tiêu dùng; xuất khẩu; nhập khẩu; công nghiệp; nông nghiệp; khai thác; công đoàn; thai sản; hưu trí; trợ cấp
+    thôi việc; sa thải; nghỉ phép; tăng ca; chậm nhất; thủ tướng; quý 1; quý 2; quý 3; quý 4; quý i; quý ii; quý iii; quý iv
+    """.replace("\n", ";").split(";") if c.strip()},
+    key=len, reverse=True,
+))
+
+# Từ đứng ngay trước một TÊN: chuỗi viết hoa sau chúng bị bỏ kể cả khi trùng cụm công khai ("cửa hàng Hoa Hồng", "chị Hải Dương").
+_TRUOC_TEN = tuple(tuple(c.split()) for c in (
+    "doanh nghiệp tư nhân", "hộ kinh doanh", "nhà phân phối", "nhà cung cấp", "hợp tác xã", "khách hàng", "cửa hàng", "đại lý",
+    "tập đoàn", "công ty", "nhà xe", "đối tác", "khách", "tiệm", "quán", "gara", "garage", "xưởng", "dntn", "htx", "tên",
+    "anh", "chị", "ông", "bà", "cô", "chú", "bác",
+))
+
+# Cụm công khai mà MỌI âm tiết đều viết hoa đầu chữ là tên riêng ("Trung Thành", "An Toàn", "Hoa Hồng"), trừ địa danh và cơ quan dưới đây.
+_TEN_RIENG_CONG_KHAI = frozenset(tuple(c.split()) for c in (
+    "việt nam", "hà nội", "hải phòng", "đà nẵng", "cần thơ", "hồ chí minh", "tp hồ chí minh", "miền bắc", "miền nam", "miền trung",
+    "trung quốc", "hoa kỳ", "thái lan", "châu âu",
+    "bộ tài chính", "tổng cục thuế", "thủ tướng", "tổng cục", "cục thuế", "chi cục", "chính phủ", "quốc hội", "hải quan", "sở kế hoạch",
+))
+
+# Viết hoa giữa câu vẫn giữ: tên văn bản hay được viết "Luật Đất đai", "Thuế GTGT". Sau từ báo trước một tên thì vẫn bị bỏ.
+_TU_LUAT = frozenset({"thuế", "luật"})
+_DANH_XUNG = frozenset({"anh", "chị", "ông", "bà", "cô", "chú", "bác"})
+# Cụm công khai cũng ghép được thành tên người: đứng ngay sau danh xưng thì bỏ cả cụm.
+_CUM_TRUNG_TEN = (("tài", "nguyên"), ("môi", "trường"), ("công", "đoàn"), ("giao", "thông"), ("bảo", "vệ"), ("hành", "trình"))
+_DAU_CAU = ".,;:!?()[]{}\"'“”‘’…–—-"
+# Số hiệu văn bản ("72/2024/NĐ-CP", "72/2024"), mã mẫu tờ khai ("01/GTGT") và đuôi số hiệu đứng riêng. Siết hình dạng: số hiệu tối
+# đa bốn chữ số, năm 19xx hoặc 20xx, phần chữ theo tiền tố đã biết. Nới ra thì "091234/5678" hay "5/long" đi theo.
+_MA_VAN_BAN = re.compile(
+    r"\d{1,4}/(?:19|20)\d{2}/(?:NĐ|TT|QĐ|NQ|CT|CV|QH|UBTVQH)\d{0,2}(?:-[A-ZĐ]{1,8})*"
+    r"|\d{1,2}/(?:GTGT|TNDN|TNCN|MBAI|CNKD|KK-TNCN)"
+    r"|NĐ-CP|TT-BTC|QĐ-TTg|QĐ-BTC|NQ-CP",
+    re.IGNORECASE,
+)
+# "72/2024" không có đuôi thì chỉ là số hiệu văn bản khi đứng sau tên loại văn bản: "hoá đơn 4512/2024" là số hoá đơn, không được gửi.
+_SO_NAM = re.compile(r"\d{1,4}/(?:19|20)\d{2}")
+_TRUOC_SO_NAM = re.compile(r"(?:^| )(?:nghị định|thông tư|quyết định|nghị quyết|công văn|luật|chỉ thị|văn bản|nđ|tt|qđ|nq)(?: số)?$")
+_TRUOC_KY = re.compile(r"(?:^| )(?:tháng|quý|kỳ|năm|từ|đến)$")                      # "tháng 1/2026": kỳ, không phải số hiệu
+_CO_LOAI_VAN_BAN = re.compile(r"(?:^| )(?:nghị định|thông tư|quyết định|nghị quyết|công văn|luật|chỉ thị|văn bản)(?: |$)")
+_TRUOC_SO_CHUNG_TU = re.compile(r"(?<!về )(?:hoá đơn|hóa đơn|hđ|phiếu|phiếu thu|phiếu chi|chứng từ|hợp đồng|đơn hàng|biên lai|lệnh|mã|số)(?: số)?$")
+_SO_CHU_SO_LE_TOI_DA = 2  # "quý 3", "tháng 5"; nhiều hơn thế là số bị gõ rời (điện thoại, mã số thuế)
+
+
+def _cum_tai(loi: list[str], i: int, cum: tuple) -> int:
+    for c in cum:
+        if tuple(loi[i : i + len(c)]) == c:
+            return len(c)
+    return 0
+
+
+def _chi_giu_tu_cong_khai(cau: str) -> str:
+    """Giữ đúng những từ có trong danh sách công khai (và số hiệu văn bản); mọi từ khác bị bỏ."""
+    tho = unicodedata.normalize("NFC", cau or "").split()
+    goc = [t.strip(_DAU_CAU) for t in tho]
+    loi = [t.lower() for t in goc]
+    giu = [False] * len(tho)
+    so_le = [i for i, t in enumerate(goc) if t.isdigit() and len(t) == 1]
+
+    i = 0
+    dau_cau_tai = 0                                     # vị trí bắt đầu câu đang quét
+    while i < len(tho):
+        dau_cau = i == 0 or tho[i - 1].rstrip("\"'”’)")[-1:] in (".", "!", "?")
+        if dau_cau:
+            dau_cau_tai = i
+        dai = _cum_tai(loi, i, _CUM_GUI_DUOC)
+        if dai:
+            viet_hoa = all(t[:1].isupper() and not t.isupper() for t in goc[i : i + dai])
+            if dai == 1 and (dau_cau or loi[i] in _TU_LUAT):        # một từ viết hoa đầu câu là chính tả, không phải tên
+                viet_hoa = False
+            cum = tuple(loi[i : i + dai])
+            truoc_so = cum in _VAN_BAN_CAN_SO and i + dai < len(tho) and (loi[i + dai] == "số" or goc[i + dai][:1].isdigit())
+            # Nối liền sau một từ viết hoa vừa bị bỏ thì là đuôi của một tên riêng ("Trần Nghị Quyết", "Hoa Hồng Điện Tử").
+            noi_ten = i > 0 and not giu[i - 1] and goc[i - 1][:1].isupper() and tho[i - 1][-1] not in _DAU_CAU
+            co_so = i + dai < len(tho) and goc[i + dai][:1].isdigit()
+            van_ban = cum in _TEN_VAN_BAN_THUE and (not noi_ten or co_so)
+            giu[i : i + dai] = [not viet_hoa or cum in _TEN_RIENG_CONG_KHAI or van_ban or truoc_so] * dai
+            i += dai
+            continue
+        t = goc[i]
+        if _MA_VAN_BAN.fullmatch(t):
+            giu[i] = True
+        elif _SO_NAM.fullmatch(t):
+            noi_tiep = i >= 2 and loi[i - 1] == "và" and giu[i - 2] and _SO_NAM.match(goc[i - 2]) is not None
+            truoc = " ".join(loi[max(0, i - 3) : i])
+            so = int(t.split("/")[0])
+            la_ky = so <= 12 and _TRUOC_KY.search(truoc) is not None
+            # "luật quản lý thuế 38/2019": loại văn bản đứng xa hơn trong cùng câu, số không quá ba chữ số, ngay trước không phải chứng từ.
+            la_van_ban = so <= 999 and _CO_LOAI_VAN_BAN.search(" ".join(loi[dau_cau_tai:i])) is not None and not _TRUOC_SO_CHUNG_TU.search(truoc)
+            giu[i] = noi_tiep or _TRUOC_SO_NAM.search(truoc) is not None or la_ky or la_van_ban
+        elif loi[i] == "quý" and i + 1 < len(tho) and re.fullmatch(r"[1-4]/(?:19|20)\d{2}", goc[i + 1]):
+            giu[i] = True                                                   # "quý 3/2026"; "Quý" đứng nơi khác là tên người
+        elif t.isdigit():
+            giu[i] = len(t) == 1 and len(so_le) <= _SO_CHU_SO_LE_TOI_DA
+        elif loi[i] in _TU_GUI_DUOC:
+            # Viết hoa giữa câu mà không phải từ viết tắt: coi là tên riêng.
+            giu[i] = dau_cau or not t[:1].isupper() or t.isupper()
+        i += 1
+
+    # Chuỗi viết hoa đứng sau từ báo trước một tên: bỏ, kể cả khi vừa khớp cụm công khai.
+    i = 0
+    while i < len(tho):
+        dai = _cum_tai(loi, i, _TRUOC_TEN)
+        # Từ báo trước đứng cuối câu hoặc mệnh đề ("...cho khách. Dịch vụ gia công"): chữ sau là câu khác, không phải tên.
+        if not dai or tho[i + dai - 1][-1] in ".!?;,":
+            i += dai or 1
+            continue
+        j = i + dai
+        if loi[i] in _DANH_XUNG and (trung := _cum_tai(loi, j, _CUM_TRUNG_TEN)):
+            giu[j : j + trung] = [False] * trung
+            j += trung
+        while j < len(tho) and goc[j][:1].isupper() and not goc[j].isupper():
+            giu[j] = False
+            j += 1
+        i = j
+
+    return " ".join(t for t, g in zip(tho, giu) if g)
+
+
 def loc_truy_van_web(query: str) -> str:
     """
     Bỏ con số khỏi truy vấn trước khi gửi ra ngoài. Giữ nguyên phần chủ đề.
@@ -597,17 +804,14 @@ def loc_truy_van_web(query: str) -> str:
         "công ty TNHH vận tải Minh Long xuất hoá đơn"       -> "công ty TNHH vận tải xuất hoá đơn"
         "công ty xây dựng cầu đường phải nộp thuế gì"       -> không đổi ("xây dựng" không còn bị coi là tên)
 
-    CÒN SÓT, cố ý, ba chỗ — đọc kỹ vì một lớp lọc im lặng bỏ sót còn nguy hơn không
-    có lớp nào, người đọc sẽ tưởng đã an toàn:
+    LỚP CUỐI (V5, 22/12/2026): các bước trên chỉ bỏ tên đứng ngay sau từ đánh dấu, nên còn sót tên đứng đầu câu, sau
+    "anh"/"chị", sau "cửa hàng", sau dấu phẩy, và địa chỉ email. `_chi_giu_tu_cong_khai` chặn các chỗ đó: chỉ từ và cụm
+    đã liệt kê được đi tiếp. Nếu phần còn lại không còn là câu hỏi công khai, hoặc chỉ còn một từ, trả chuỗi rỗng.
 
-      1. Tên KHÔNG đứng ngay sau từ đánh dấu: "minh long có phải nộp thuế không".
-      2. Tên đứng sau một từ thông dụng KHÔNG nằm trong `_CUM_MO_TA`: "công ty cho thuê xe thanh vân"
-         ("xe" dừng vòng quét). Thêm từng cụm mô tả khi có ca thật, kèm số đo chặn oan.
-      3. Tên sau dấu câu: "công ty vận tải, minh long ở hà nội" (dấu phẩy là hết mệnh đề; cũng có thể là
-         một danh sách tên, nên không đoán).
+    Giá phải trả: từ công khai chưa có trong danh sách cũng bị bỏ, nên truy vấn có thể cụt. Còn sót và cái giá đó được ghi
+    ở đầu mục "CHỈ GỬI từ và cụm từ công khai".
 
-    Câu gõ KHÔNG DẤU mà có từ đánh dấu thì hầu như luôn trả chuỗi rỗng: danh sách từ
-    thông dụng khớp theo dấu chính xác (lý do ở `_TU_THONG_DUNG`).
+    Câu gõ KHÔNG DẤU hầu như luôn trả chuỗi rỗng hoặc rất cụt: hai danh sách khớp theo dấu chính xác.
     """
     goc = query or ""
 
@@ -658,7 +862,31 @@ def loc_truy_van_web(query: str) -> str:
             extra={"so_khoan": len(con_lai)},
         )
         return ""
-    return ra
+
+    # Lớp cuối (V5): chỉ từ và cụm công khai đã liệt kê được đi tiếp.
+    sach = _chi_giu_tu_cong_khai(ra)
+    so_bo = len(ra.split()) - len(sach.split())
+    # Không chắc thì không gửi: bỏ bớt mà câu không còn nói về luật/thuế nữa, hoặc chỉ còn một từ.
+    if len(sach.split()) < 2 or (is_public_knowledge_question(goc) and not is_public_knowledge_question(sach)):
+        logger.warning("Truy vấn web không còn đủ từ công khai để tra — không gửi (R2)", extra={"so_tu_bo": so_bo})
+        return ""
+    return sach
+
+
+# Nói cho người dùng khi câu được phép tra web nhưng sau khi lọc không còn gì đủ để gửi.
+KHONG_GUI_TRA_CUU = ("Lưu ý: tôi không tra web câu này, vì sau khi bỏ tên riêng và số liệu thì phần còn lại không đủ để tra một "
+                     "cách chắc chắn. Phần trả lời trên dựa vào kiến thức sẵn có của mô hình, có thể đã cũ; đừng dùng làm căn cứ. "
+                     "Muốn tra web, hỏi lại bằng câu chỉ nêu loại thuế, thủ tục hay văn bản cần biết.")
+
+
+def ghi_chu_truy_van(cau: str, truy_van: str) -> str:
+    """Khi bộ lọc bỏ bớt từ của câu hỏi, nói rõ câu đã thực sự tra: người dùng phải biết kết quả là của câu nào. Không bỏ gì thì rỗng."""
+    def tu(x: str) -> set[str]:
+        return set(re.findall(r"\w+", unicodedata.normalize("NFC", x or "").lower()))
+
+    if not truy_van or not tu(cau) - tu(truy_van):
+        return ""
+    return f"Câu đã thực sự tra trên web (đã bỏ bớt từ để giữ kín tên và số liệu): «{truy_van}»."
 
 
 def decide_web_fallback(query: str) -> WebDecision:
@@ -798,10 +1026,12 @@ KHONG_TRA_DUOC_NGUON = ("Lưu ý: không tra được nguồn nào cho câu này
 
 
 __all__ = [
+    "KHONG_GUI_TRA_CUU",
     "KHONG_TRA_DUOC_NGUON",
     "WebDecision",
     "dinh_dang_ket_qua_web",
     "ghi_chu_nguon",
+    "ghi_chu_truy_van",
     "la_nguon_nha_nuoc",
     "tach_nguon_web",
     "decide_web_fallback",
