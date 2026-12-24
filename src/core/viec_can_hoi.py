@@ -808,6 +808,11 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
                     if m in con:
                         con[m] = 0.0 if c.doi_bao_bi else con[m] + dau * c.so_luong
         con = {m: d for m, d in con.items() if abs(d) > _QTY_TOL}
+        for v in ra.viec:           # hai mã cùng thiếu 12 mà một mã thừa 12: máy phải chọn một, nên nói luôn là mã kia cũng khớp như vậy
+            if v["loai"] == "nham_ma" and len(set(v["ma"])) == 2:
+                for m in v["ma"]:
+                    if (cung := [k for k, x in con.items() if k in lech and k not in v["ma"] and abs(x - lech[m]) <= _QTY_TOL]):
+                        v["so_lieu"].append(f"{_ds([_goi(dong[k]) for k in cung])} cũng {'thừa' if lech[m] > 0 else 'thiếu'} đúng {_sl(abs(lech[m]), dong[m].unit)} như {_goi(dong[m])}, nên có thể mới là mã lẫn.")
         for v in ra.viec:           # phần thừa còn dư của một mã ĐANG nghi lẫn: nói ngay ở việc đó, đừng hỏi kế toán như thiếu hoá đơn mua
             if v["loai"] == "nham_ma":
                 for m in v["ma"]:

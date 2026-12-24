@@ -141,6 +141,18 @@ def test_route_tra_html_va_docx_cung_so():
         assert client.post("/tools/health-report", json={**than, "la": 1}).status_code == 422
 
 
+@pytest.mark.parametrize("dem", [[], [{"code": "NX08", "quantity": 45}, {"code": "B1", "quantity": 9}]])
+def test_route_ma_o_hai_kho_va_ten_co_ky_tu_dieu_khien_van_tra_bao_cao(dem):
+    dong = [{"code": c, "name": t, "unit": "chai", "closing_qty": q, "closing_value": q * 1000}
+            for c, t, q in (("NX08", "Nhớt\x0b xe số", 30), ("NX08", "Nhớt xe số", 20), ("B1", "Bugi", 10))]
+    with TestClient(app) as client:
+        r = client.post("/tools/health-report", json={"inventory": {"lines": dong}, "stock_count": dem})
+    assert r.status_code == 200, r.text
+    assert r.json()["phieu_dem_base64"] or dem
+    if dem:
+        assert "30 + 20 = 50, đếm được 45" in r.json()["html"]
+
+
 def test_cli_ghi_ngoai_repo_va_tu_choi_ghi_trong_repo(tmp_path, capsys):
     tep = mau.ghi_xlsx(tmp_path / "nxt.xlsx")
     assert cli.main(["--ton-kho", str(tep), "--ra", str(tmp_path / "ra")]) == 0

@@ -120,3 +120,44 @@ def test_o_dem_ghi_phep_cong(o, ra):
     kk = parse_bang_dem([["Mã hàng", "Thực tế"], ["A", o], ["B", 1]])
     assert kk.so_dem.get("A") == ra
     assert any("máy đã tính" in w and "A" in w for w in kk.warnings) == (ra is not None)
+
+
+def _dem(**so_dem):
+    return KiemKe(so_dem=dict(so_dem))
+
+
+@pytest.mark.parametrize("hai_ma", [("NX08", "NX08"), ("nx08", "NX08")])
+def test_ma_o_hai_dong_thi_so_voi_tong_khong_gan_lech_cho_mot_kho(hai_ma):
+    lines = [_so(hai_ma[0], 30), _so(hai_ma[1], 20)]
+    khop = so_voi_so_sach(lines, _dem(NX08=50))
+    assert list(khop.lech.values()) == [0] and not khop.nhieu_dong
+    lech = so_voi_so_sach(lines, _dem(NX08=45))
+    assert not lech.lech and lech.nhieu_dong == [hai_ma[0]] and not lech.chua_dem
+    assert any("30 + 20 = 50, đếm được 45" in g for g in lech.ghi_chu)
+
+
+def test_hai_ma_dem_tro_ve_mot_ma_tren_so_thi_cong_lai_va_noi_ra():
+    lk = so_voi_so_sach([_so("0012", 30), _so("B1", 5)], KiemKe(so_dem={"0012": 10, "12": 20}))
+    assert lk.lech == {"0012": 0}
+    assert any("0012 và 12" in g and "30" in g for g in lk.ghi_chu)
+
+
+def test_dong_cong_nhom_khong_phai_ma_hang_nhung_ma_co_that_thi_giu():
+    kk = KiemKe(so_dem={"Cộng nhóm nhớt": 50, "Tổng kho A": 90, "X9": 4})
+    lk = so_voi_so_sach([_so("A1", 50)], kk)
+    assert lk.ngoai_so == {"X9": 4}
+    assert any("Cộng nhóm nhớt" in g and "Tổng kho A" in g for g in lk.ghi_chu)
+    assert so_voi_so_sach([_so("Cộng nhóm nhớt", 50)], kk).lech == {"Cộng nhóm nhớt": 0}
+
+
+def test_hai_cot_so_dem_deu_co_so_thi_bao_loi_neu_ten_cot():
+    with pytest.raises(ValueError, match="Đếm kho 1.*Đếm kho 2"):
+        parse_bang_dem([["Mã hàng", "Đếm kho 1", "Đếm kho 2"], ["A", 30, 20]])
+    assert parse_bang_dem([["Mã hàng", "Đếm kho 1", "Đếm kho 2"], ["A", None, 20]]).so_dem == {"A": 20}
+    assert parse_bang_dem([["Mã hàng", "Số lượng thực tế", "Kiểm đếm"], ["A", 30, 20]]).so_dem == {"A": 30}
+
+
+def test_phieu_dem_bo_ky_tu_dieu_khien():
+    b = phieu_dem_xlsx([("A\x0b1", "Nhớt\x0b X", "cha\x01i")], "Kho\x0c A")
+    o = [c for r in openpyxl.load_workbook(BytesIO(b)).active.iter_rows(values_only=True) for c in r if c]
+    assert "PHIẾU ĐẾM KHO: Kho A" in o and {"A1", "Nhớt X", "chai"} <= set(o)

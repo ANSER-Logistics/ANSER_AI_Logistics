@@ -507,3 +507,27 @@ def test_dem_lech_mot_hai_bao_o_nhieu_thu_hang_khong_thanh_nhieu_lan_chiet():
     kq = _lap(kho, {d.code: d.closing_qty + lech[d.code] for d in kho})
     assert sum(1 for v in kq.viec if v["cap_ma"]) == 1
     assert {m for v in kq.viec for m in v["ma"]} >= set(lech)
+
+
+def _dem_voi(lines: list[InventoryLine], **so: float):
+    return lap_viec(lines, [], KiemKe(so_dem={d.code: d.closing_qty for d in lines} | so), CUOI)
+
+
+@pytest.mark.parametrize("hai_ma", [("A1", "A2"), ("A2", "A1")])
+def test_hai_ma_cung_thieu_dung_so_thua_thi_chi_nghi_va_neu_ca_ma_kia(hai_ma):
+    lines = [_d(hai_ma[0], "Nhớt Alpha 10W40"), _d(hai_ma[1], "Nhớt Alpha 20W50"), _d("A3", "Nhớt Alpha 15W40"), *_kho()]
+    v = next(v for v in _dem_voi(lines, A1=38, A2=38, A3=62).viec if v["loai"] == "nham_ma")
+    assert v["chac_chan"] == NGHI
+    assert any("cũng thiếu đúng 12 chai" in s for s in v["so_lieu"])
+
+
+def test_chai_hang_nay_thieu_3_can_hang_khac_thua_3_thi_khong_noi_khop():
+    lines = [_d("B1", "Nhớt Alpha 10W40 chai 1L"), _d("B2", "Dầu thuỷ lực Beta can 20L", gia=1_200_000), *_kho()]
+    assert all(v["chac_chan"] != KHOP for v in _dem_voi(lines, B1=47, B2=53).viec)
+
+
+def test_ma_o_hai_kho_ma_dem_lech_thi_khong_vang_va_khong_neu_so_sai():
+    lines = [_d("NX08", "Nhớt Alpha", 30), _d("NX08", "Nhớt Alpha", 20), *_kho()[1:]]
+    k = lap_viec(lines, [], KiemKe(so_dem={d.code: d.closing_qty for d in lines} | {"NX08": 45}), CUOI)
+    assert not any("NX08" in v["ma"] for v in k.viec)
+    assert k.lech is not None and k.lech.nhieu_dong == ["NX08"]

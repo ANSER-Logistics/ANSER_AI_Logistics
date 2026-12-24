@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Optional
 
+from src.core.bieu_mau import _KY_TU_XML_CAM
 from src.core.doc_xlsx import TRAN_DONG_BANG_DANH_MUC, doc_dong_xlsx_bytes
 from src.core.inventory import InventoryLine
 from src.core.inventory_import import _DONG_CONG_RE, parse_vn_number
@@ -41,6 +42,7 @@ _LA_SO = re.compile(r"\b(so sach|ke toan|theo so|ton so|phan mem|he thong|misa)\
 _KHONG_PHAI_SL = re.compile(r"\b(chenh lech|thua|thieu|gia tri|thanh tien|don gia|tien|ngay|nguoi|ghi chu|pham chat|con tot|ly do|xu ly|vi tri|dvt|don vi)\b")
 _NHOM = re.compile(r"\b(theo so|theo kiem ke|so sach|thuc te|kiem ke|chenh lech|pham chat|so ke toan)\b")
 _CON = re.compile(r"\b(so luong|sl|thanh tien|gia tri|thua|thieu|con tot|kem pham chat|mat pham chat)\b")
+_CONG_NHOM = re.compile(r"(tong|cong)\s+[^\d\s].*")        # "Cộng nhóm nhớt" nằm ở cột mã
 _HANG_TU = r"\d[\d.,]*(?:\s*[x×*]\s*\d[\d.,]*)?"
 _PHEP_DEM = re.compile(rf"\s*{_HANG_TU}(?:\s*\+\s*{_HANG_TU})*\s*", re.IGNORECASE)
 _NGAY_SO = re.compile(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})")
@@ -136,10 +138,15 @@ def _tieu_de(rows: list[list[Any]], i: int) -> tuple[list[str], int]:
     return [" | ".join(x for x in (chu[t][k] for t in range(len(chu))) if x) for k in range(rong)], cuoi
 
 
-def _chon_cot_dem(cot: list[str]) -> Optional[int]:
-    """Cột số đếm: tên nói về đếm hay thực tế, không phải số sổ, không phải tiền, không phải chênh lệch. Có chữ "số lượng" thì ưu tiên."""
+def _chon_cot_dem(cot: list[str], du_lieu: list[list[Any]]) -> list[int]:
+    """
+    Cột số đếm: tên nói về đếm hay thực tế, không phải số sổ, không phải tiền, không phải chênh lệch. Có chữ "số lượng" thì ưu tiên.
+
+    Trả nhiều hơn một cột khi các cột cùng hạng đều có số: có thể là hai kho phải cộng, có thể là đếm hai lần phải chọn, máy không biết là kiểu nào.
+    """
     ung = [(0 if re.search(r"\b(so luong|sl)\b", t) else 1, k) for k, t in enumerate(cot) if _LA_DEM.search(t) and not _LA_SO.search(t) and not _KHONG_PHAI_SL.search(t)]
-    return min(ung)[1] if ung else None
+    cung_hang = [k for h, k in ung if h == min(ung)[0]]
+    return [k for k in cung_hang if any(_chu(r, k) for r in du_lieu)] or cung_hang[:1]
 
 
 def _la_dong_danh_so(row: list[Any]) -> bool:
@@ -178,12 +185,17 @@ def parse_bang_dem(rows: list[list[Any]]) -> KiemKe:
 
     cot, dau = _tieu_de(rows, i)
     ma_i = _cot_ma(rows[i])
-    dem_i = _chon_cot_dem(cot)
+    cot_dem = _chon_cot_dem(cot, [r for r in rows[dau:] if _chu(r, ma_i)])
     ten_i = next((k for k, t in enumerate(cot) if any(t.startswith(x) for x in _COT_TEN)), None)
     dvt_i = next((k for k, t in enumerate(cot) if t in {"dvt", "don vi tinh", "don vi"}), None)
-    if dem_i is None:
+    if len(cot_dem) > 1:
+        ten_cot = ", ".join(f"cột {k + 1} ({next((x for x in (_chu(r, k) for r in reversed(rows[:dau])) if x), cot[k])!r})" for k in cot_dem)
+        raise ValueError(f"Bảng đếm kho có {len(cot_dem)} cột số đếm đều đã ghi số: {ten_cot}. Nếu là hai kho thì tách mỗi kho một tệp, hoặc cộng lại; nếu là đếm hai lần thì "
+                         f"giữ lần đúng. Rồi để lại một cột '{TEN_COT_DEM}'.")
+    if not cot_dem:
         co = ", ".join(repr(_chu(rows[i], k)) for k in range(len(rows[i])) if _chu(rows[i], k))
         raise ValueError(f"Bảng đếm kho không có cột số đếm. Đặt tên cột là '{TEN_COT_DEM}'. Các cột đang có: {co}.")
+    dem_i = cot_dem[0]
 
     ghi_i = next((k for k, t in enumerate(cot) if t.startswith("ghi chu")), None)
     dong: list[tuple[str, str, str, Any]] = []
@@ -264,6 +276,7 @@ class LechKho:
     lech: dict[str, float] = field(default_factory=dict)
     ngoai_so: dict[str, float] = field(default_factory=dict)      # đếm thấy hàng mà sổ không có mã đó
     khac_dvt: list[str] = field(default_factory=list)
+    nhieu_dong: list[str] = field(default_factory=list)           # mã nằm ở nhiều dòng trên sổ mà tổng không khớp: đã đếm, chưa biết lệch ở dòng nào
     chua_dem: list[str] = field(default_factory=list)             # còn số trên sổ mà không có số đếm
     ghi_chu: list[str] = field(default_factory=list)
 
@@ -280,34 +293,49 @@ def ke_ma(ds: list[str], toi_da: int = 40) -> str:
 def so_voi_so_sach(lines: list[InventoryLine], kk: KiemKe, cuoi_ky: Optional[dt.date] = None) -> LechKho:
     """
     Đếm trừ sổ, từng mã. Không so mã có đơn vị tính khác nhau: "3 thùng" với "72 chai" trừ nhau ra một con số vô nghĩa mà trông như mất hàng.
+
+    Mã nằm ở nhiều dòng trên sổ (hai kho, hay cùng mã gõ khác hoa thường) thì so với TỔNG. Tổng khớp là khớp; tổng không khớp thì chỉ nói ra, không gán cho
+    dòng nào: lấy số sổ của một kho mà trừ là ra một con số lệch sai.
     """
     ra = LechKho()
-    so: dict[str, float] = {}
-    dvt: dict[str, str] = {}
-    ten_ma: dict[str, str] = {}
+    theo: dict[str, list[InventoryLine]] = {}
     for d in lines:
-        k = khoa_ma(d.code)
-        so[k] = so.get(k, 0.0) + d.closing_qty
-        dvt.setdefault(k, bo_dau(d.unit))
-        ten_ma.setdefault(k, d.code)
-    khong_0 = {k.lstrip("0"): k for k in so if k.lstrip("0")}          # Excel làm rơi số 0 đầu mã
-    if len(khong_0) < len(so):
+        theo.setdefault(khoa_ma(d.code), []).append(d)
+    khong_0 = {k.lstrip("0"): k for k in theo if k.lstrip("0")}          # Excel làm rơi số 0 đầu mã
+    if len(khong_0) < len(theo):
         khong_0 = {}
-    da_dem: set[str] = set()
+    dem: dict[str, list[str]] = {}         # một mã trên sổ -> các mã trên bảng đếm trỏ về nó ("0012" và "12")
+    dong_cong: list[str] = []
     for ma, sl in kk.so_dem.items():
         k = khoa_ma(ma)
-        k = k if k in so else khong_0.get(k.lstrip("0"), k)
-        if k not in so:
-            if sl > _QTY_TOL:
-                ra.ngoai_so[ma] = sl
-            continue
-        da_dem.add(k)
-        dv = bo_dau(kk.dvt.get(ma, ""))
-        if dv and dvt[k] and dv != dvt[k]:
-            ra.khac_dvt.append(ten_ma[k])
-            continue
-        ra.lech[ten_ma[k]] = round(sl - so[k], 6)
-    ra.chua_dem = [ten_ma[k] for k, v in so.items() if k not in da_dem and abs(v) > _QTY_TOL]
+        k = k if k in theo else khong_0.get(k.lstrip("0"), k)
+        if k in theo:
+            dem.setdefault(k, []).append(ma)
+        elif _CONG_NHOM.fullmatch(bo_dau(ma)):
+            dong_cong.append(ma)
+        elif sl > _QTY_TOL:
+            ra.ngoai_so[ma] = sl
+    chua_tach: list[str] = []
+    for k, cac_ma in dem.items():
+        ds, sl = theo[k], sum(kk.so_dem[m] for m in cac_ma)
+        ma_so, tren_so = ds[0].code, round(sum(d.closing_qty for d in ds), 6)
+        if len(cac_ma) > 1:
+            ra.ghi_chu.append(f"Bảng đếm ghi {' và '.join(cac_ma)}, trên sổ là một mã {ma_so}: đã cộng thành {_so_gon(sl)}. Nếu là hai mã khác nhau thì sửa lại mã ở bảng đếm.")
+        cac_dvt = {bo_dau(d.unit) for d in ds} - {""}
+        if len(cac_dvt) > 1 or (cac_dvt and any(dv not in cac_dvt for m in cac_ma if (dv := bo_dau(kk.dvt.get(m, ""))))):
+            ra.khac_dvt.append(ma_so)
+        elif len(ds) > 1 and abs(sl - tren_so) > _QTY_TOL:
+            ra.nhieu_dong.append(ma_so)
+            cong = " + ".join(_so_gon(d.closing_qty) for d in ds)
+            chua_tach.append(f"{ma_so} (sổ {cong} = {_so_gon(tren_so)}, đếm được {_so_gon(sl)})")
+        else:
+            ra.lech[ma_so] = round(sl - tren_so, 6)
+    ra.chua_dem = [ds[0].code for k, ds in theo.items() if k not in dem and abs(sum(d.closing_qty for d in ds)) > _QTY_TOL]
+    if dong_cong:
+        ra.ghi_chu.append(f"Bỏ qua dòng cộng ở cột mã hàng của bảng đếm: {ke_ma(dong_cong, 5)}.")
+    if chua_tach:
+        ra.ghi_chu.append(f"Mã nằm ở nhiều dòng trên sổ mà tổng khác số đếm, chưa biết lệch ở dòng nào: {ke_ma(chua_tach, len(chua_tach))}. "
+                          "Gửi bảng và số đếm riêng từng kho thì mới so được.")
     if ra.khac_dvt:
         ra.ghi_chu.append(f"Đơn vị tính ở bảng đếm khác ở sổ nên chưa so: {ke_ma(ra.khac_dvt, len(ra.khac_dvt))}.")
     if ra.ngoai_so:         # kể đủ: ở phần việc cần hỏi chỉ kể vài mã đầu
@@ -341,6 +369,10 @@ def phieu_dem_xlsx(dong: list[tuple[str, str, str]], kho: str = "") -> bytes:
     except ImportError as exc:  # pragma: no cover - phụ thuộc tuỳ chọn
         raise RuntimeError("Cần openpyxl để dựng phiếu đếm") from exc
 
+    def sach(x: str) -> str:            # tên hàng chép từ phần mềm khác hay dính ký tự điều khiển, mà openpyxl gặp là dừng
+        return _KY_TU_XML_CAM.sub("", x or "")
+
+    kho, dong = sach(kho), [(sach(ma), sach(ten), sach(dvt)) for ma, ten, dvt in dong]
     wb = Workbook()
     ws = wb.active
     ws.title = "Phiếu đếm"

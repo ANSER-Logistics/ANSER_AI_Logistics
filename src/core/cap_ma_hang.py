@@ -23,7 +23,6 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from difflib import SequenceMatcher
 from functools import lru_cache, partial
 from itertools import zip_longest
 from statistics import median
@@ -149,6 +148,9 @@ class DanhMuc:
     _troi_gia: tuple[float, float] = (0.0, 0.03)        # (mức trôi giá nhập giữa bảng, độ tản) của cả danh mục
     ti_le_lech: float = 0.1                             # phần mã đã đếm lệch vài đơn vị: kho này hao hụt, đếm sót nhiều hay ít
     dau_vet: Optional[DauVet] = None                    # có sổ chi tiết thì xếp thứ tự bằng cả phiếu, không chỉ bằng tên
+    # Đọc cỡ bao bì từ tên một lần cho mỗi mã: kho 5.000 mã mà đọc lại ở từng cặp thì mất cả chục giây.
+    _nho_le: dict[str, tuple[list[str], Optional[float], str]] = field(default_factory=dict)
+    _nho_don_vi: dict[str, tuple[Optional[float], str]] = field(default_factory=dict)
 
     @classmethod
     def tu(cls, lines: Iterable[InventoryLine], dau_vet: Optional[DauVet] = None) -> "DanhMuc":
@@ -172,11 +174,14 @@ class DanhMuc:
         t = _troi(self.dong[ma])
         return t is not None and abs(t - self._troi_gia[0]) > 3 * self._troi_gia[1]
 
-    def giong(self, a: str, b: str) -> float:
-        """Độ giống nhau 0..1. Tên là chính; mã hàng chỉ góp phần nhỏ vì mã đánh số thứ tự (VT00016, VT00017) không nói gì về hàng."""
+    def giong(self, a: str, b: str, it_nhat: float = 0.0) -> float:
+        """
+        Độ giống nhau 0..1. Tên là chính; mã hàng chỉ góp phần nhỏ vì mã đánh số thứ tự (VT00016, VT00017) không nói gì về hàng.
+        `it_nhat`: người gọi bỏ mọi đôi dưới mức này, nên tên đã quá khác thì trả 0 luôn, khỏi so mã (danh mục 5.000 mã có vài trăm nghìn đôi phải xét).
+        """
         ta, tb = self._ten[a], self._ten[b]
-        ten = _jaccard_mem(ta.goc, tb.goc, self._idf_ten)
-        return 0.8 * ten + 0.2 * _jaccard_mem(ta.ma, tb.ma, self._idf_ma)
+        ten = 0.8 * _jaccard_mem(ta.goc, tb.goc, self._idf_ten)
+        return 0.0 if ten + 0.2 < it_nhat - 1e-9 else ten + 0.2 * _jaccard_mem(ta.ma, tb.ma, self._idf_ma)
 
     def canh_nhau(self, a: str, b: str) -> float:
         """
@@ -229,6 +234,11 @@ class DanhMuc:
 
     def _quy_ra_le(self, ma: str) -> tuple[list[str], Optional[float], str]:
         """(các từ của tên bỏ bao bì, một đơn vị tính trên sổ là bao nhiêu, đơn vị gốc)."""
+        if ma not in self._nho_le:
+            self._nho_le[ma] = self._tinh_ra_le(ma)
+        return self._nho_le[ma]
+
+    def _tinh_ra_le(self, ma: str) -> tuple[list[str], Optional[float], str]:
         d, (v, dv) = self.dong[ma], self.mot_don_vi(ma)
         if v:
             return sorted(self._ten[ma].goc), v, dv
@@ -262,6 +272,11 @@ class DanhMuc:
         MỘT đơn vị tính trên sổ là bao nhiêu lít (kg). Khác `dung_tich`: "Dầu 20W-50 (200L)" ghi ĐVT "Lít" thì số lượng đã là lít, chia tiếp cho 200 là ra giá sai 200 lần.
         Tên ghi nhiều chai trong một thùng ("1L/24") mà ĐVT là thùng thì không đoán.
         """
+        if ma not in self._nho_don_vi:
+            self._nho_don_vi[ma] = self._doc_don_vi(ma)
+        return self._nho_don_vi[ma]
+
+    def _doc_don_vi(self, ma: str) -> tuple[Optional[float], str]:
         d = self.dong[ma]
         dv = bo_dau(d.unit or "").strip(" .")
         if dv in _HE_SO:
@@ -274,10 +289,33 @@ class DanhMuc:
 
 
 @lru_cache(maxsize=65536)
+def _khuon(x: str) -> str:
+    """"m8x30" -> "m9x9"."""
+    return re.sub(r"\d+", "9", x)
+
+
+@lru_cache(maxsize=65536)
+def _co_so(x: str) -> bool:
+    return any(c.isdigit() for c in x)
+
+
+def _so_chu_khop(x: str, y: str) -> int:
+    """
+    Số ký tự khớp theo đúng cách của `difflib.SequenceMatcher` (đoạn chung dài nhất, rồi lặp lại ở hai bên), viết riêng vì từ ở đây chỉ vài ký tự mà phải
+    so hàng trăm nghìn đôi. `test_cap_ma_hang.py` giữ cho hai cách ra cùng một số.
+    """
+    for k in range(min(len(x), len(y)), 0, -1):
+        for i in range(len(x) - k + 1):
+            if (j := y.find(x[i:i + k])) >= 0:
+                return k + _so_chu_khop(x[:i], y[:j]) + _so_chu_khop(x[i + k:], y[j + k:])
+    return 0
+
+
+@lru_cache(maxsize=65536)
 def _gan(x: str, y: str) -> float:
     """Hai từ chứa số gần nhau tới đâu. Cùng KHUÔN ("21" và "34", "m8x30" và "m12x50") thì ít nhất 0,6: hai cỡ của một thứ hàng, chữ số khác nhau không nói lên gì."""
-    cung_khuon = re.sub(r"\d+", "9", x) == re.sub(r"\d+", "9", y)
-    return max(0.6 if cung_khuon else 0.0, SequenceMatcher(None, x, y).ratio())
+    cung_khuon = _khuon(x) == _khuon(y)
+    return max(0.6 if cung_khuon else 0.0, 2.0 * _so_chu_khop(x, y) / (len(x) + len(y)))
 
 
 def _jaccard_mem(a: tuple[str, ...], b: tuple[str, ...], idf: dict[str, float]) -> float:
@@ -288,11 +326,13 @@ def _jaccard_mem(a: tuple[str, ...], b: tuple[str, ...], idf: dict[str, float]) 
     if not sa or not sb:
         return 0.0
     chung = sum(idf[x] for x in sa & sb)
-    so_b = [y for y in sb - sa if any(c.isdigit() for c in y)]
+    so_b = [y for y in sb - sa if _co_so(y)]
+    if not chung and not so_b:
+        return 0.0
     con_b = set(sb - sa)
     mem = le = 0.0
     for x in sorted(sa - sb, key=lambda x: (-idf[x], x)):
-        tot = max(so_b, key=lambda y: (_gan(x, y), y), default=None) if any(c.isdigit() for c in x) else None
+        tot = max(so_b, key=lambda y: (_gan(x, y), y), default=None) if so_b and _co_so(x) else None
         if tot is not None and _gan(x, tot) >= 0.5:
             nang, ti_le = (idf[x] + idf[tot]) / 2, _gan(x, tot) * 0.6
             mem += nang * ti_le
@@ -472,7 +512,7 @@ def _ung_vien(dm: DanhMuc, b: InventoryLine, thieu: float, lech: dict[str, float
             continue
         if la is not None and la > -thieu + _QTY_TOL:
             continue            # đã đếm, và số thiếu không đủ bù
-        giong = dm.giong(a.code, b.code)
+        giong = dm.giong(a.code, b.code, _NGUONG_GIONG_YEU if dm.dau_vet is None else 0.0)
         if not toi_thieu and la is None and (dm.bao_bi_gan(a.code, b.code) < _BAO_BI_XA or (_gia_khac_han(a, b) and not dm.cung_goc(a.code, b.code))):
             continue            # mã này ĐÃ đếm, còn lại chỉ có mã khác hẳn bao bì hay khác hẳn giá chưa đếm: dễ là thiếu phiếu nhập hơn là nhầm mã
         ke = dm.canh_nhau(a.code, b.code)

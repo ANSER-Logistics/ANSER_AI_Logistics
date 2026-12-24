@@ -178,3 +178,24 @@ def test_so_chung_cua_ca_kho_khong_chiem_het_phieu_dem():
     dm = DanhMuc.tu([_d(f"{lo}{w}x{y}", f"Băng dính {lo} {w}mm x {y} yard", dvt="cuộn") for lo in loai for w in kho_rong for y in dai])
     for y, kia in ((100, 80), (80, 100), (200, 100)):
         assert f"trong48x{kia}" in anh_em(dm, f"trong48x{y}", 19)[:6]
+
+
+def test_so_chu_khop_ra_dung_nhu_difflib():
+    import random
+    from difflib import SequenceMatcher
+
+    from src.core.cap_ma_hang import _so_chu_khop
+
+    r = random.Random(3)
+    for _ in range(5000):
+        x, y = ("".join(r.choice("0123wxm") for _ in range(r.randrange(1, 10))) for _ in "xy")
+        assert 2 * _so_chu_khop(x, y) / (len(x) + len(y)) == SequenceMatcher(None, x, y).ratio(), (x, y)
+
+
+def test_bo_som_khong_lam_doi_diem_cua_doi_con_dang_xet():
+    dm = DanhMuc.tu(_kho())
+    for a in dm.dong:
+        for b in dm.dong:
+            if a != b:
+                du = dm.giong(a, b)
+                assert dm.giong(a, b, 0.3) == du if du >= 0.3 else dm.giong(a, b, 0.3) < 0.3
