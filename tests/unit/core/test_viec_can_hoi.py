@@ -151,6 +151,29 @@ def test_moi_loai_phat_hien_cua_ton_kho_deu_co_cho_trong_bang_dich():
     assert kinds and kinds - set(_DICH) == {"negative_stock"}       # tồn âm có hàm dựng riêng
 
 
+def _dong(ma: str, **o: float) -> InventoryLine:
+    return InventoryLine(**{**dict(code=ma, name=f"Hàng {ma}", unit="chai", opening_qty=10, opening_value=1_000_000, in_qty=5, in_value=500_000,
+                                   out_qty=5, out_value=500_000, closing_qty=10, closing_value=1_000_000), **o})
+
+
+def test_dong_lech_do_lam_tron_khong_bao_tep_hong_va_khong_che_phat_hien_khac():
+    """Lệch cỡ làm tròn mà đã xếp vào "bảng không tự cân" thì các dấu hiệu thật của mã đó bị coi là hệ quả và biến mất."""
+    lon = dict(opening_qty=1000, opening_value=100_000_000, closing_value=100_000_000)
+    dong = _dong("A", **{**lon, "closing_qty": 1000.4, "closing_value": 0})
+    viec = {v["loai"]: v for v in lap_viec([dong], audit_inventory([dong])["findings"]).viec}
+    assert "lech_can_doi" in viec                                   # tiền lệch 100 triệu thì vẫn là tệp hỏng
+    dong = _dong("A", **{**lon, "closing_qty": 1000.4})
+    viec = {v["loai"]: v for v in lap_viec([dong], audit_inventory([dong])["findings"]).viec}
+    assert "lech_can_doi" not in viec and viec["lech_lam_tron"]["muc_do"] == "thấp"
+
+
+def test_nhap_gia_0_thanh_mot_cau_hoi_ke_ro_so_luong():
+    dong = _dong("A", in_value=0, out_value=333_333, closing_value=666_667)
+    viec = {v["loai"]: v for v in lap_viec([dong], audit_inventory([dong])["findings"]).viec}
+    v = viec["nhap_gia_0"]
+    assert v["ma"] == ["A"] and "nhập 5" in v["so_lieu"][0] and "hàng tặng" in v["cau_hoi"]
+
+
 def test_doi_ma_hang_la_cau_hoi_khong_phai_so_bi_sua():
     """Đổi tên mã mà báo "số liệu kỳ cũ đã thay đổi, 600 triệu" là sai: không đồng nào đổi."""
     f = {"kind": "line_disappeared", "severity": "trung bình", "title": "Có thể mã A đã đổi thành mã B", "code": "A", "product": "A Hàng mẫu", "money_impact": None,

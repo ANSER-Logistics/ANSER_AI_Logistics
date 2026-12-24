@@ -576,6 +576,9 @@ def _co_tien(f: dict[str, Any]) -> str:
 _DOI_MA = "line_disappeared:doi_ma"         # cùng kind với "mã biến mất" nhưng là câu hỏi khác hẳn: số không đổi, chỉ tên mã đổi
 
 
+_LECH_NHO = "balance_mismatch:lam_tron"     # dòng chỉ lệch cỡ làm tròn: không phải tệp hỏng, và không che các phát hiện khác của mã
+
+
 _BU_TRU = "partner_both_roles:bu_tru"        # hai bên đang nợ lẫn nhau thì mới hỏi chuyện bù trừ
 
 
@@ -593,6 +596,15 @@ _DICH: dict[str, _Dich] = {
         "lech_can_doi", SO_CAN_SUA, lambda n, _: f"Bảng xuất ra không tự cân ở {n} mã", KE_TOAN,
         lambda t: f"Bảng nhập xuất tồn có {t} mà đầu kỳ cộng nhập trừ xuất không ra cuối kỳ. Anh/chị xuất lại giúp bảng này từ phần mềm, để nguyên không sửa tay.",
         ["Bảng xuất ra bị thiếu cột hoặc sửa tay: lỗi của tệp, chưa phải của sổ"], ke=lambda f: f"{_nhan(f)}: {_thuong(f['title'])}."),
+    _LECH_NHO: _gop(
+        "lech_lam_tron", CAN_HOI, lambda n, _: f"Bảng xuất ra lệch rất nhỏ ở {n} mã, có vẻ do làm tròn", KE_TOAN,
+        lambda t: f"Đầu kỳ cộng nhập trừ xuất của {t} lệch cuối kỳ một chút. Anh/chị xuất lại giúp bảng có đủ số lẻ thập phân được không?",
+        ["Bảng xuất ra bị làm tròn số: bình thường"], ke=lambda f: f"{_nhan(f)}: {_thuong(f['title'])}.", muc_do="thấp"),
+    "purchase_zero_value": _gop(
+        "nhap_gia_0", CAN_HOI, lambda n, _: f"{n} mã có nhập hàng trong kỳ mà giá trị nhập ghi 0 đồng", KE_TOAN,
+        lambda t: f"{t} có nhập thêm trong kỳ mà giá trị nhập là 0. Đây là hàng tặng, hay phiếu nhập còn thiếu đơn giá?",
+        ["Hàng nhà cung cấp tặng kèm: bình thường", "Phiếu nhập thiếu đơn giá, kể cả vì công ty gửi hoá đơn chậm: giá vốn đang thấp hơn thật"],
+        ke=lambda f: f"{_nhan(f)}: nhập {_luong(f['evidence']['nhập'])}, giá trị nhập 0 đ, giá đầu kỳ {_d(f['evidence']['giá_đầu_kỳ'])}."),
     "unit_price_outlier": _gop(
         "don_gia_la", SO_CAN_SUA, lambda n, fs: f"{_nhan(fs[0])}: {_thuong(fs[0]['title'])}" + (f", và {n - 1} mã khác" if n > 1 else ""), KE_TOAN,
         lambda t: f"Đơn giá nhập lệch nhiều lần so với giá tồn đầu kỳ ở {t}. Anh/chị đối chiếu giúp với hoá đơn mua: có gõ thừa, thiếu số 0, hoặc ghi sai đơn vị tính không?",
@@ -638,6 +650,8 @@ _DICH: dict[str, _Dich] = {
         ["Bổ sung hoặc sửa chứng từ của kỳ trước, kể cả vì công ty gửi chậm: có thể đúng quy trình", "Đổi mã hàng", "Phân bổ chi phí mua, chiết khấu nhận sau (khi chỉ đổi giá trị)",
          "Hai bản xuất lọc khác nhau (khác kho, khác nhóm hàng)"],
         ke=lambda f: f"{_nhan(f)}: {_thuong(f['title'])}.", tien_la="giá trị thay đổi") for k in ("line_disappeared", "opening_appeared", "opening_changed", "history_decreased", "purchase_value_changed")},
+    "warehouse_not_compared": _gop(
+        "kho_khong_so", TIN, lambda n, fs: fs[0]["title"], "", lambda _: "", [], ke=lambda f: f["suggestion"], muc_do="thấp", cong_tien=False),
     _DOI_MA: _gop(
         "doi_ma_hang", CAN_HOI, lambda n, fs: _doi_ma_mot(fs) if n == 1 else f"{n} mã có thể đã đổi sang mã khác giữa hai bản xuất", KE_TOAN,
         lambda t: f"{t} không còn ở bản xuất mới, và có mã mới mang đúng số dư đầu kỳ đó. Có phải mã hàng đã được đổi không? Người giữ kho và người lập phiếu đã biết mã mới chưa?",
@@ -719,12 +733,17 @@ _GOC = ("balance_mismatch", "unit_price_outlier")
 
 
 def _tu_phat_hien(findings: list[dict[str, Any]], da_co_viec: set[str]) -> list[dict[str, Any]]:
-    goc = da_co_viec | {f["code"] for f in findings if f["kind"] in _GOC and f.get("code")}
+    def khoa_dich(f: dict[str, Any]) -> str:
+        if f["kind"] == "balance_mismatch" and f["severity"] != "cao":
+            return _LECH_NHO
+        return _DOI_MA if "có_thể_đổi_thành_mã" in f["evidence"] else _BU_TRU if "bù_trừ_được" in f["evidence"] else f["kind"]
+
+    goc = da_co_viec | {f["code"] for f in findings if khoa_dich(f) in _GOC and f.get("code")}
     theo: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for f in findings:
         if f["kind"] in _HE_QUA and f.get("code") in goc:
             continue
-        theo[_DOI_MA if "có_thể_đổi_thành_mã" in f["evidence"] else _BU_TRU if "bù_trừ_được" in f["evidence"] else f["kind"]].append(f)
+        theo[khoa_dich(f)].append(f)
     # Cùng `loai` mà khác kind (ba kiểu "sổ cũ bị sửa") thì là một câu hỏi.
     gop: dict[str, list[dict[str, Any]]] = {}
     ten: dict[str, str] = {}
