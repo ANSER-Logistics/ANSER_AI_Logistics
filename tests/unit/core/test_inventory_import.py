@@ -305,5 +305,7 @@ def test_tong_lech_thi_noi_cot_nao_va_ma_nao_dang_xem():
     sua = parse_inventory_table(_bang_gon([a, [*b[:6], 9]], [17, 5, 5, 17]))
     [cau] = [w for w in sua.warnings if "Dòng tổng của bảng" in w]
     assert not sua.ok and "số lượng cuối kỳ" in cau and "số lượng nhập" not in cau and "mã B1 tự nó cũng không cân" in cau
+    hai = parse_inventory_table(_bang_gon([[*a[:6], 13], [*b[:6], 9]], [17, 5, 5, 17]))
+    assert any("mã A1, B1 tự nó cũng không cân" in w for w in hai.warnings)
     khong_ro = parse_inventory_table(_bang_gon([a, b], [17, 5, 5, 40]))
     assert not khong_ro.ok and not any("mã A1" in w or "mã B1" in w for w in khong_ro.warnings)

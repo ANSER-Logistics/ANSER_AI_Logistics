@@ -291,7 +291,7 @@ def lap_bao_cao(
     if kv.lech is not None:
         chua_kiem += [f"Bảng đếm kho: {g}" for g in kv.lech.ghi_chu]
         if kv.lech.chua_dem:
-            chua_kiem.append(f"Mã có số trên sổ mà chưa đếm nên chưa soát được: {ke_ma(kv.lech.chua_dem)}.")
+            chua_kiem.append(f"Mã có số trên sổ mà chưa đếm nên chưa soát được: {ke_ma(kv.lech.chua_dem)}." + (" Danh sách đủ nằm ở tệp riêng, xin cùng lúc nhận báo cáo." if len(kv.lech.chua_dem) > 40 else ""))
     gia_la = {m for v in kv.viec if v["loai"] == "don_gia_la" for m in v["ma"]}
     if dong_kho and (nghi := sorted({f["code"] for p in dong_kho["phan"].values() if p for f in p["cac_dong"] if f["code"] in gia_la and f["money_impact"]})):
         chua_kiem.append(f"Sổ kho: giá trị hàng không xuất và bán chậm đang gồm {', '.join(nghi)}, mã có đơn giá lạ. Xem lại đơn vị tính trước khi tin số này.")

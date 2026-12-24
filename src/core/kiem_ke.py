@@ -286,6 +286,8 @@ class LechKho:
     ghi_chu: list[str] = field(default_factory=list)
     nhac: dict[str, str] = field(default_factory=dict)            # mã -> điều phải nói cạnh số đếm của nó: cộng từ nhiều dòng, tên trên phiếu là tên mã khác
 
+    lap_dong: set[str] = field(default_factory=set)               # mã có nhiều dòng đếm giống hệt nhau, nghi chép lặp
+
     @property
     def so_khop(self) -> int:
         return sum(1 for d in self.lech.values() if abs(d) <= _QTY_TOL)
@@ -367,6 +369,8 @@ def so_voi_so_sach(lines: list[InventoryLine], kk: KiemKe, cuoi_ky: Optional[dt.
         else:
             ra.lech[ma_so] = round(sl - tren_so, 6)
             if lan and abs(ra.lech[ma_so]) > _QTY_TOL:
+                if len(set(lan)) == 1:
+                    ra.lap_dong.add(ma_so)
                 ra.nhac[ma_so] = (f"Số đếm của {ma_so} cộng từ {len(lan)} dòng trên phiếu: {' + '.join(_so_gon(x) for x in lan)}."
                                   + (" Các dòng ghi giống hệt nhau, xem có bị chép lặp không." if len(set(lan)) == 1 else ""))
     ra.chua_dem = [ds[0].code for k, ds in theo.items() if k not in dem and abs(sum(d.closing_qty for d in ds)) > _QTY_TOL]

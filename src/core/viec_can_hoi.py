@@ -857,6 +857,11 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
             da_co.add(d.code)
             con.pop(d.code, None)
             ra.viec.append(_viec_ton_am(d, [] if dong[d.code] is not d else ung_vien.get(d.code, []), dong, lech.get(d.code), tien_am.get(d.code)))
+            v, kia = ra.viec[-1], [m for m in dict.fromkeys(ra.viec[-1]["ma"][1:]) if m not in lech]
+            if ra.lech is not None and kia and len(kia) == len(set(v["ma"][1:])):
+                v["chua_ro"] = True          # chưa đếm mã nào có thể bù cho nó: chưa được tính tiền vào "nghi lẫn mã" hay "nghi chiết"
+                if v["loai"] == "doi_bao_bi":
+                    v["hoi_kho"] += f" Đếm giúp luôn {_ds([_ten(dong[m]) for m in kia])} còn mấy."
     if ra.lech is not None:
         # Lệch cỡ mà nhiều mã khác cũng lệch thì là hao hụt, đếm sót: để ở danh sách đếm lại, không kéo thêm một mã nữa vào câu hỏi. Mã khách tự chọn thì luôn hỏi.
         da_dem = DaDem(dm, lech)
@@ -891,6 +896,10 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
         for v in ra.viec:
             if v["loai"] in _VIEC_KHO:
                 v["so_lieu"] += [cau for m in dict.fromkeys(v["ma"]) if (cau := ra.lech.nhac.get(m))]
+                if (lap := [m for m in dict.fromkeys(v["ma"]) if m in ra.lech.lap_dong]):          # đừng để kế toán đi tìm hoá đơn cho hàng đếm hai lần
+                    them = f" Phiếu đếm ghi {_ds(lap)} thành nhiều dòng giống hệt nhau: xem có bị chép lặp không trước đã."
+                    v["cau_hoi"] += them
+                    v["hoi_kho"] = v["hoi_kho"] and v["hoi_kho"] + them
     if kiem_ke is not None and kiem_ke.ghi_chu:
         ghi_theo = {khoa_ma(m): ghi for m, ghi in kiem_ke.ghi_chu.items()}
         for v in ra.viec:

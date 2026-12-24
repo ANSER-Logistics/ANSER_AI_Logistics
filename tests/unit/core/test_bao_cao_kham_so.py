@@ -436,11 +436,12 @@ def test_cli_xem_danh_muc_chi_can_ma_ten_don_vi(tmp_path):
     from openpyxl import Workbook
 
     wb = Workbook()
-    for dong in (["Mã hàng", "Tên hàng", "ĐVT"], ["A1", "Ống nhựa D21 Bình Minh", "cây"], ["A2", "Ống nhựa D27 Bình Minh", "cây"]):
+    for dong in (["Mã VT", "Tên vật tư, hàng hoá", "Đơn vị tính"], ["A1", "Ống nhựa D21 Bình Minh", "cây"], ["A2", "Ống nhựa D27 Bình Minh", "cây"]):
         wb.active.append(dong)
     wb.save(tmp_path / "dm.xlsx")
     assert cli.main(["--ton-kho", str(tmp_path / "dm.xlsx"), "--ra", str(tmp_path / "ra"), "--xem-danh-muc"]) == 0
-    assert "Danh mục có 2 mã." in (tmp_path / "ra" / "xem_danh_muc.txt").read_text(encoding="utf-8")
+    ra = (tmp_path / "ra" / "xem_danh_muc.txt").read_text(encoding="utf-8")
+    assert "Danh mục có 2 mã." in ra and "Dễ lẫn: 2 trên 2" in ra
 
 
 def test_cli_khong_lap_duoc_thi_ghi_ly_do_ra_tep_khong_in_ma_ra_man_hinh(tmp_path, capsys):
@@ -471,3 +472,20 @@ def test_cli_qua_40_ma_chua_dem_thi_ghi_danh_sach_du(tmp_path):
     assert cli.main(["--ton-kho", str(tmp_path / "nxt.xlsx"), "--kiem-ke", str(tmp_path / "dem.xlsx"), "--ra", str(tmp_path / "ra")]) == 0
     dong = (tmp_path / "ra" / "ma_chua_dem.csv").read_text(encoding="utf-8-sig").splitlines()
     assert len(dong) == 50 and dong[1] == '"M01";"Hàng số 1";"cái";"10"' and '"\'=1+1"' in dong[7]
+
+
+def test_ma_am_ma_chua_dem_ma_kia_thi_khong_tinh_tien_vao_nghi_chiet():
+    def d(ma, ten, dau, xuat, dvt):
+        return InventoryLine(code=ma, name=ten, unit=dvt, opening_qty=dau, opening_value=dau * 1e6, out_qty=xuat, out_value=xuat * 1e6, closing_qty=dau - xuat, closing_value=(dau - xuat) * 1e6)
+    kho = ParseResult(lines=[d("P200", "Dầu thuỷ lực 46 phuy 200L", 9, 2, "phuy"), d("C18", "Dầu thuỷ lực 46 can 18L", 10, 14, "can"), *(d(f"H{i}", f"Hàng khác số {i}", 9, 1, "cái") for i in range(5))],
+                      period_start="2026-01-01", period_end="2026-06-30")
+    kq = lap_bao_cao(ngay=NGAY, ton_kho=kho, kiem_ke=tu_cac_dong([("C18", "", "", 9)], dt.date(2026, 6, 30)))
+    [v] = [v for v in kq["viec"] if v["loai"] == "doi_bao_bi"]
+    assert v["chua_ro"] and "Đếm giúp luôn Dầu thuỷ lực 46 phuy 200L" in kq["tin_nhan_kho"]
+    assert "Nghi chiết, đóng lại" not in kq["html"] and "Đang chờ đếm thêm" in kq["html"]
+
+
+def test_dong_dem_lap_thi_tin_nhan_ke_toan_cung_nhac():
+    kho = ParseResult(lines=[InventoryLine(code="DP1", name="Dầu phanh", unit="chai", opening_qty=61, closing_qty=61, opening_value=61e4, closing_value=61e4)], period_end="2026-06-30")
+    kq = lap_bao_cao(ngay=NGAY, ton_kho=kho, kiem_ke=tu_cac_dong([("DP1", "", "", 55), ("DP1", "", "", 55)], dt.date(2026, 6, 30)))
+    assert "chép lặp" in kq["tin_nhan_ke_toan"] and "chép lặp" in kq["tin_nhan_kho"]

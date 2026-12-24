@@ -188,6 +188,7 @@ def test_so_dem_cong_tu_nhieu_dong_thi_ke_tung_so_o_ma_lech():
     lk = so_voi_so_sach([_so("A", 20), _so("B", 10), _so("C", 9)], tu_cac_dong([("A", "", "", 6), ("A", "", "", 4), ("B", "", "", 6), ("B", "", "", 4), ("C", "", "", 6), ("C", "", "", 6)]))
     assert lk.lech == {"A": -10, "B": 0, "C": 3}
     assert "6 + 4" in lk.nhac["A"] and "chép lặp" not in lk.nhac["A"] and "chép lặp" in lk.nhac["C"] and "B" not in lk.nhac
+    assert lk.lap_dong == {"C"}
 
 
 def test_phieu_dem_ghi_ma_nay_ten_kia_thi_noi_ra():
