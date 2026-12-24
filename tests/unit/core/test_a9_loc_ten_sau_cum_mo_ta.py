@@ -79,11 +79,13 @@ def test_tu_lap_di_lap_lai_cum_mo_ta_khong_treo_vong_lap():
 
 def test_dau_cau_sau_ten_la_het_menh_de_khong_quet_sang_menh_de_khac():
     """"công ty minh long, vận tải xyz": dấu phẩy sau tên là hết mệnh đề; cụm "vận tải" ở mệnh đề sau không kéo vòng quét đi tiếp."""
-    assert loc_truy_van_web("công ty minh long, vận tải xyz nộp thuế") == "công ty vận tải xyz nộp thuế"
+    # "xyz" cũng bị bỏ từ V5: không có trong danh sách từ công khai (test_loc_tra_web_danh_sach_cho.py).
+    assert loc_truy_van_web("công ty minh long, vận tải xyz nộp thuế") == "công ty vận tải nộp thuế"
 
 
 def test_dau_cau_sau_cum_mo_ta_cung_dung_vong_quet():
-    assert loc_truy_van_web("công ty vận tải, minh long ở hà nội") == "công ty vận tải, minh long ở hà nội", "chỗ hở đã ghi trong docstring: dấu phẩy có thể là danh sách tên"
+    # Lớp xoá tên sau từ đánh dấu dừng ở dấu phẩy; lớp danh sách cho phép (V5) mới chặn được tên ở đây.
+    assert loc_truy_van_web("công ty vận tải, minh long ở hà nội") == "công ty vận tải, ở hà nội"
 
 
 def test_ten_cum_mo_ta_sap_xep_dai_truoc():

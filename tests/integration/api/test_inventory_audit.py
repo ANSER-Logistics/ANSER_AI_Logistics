@@ -263,10 +263,43 @@ def test_con_hang_ma_gia_von_da_tru_het_vao_phan_da_xuat():
     assert "stock_cost_used_up" in ks and not ks & {"zero_valued_stock", "falling_cost_basis"}
 
 
-def test_dong_hong_ra_mot_phat_hien_va_dung_cac_phep_soat_khac():
+def test_dong_lech_nho_van_bao_ton_am_kem_tien_va_chay_cac_phep_soat_khac():
+    """Thành, PR #403: tồn -500 lít mà số lượng lệch 0,1 do làm tròn thì trước đó mất hẳn phát hiện tồn âm."""
+    ln = InventoryLine(code="AM", unit="lít", opening_qty=100, opening_value=1_000_000, in_qty=400, in_value=4_000_000, out_qty=1000, out_value=10_000_000, closing_qty=-500.1, closing_value=-5_000_000)
+    r = audit_inventory([ln], **PERIOD)
+    assert one(r, "negative_stock")["money_impact"] == 5_000_000
+    lech = one(r, "balance_mismatch")
+    assert lech["severity"] == "trung bình" and "làm tròn" in lech["suggestion"]
+    tang = InventoryLine(code="T", opening_qty=100, opening_value=1_000_000, in_qty=100, in_value=1_500_000, out_qty=0, out_value=0, closing_qty=200.1, closing_value=2_500_000)
+    assert "price_jump" in kinds(audit_inventory([tang], **PERIOD)), "lệch cỡ làm tròn không được tắt các phép soát khác"
+
+
+@pytest.mark.parametrize("cuoi, muc", [(148, "trung bình"), (147, "cao")])
+def test_moc_giua_lech_lam_tron_va_tep_hong(cuoi, muc):
+    ln = InventoryLine(code="A", opening_qty=100, in_qty=300, out_qty=250, closing_qty=cuoi)
+    assert one(audit_inventory([ln], **PERIOD), "balance_mismatch")["severity"] == muc
+
+
+def test_nhap_hang_gia_0_thi_hoi_hang_tang_hay_thieu_don_gia():
+    """Thành, PR #403: đầu kỳ 10 lít giá 1.000.000, nhập 100 lít giá 0, xuất 50 lít bình quân."""
+    ln = InventoryLine(code="N", unit="lít", opening_qty=10, opening_value=1_000_000, in_qty=100, in_value=0, out_qty=50, out_value=454_545, closing_qty=60, closing_value=545_455)
+    f = one(audit_inventory([ln], **PERIOD), "purchase_zero_value")
+    assert "hàng tặng hay phiếu nhập thiếu đơn giá" in f["suggestion"] and f["evidence"]["quy_theo_giá_đầu_kỳ"] == 10_000_000
+    assert f["money_impact"] is None, "chưa biết là hàng tặng hay thiếu giá thì chưa có số tiền ảnh hưởng"
+    assert "price_jump" not in kinds(audit_inventory([ln], **PERIOD))
+
+
+@pytest.mark.parametrize("doi", [{"in_value": None}, {"in_qty": 0}, {"opening_qty": 0, "opening_value": 0}, {"in_value": 9_000_000}])
+def test_khong_hoi_thieu_don_gia_khi_chua_biet_hoac_khong_nhap(doi):
+    ln = InventoryLine(**{"code": "N", "opening_qty": 10, "opening_value": 1_000_000, "in_qty": 100, "in_value": 0, "closing_qty": 110, "closing_value": 1_000_000} | doi)
+    assert "purchase_zero_value" not in kinds(audit_inventory([ln], **PERIOD))
+
+
+def test_dong_hong_chi_giu_ton_am_va_gia_tri_nguoc_dau_con_lai_dung():
     ln = InventoryLine(code="HONG", opening_qty=10, opening_value=1_000_000, in_qty=25, in_value=2_500_000, out_qty=1, out_value=100_000, closing_qty=20, closing_value=-5)
     fs = audit_inventory([ln], **PERIOD)["findings"]
-    assert [f["kind"] for f in fs] == ["balance_mismatch"]
+    assert [f["kind"] for f in fs] == ["value_sign_conflict", "balance_mismatch"]
+    fs = fs[1:]
     assert fs[0]["evidence"]["cuối_kỳ_phải_là"] == 34 and fs[0]["evidence"]["giá_trị_cuối_kỳ_ghi"] == -5
 
 

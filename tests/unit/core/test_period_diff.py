@@ -471,3 +471,46 @@ def test_hai_cach_viet_cua_mot_don_vi_thi_van_ghep_ma():
     sau = _ky([_dong("A2", unit="Kilogam", opening_qty=10, opening_value=1_000_000, closing_qty=10, closing_value=1_000_000)], "2026-07-31")
     kq = doi_chieu_hai_lan_xuat(truoc, sau)
     assert [f["evidence"].get("có_thể_đổi_thành_mã") for f in kq["findings"]] == ["A2"]
+
+
+# ---------------------------------------------------------------------------
+# Bảng nhiều kho (Thành, PR #403)
+# ---------------------------------------------------------------------------
+
+def _nhieu_kho(den, *dong, kho_dong=True) -> ParseResult:
+    lines = [InventoryLine(code=ma, name=ma, opening_qty=100, opening_value=5_000_000, out_qty=xuat, out_value=xuat * 50_000,
+                           closing_qty=100 - xuat, closing_value=(100 - xuat) * 50_000, warehouse=kho if kho_dong else "") for kho, ma, xuat in dong]
+    return _ky(lines, den, kho=", ".join(dict.fromkeys(k for k, _, _ in dong)))
+
+
+@pytest.mark.parametrize("kho_dong", [True, False])
+def test_doi_thu_tu_kho_van_so_va_thay_xuat_giam(kho_dong):
+    truoc = _nhieu_kho("2026-02-28", ("Kho HN", "A01", 5), ("Kho SG", "B01", 10), kho_dong=kho_dong)
+    sau = _nhieu_kho("2026-03-31", ("Kho SG", "B01", 2), ("Kho HN", "A01", 5), kho_dong=kho_dong)
+    kq = doi_chieu_hai_lan_xuat(truoc, sau)
+    assert kq["warnings"] == [] and kq["summary"]["có_sửa_hồi_tố"] is True
+    assert [(f["kind"], f["code"], f["money_impact"]) for f in kq["findings"]] == [("history_decreased", "B01", 400_000)]
+    assert kq["findings"][0]["evidence"].get("kho") == ("Kho SG" if kho_dong else None)
+
+
+@pytest.mark.parametrize("kho_dong", [True, False])
+def test_mot_ma_o_hai_kho_thi_khong_so_kho_nay_voi_kho_kia(kho_dong):
+    truoc = _nhieu_kho("2026-02-28", ("Kho HN", "A01", 5), ("Kho SG", "A01", 60), kho_dong=kho_dong)
+    sau = _nhieu_kho("2026-03-31", ("Kho SG", "A01", 60), ("Kho HN", "A01", 5), kho_dong=kho_dong)
+    assert doi_chieu_hai_lan_xuat(truoc, sau)["findings"] == []
+
+
+def test_ban_sau_them_mot_kho_thi_van_so_phan_chung_va_noi_ro_kho_chua_so():
+    truoc = _nhieu_kho("2026-02-28", ("Kho HN", "A01", 5), ("Kho SG", "B01", 10))
+    sau = _nhieu_kho("2026-03-31", ("Kho HN", "A01", 5), ("Kho SG", "B01", 2), ("Kho DN", "A01", 1), ("Kho DN", "C01", 1))
+    kq = doi_chieu_hai_lan_xuat(truoc, sau)
+    assert kq["warnings"] == [], "với Body, warnings không rỗng nghĩa là từ chối so"
+    assert {f["kind"] for f in kq["findings"]} == {"history_decreased", "warehouse_not_compared"}
+    assert kq["summary"]["kho_không_so"] == ["Kho DN"] and kq["summary"]["số_mã_so_được"] == 2
+
+
+def test_them_kho_ma_dong_khong_ghi_kho_thi_tu_choi_va_noi_vi_sao():
+    truoc = _nhieu_kho("2026-02-28", ("Kho HN", "A01", 5), kho_dong=False)
+    sau = _nhieu_kho("2026-03-31", ("Kho HN", "A01", 5), ("Kho SG", "A01", 9), kho_dong=False)
+    kq = doi_chieu_hai_lan_xuat(truoc, sau)
+    assert kq["findings"] == [] and "không ghi dòng nào thuộc kho nào" in kq["warnings"][0]

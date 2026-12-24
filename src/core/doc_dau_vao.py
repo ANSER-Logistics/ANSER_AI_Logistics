@@ -341,6 +341,11 @@ _CHU_DEM_TRA_LOI = re.compile(
 )
 
 
+# "theo kế toán" là chữ đệm; "nên" chỉ là chữ đệm khi đã cho ngày lập và không phải câu hỏi: "nên tính 10%?" không phải đã chọn mức.
+_THEO_KE_TOAN = re.compile(r"(?<!\w)theo\s+(?:kế toán|ke toan)(?!\w)", re.IGNORECASE)
+_NEN = re.compile(r"(?<!\w)(?:nên|nen)(?!\w)", re.IGNORECASE)
+
+
 def _doc_tra_loi_bang_het_han(cau: str) -> str | None:
     """
     Câu trả lời cho `cau_hoi_bang_het_han` -> các dòng chuẩn để ghép vào hoá đơn.
@@ -360,7 +365,9 @@ def _doc_tra_loi_bang_het_han(cau: str) -> str | None:
                 return None
         q = mau.sub(" ", q)
     q, thieu_nam = _NGAY_THIEU.subn(" ", q)
-    q = _GIAM_THUE.sub(" ", q)
+    q = _THEO_KE_TOAN.sub(" ", _GIAM_THUE.sub(" ", q))
+    if ngay and "?" not in q:
+        q = _NEN.sub(" ", q)
     muc = {next(g for g in m.groups() if g) for m in _MUC_TRONG_TRA_LOI.finditer(q)}
     con_lai = _CHU_DEM_TRA_LOI.sub(" ", _MUC_TRONG_TRA_LOI.sub(" ", q))
     if re.sub(r"[\s,.;:!?()\"'\-]+", "", con_lai) or len(ngay) > 1 or len(muc) > 1 or not (ngay or muc or thieu_nam):
@@ -388,6 +395,9 @@ def co_so_thue(cau: str) -> str | None:
 # tiền. Chữ, ngày và vị trí của chúng giữ nguyên, nên ngày lập và mức thuế vẫn đọc như trước. Gõ lại bằng chữ khác thì giữ cách ghép cũ.
 # "thêm", "nữa" trên một dòng không có tiền nghĩa là người dùng đang cộng thêm khoản ("thêm một dòng:"); "thêm VAT", "thêm 10%" là nói về thuế.
 _CONG_THEM = re.compile(r"(?<!\w)(?:thêm|bổ sung|nữa)(?!\w)(?!\s*(?:vat|gtgt|thuế|\d+\s*%))")
+# Một chuyến, đợt, đơn hay xe KHÁC thì các dòng giống hệt là khoản mới. Đòi danh từ đứng trước để "thứ hai" (thứ trong tuần) không bị tính.
+_CHUYEN_KHAC = re.compile(r"(?<!\w)(?:(?:chuyến|đợt)\s+(?:thứ\s+)?(?:[2-9]|hai|ba)|(?:chuyến|đợt|đơn|hoá đơn|hóa đơn|xe)\s+thứ\s+(?:[2-9]|hai|ba|tư|năm))"
+                          r"(?!\w|[.,/]\d)(?!\s*chiều)")
 
 
 def _chuan_dong(dong: str) -> str:
@@ -400,7 +410,7 @@ def _che_tien_da_dan_lai(cu: str, moi: str) -> str:
     dong_cu = re.split(r"([\n;])", cu)          # [dòng, dấu ngăn, dòng, ...]
     con_lai = [c for c in map(_chuan_dong, re.split(r"[\n;]", moi)) if c]
     da_co = set(map(_chuan_dong, dong_cu[::2]))
-    if any(_CONG_THEM.search(c) and c not in da_co and not doc_so_tien(c) for c in con_lai):
+    if any((_CONG_THEM.search(c) or _CHUYEN_KHAC.search(c)) and c not in da_co and not doc_so_tien(c) for c in con_lai):
         return cu
     for i in range(0, len(dong_cu), 2):
         if not doc_so_tien(dong_cu[i]):
@@ -451,7 +461,7 @@ def noi_tra_loi_hoi_thue(cau: str, history: list[dict] | None) -> str | None:
         elif MOC_HOI_THUE in noi:
             tra_loi = cau if co_so_thue(cau) is not None else None
         elif MOC_HOI_THUE_SUAT in noi:
-            tra_loi = cau if noi_thue_suat(cau) is not None else None
+            tra_loi = cau if noi_thue_suat(cau, vua_hoi=True) is not None else None
         else:
             return None
         if tra_loi is None:
@@ -611,8 +621,13 @@ _THUE_10 = re.compile(
 )
 # Cả một dòng chỉ là câu trả lời ngắn: "8%", "giảm 8%", "tính 10%", "thuế suất 8".
 _TRA_LOI_NGAN = re.compile(
+    r"\s*(?:(?:thuế\s*suất|thue\s*suat|vat|tính|tinh|áp|ap|theo|giảm|giam|là|la)\s*)*(8|10)\s*(?:%|phần\s*trăm)?\s*[.!]?\s*",
+    re.IGNORECASE,
+)
+# Lời nói tự nhiên: "vẫn muốn 8%", "dạ 10% ạ". Thiếu dấu % thì "em lấy 8 nhé" cũng là số lượng, nên khi đó chỉ nhận nếu Brain vừa hỏi thuế suất.
+_TRA_LOI_TU_NHIEN = re.compile(
     r"\s*(?:(?:thuế\s*suất|thue\s*suat|thuế|thue|vat|tính|tinh|áp|ap|theo|giảm|giam|là|la|vẫn|van|muốn|muon|chọn|chon|lấy|lay|mức|muc|đúng|dung|ừ|vâng|vang|dạ|da|tôi|toi|em)\b[\s,]*)*"
-    r"(8|10)\s*(?:%|phần\s*trăm)?(?:\s*(?:nhé|nhe|thôi|thoi|nha|ạ|đi|di|em|bạn|ban))*\s*[.!]?\s*",
+    r"(8|10)\s*(%|phần\s*trăm)?(?:\s*(?:nhé|nhe|thôi|thoi|nha|ạ|đi|di|em|bạn|ban))*\s*[.!]?\s*",
     re.IGNORECASE,
 )
 
@@ -620,12 +635,14 @@ _TRA_LOI_NGAN = re.compile(
 MOC_HOI_THUE_SUAT = "áp thuế GTGT 8% hay 10%"
 
 
-def noi_thue_suat(cau: str) -> str | None:
+def noi_thue_suat(cau: str, vua_hoi: bool = False) -> str | None:
     """
     "8" | "10" | None. None = câu không nói thuế suất, hoặc nói cả hai (mâu thuẫn): tầng trên hỏi lại.
 
     Chỉ nhận "8%"/"10%" khi đứng cạnh chữ thuế/VAT/GTGT, hoặc khi CẢ MỘT DÒNG là câu trả lời ngắn:
     "chiết khấu 10%" trong một hoá đơn không phải thuế suất.
+
+    `vua_hoi`: tin ngay trước là câu hỏi thuế suất của Brain. Khi đó dòng CUỐI nói "lấy 8 nhé" (không dấu %) cũng là câu trả lời; lúc khác nó là số lượng.
     """
     q = unicodedata.normalize("NFC", cau or "")
     da_chon = _RE_MUC_DA_CHON.findall(q)
@@ -633,9 +650,10 @@ def noi_thue_suat(cau: str) -> str | None:
         return da_chon[-1]
     co8 = bool(_THUE_8.search(q))
     co10 = bool(_THUE_10.search(q))
-    for dong in re.split(r"[\n;]", q):
-        m = _TRA_LOI_NGAN.fullmatch(dong)
-        if m:
+    cac_dong = re.split(r"[\n;]", q.rstrip())
+    for i, dong in enumerate(cac_dong):
+        m = _TRA_LOI_NGAN.fullmatch(dong) or _TRA_LOI_TU_NHIEN.fullmatch(dong)
+        if m and (m.re is _TRA_LOI_NGAN or m.group(2) or (vua_hoi and i == len(cac_dong) - 1)):
             co8 = co8 or m.group(1) == "8"
             co10 = co10 or m.group(1) == "10"
     if co8 == co10:
@@ -689,13 +707,20 @@ def cau_hoi_can_xac_nhan(ds: list[tuple[str, str]]) -> str:
     )
 
 
+def _vua_hoi_thue_suat(history: list[dict] | None) -> bool:
+    """Tin gần nhất của Brain trong `history` là câu hỏi "8% hay 10%"."""
+    tro_ly = [str(m.get("content") or "") for m in (history or []) if isinstance(m, dict) and m.get("role") == "assistant"]
+    return bool(tro_ly) and MOC_HOI_THUE_SUAT in tro_ly[-1]
+
+
 def _chua_nghe_ly_do(ds: list[tuple[str, str]], cau: str, history: list[dict] | None) -> list[tuple[str, str]]:
     """Bỏ các dòng mà Brain đã nêu lý do trong 12 tin gần nhất và người dùng đã chọn mức thuế SAU đó: hỏi một lần là đủ."""
-    da_nghe, tra_loi = "", noi_thue_suat(cau.rsplit("\n", 1)[-1]) is not None
-    for m in reversed([m for m in (history or []) if isinstance(m, dict)][-12:]):
-        noi = str(m.get("content") or "")
+    ds_tin = [m for m in (history or []) if isinstance(m, dict)][-12:]
+    da_nghe, tra_loi = "", noi_thue_suat(cau.rsplit("\n", 1)[-1], vua_hoi=_vua_hoi_thue_suat(ds_tin)) is not None
+    for i in range(len(ds_tin) - 1, -1, -1):
+        m, noi = ds_tin[i], str(ds_tin[i].get("content") or "")
         if m.get("role") == "user":
-            tra_loi = tra_loi or noi_thue_suat(noi) is not None
+            tra_loi = tra_loi or noi_thue_suat(noi, vua_hoi=_vua_hoi_thue_suat(ds_tin[:i])) is not None
         elif tra_loi and MOC_HOI_THUE_SUAT in noi:
             da_nghe += noi
     return [x for x in ds if x[1] not in da_nghe]
@@ -706,8 +731,7 @@ def _muc_vua_tra_loi(cau: str, history: list[dict] | None) -> str | None:
     Mức ở dòng cuối của `cau` khi tin gần nhất của Brain là câu hỏi thuế suất. Câu ghép của `noi_tra_loi_hoi_thue` có thể chứa cả "thuế 8%" lúc đầu
     lẫn "10%" vừa trả lời: đọc cả câu thì mâu thuẫn, còn câu trả lời mới là lời sau cùng của người dùng.
     """
-    tro_ly = [str(m.get("content") or "") for m in (history or []) if isinstance(m, dict) and m.get("role") == "assistant"]
-    return noi_thue_suat(cau.rsplit("\n", 1)[-1]) if tro_ly and MOC_HOI_THUE_SUAT in tro_ly[-1] else None
+    return noi_thue_suat(cau.rsplit("\n", 1)[-1], vua_hoi=True) if _vua_hoi_thue_suat(history) else None
 
 
 def cau_hoi_bang_het_han(ngay: date, co_ngay_lap: bool) -> str:
@@ -740,7 +764,7 @@ def thue_suat_nguoi_dung_da_noi(history: list[dict] | None) -> str | None:
         noi = str(ds[i].get("content") or "")
         if i and ds[i - 1].get("role") == "assistant" and MOC_HOI_BANG_HET_HAN in str(ds[i - 1].get("content") or ""):
             noi = _doc_tra_loi_bang_het_han(noi) or noi      # "theo mức 10% nhé" trả lời câu hết hạn cũng là đã chọn mức
-        muc = noi_thue_suat(noi)
+        muc = noi_thue_suat(noi, vua_hoi=bool(i) and ds[i - 1].get("role") == "assistant" and _vua_hoi_thue_suat(ds[:i]))
         if muc is not None:
             return muc
     return None

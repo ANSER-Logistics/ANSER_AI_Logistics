@@ -70,6 +70,8 @@ _DU_LAM_TRON = 10_000.0
 _BO_QUA_LAM_TRON = 1_000.0      # dưới mức này không báo: lẻ do nhân chia đơn giá, kế toán nào cũng gặp hằng ngày
 # Chỉ nói "giá xuất kho của mã này lạc khỏi cách tính chung" khi cách tính chung đã rõ: ít nhất từng này mã đọc được, và tỷ lệ này khớp bình quân cả kỳ.
 _CACH_TINH_TOI_THIEU_MA = 5
+# Bốn ô của một dòng làm tròn tới số nguyên thì đẳng thức lệch nhiều nhất 2 đơn vị.
+_LECH_NHO_SL = 2.0
 _CACH_TINH_TY_LE = 0.7
 
 _SEVERITY_ORDER = {"cao": 0, "trung bình": 1, "thấp": 2}
@@ -95,6 +97,7 @@ class InventoryLine:
     out_value: Optional[float] = None
     closing_qty: float = 0.0
     closing_value: Optional[float] = None
+    warehouse: str = ""     # tên kho của dòng khi bảng gồm nhiều kho; trống = bảng không ghi theo dòng
 
     # -- tiện ích nội bộ ---------------------------------------------------
     def label(self) -> str:
@@ -157,14 +160,16 @@ def _check_balance(line: InventoryLine) -> list[dict[str, Any]]:
     """
     Đầu kỳ + nhập − xuất = cuối kỳ, cả số lượng lẫn giá trị. Một dòng hỏng là MỘT phát hiện, dù lệch ở cột nào.
 
-    Phần mềm kế toán tự cộng được, nên lệch ở đây gần như luôn là lỗi của TỆP (cắt cột, sửa tay) chứ chưa phải của sổ. `audit_inventory` dừng mọi phép soát khác trên
-    dòng hỏng: chạy tiếp thì một ô sai đẻ ra bốn năm phát hiện vô nghĩa.
+    Phần mềm kế toán tự cộng được, nên lệch ở đây gần như luôn là lỗi của TỆP (cắt cột, sửa tay) chứ chưa phải của sổ. Lệch đáng kể (mức cao) thì `audit_inventory` dừng các
+    phép soát suy từ đơn giá và lượng xuất: chạy tiếp thì một ô sai đẻ ra bốn năm phát hiện vô nghĩa. Lệch cỡ làm tròn (mức trung bình) thì mọi phép soát vẫn chạy.
     """
     lech: list[str] = []
     bang_chung: dict[str, Any] = {}
+    nho = True
     exp_qty = line.opening_qty + line.in_qty - line.out_qty
     if abs(exp_qty - line.closing_qty) > _QTY_TOL:
         lech.append("số lượng")
+        nho = _lech_lam_tron(exp_qty - line.closing_qty, _LECH_NHO_SL, line.opening_qty, line.in_qty, line.out_qty, line.closing_qty)
         bang_chung |= {"đầu_kỳ": line.opening_qty, "nhập": line.in_qty, "xuất": line.out_qty, "cuối_kỳ_phải_là": round(exp_qty, 2), "cuối_kỳ_ghi": line.closing_qty}
     if line.opening_value is not None and line.in_value is not None and line.out_value is not None and line.closing_value is not None:
         exp_val = line.opening_value + line.in_value - line.out_value
@@ -172,14 +177,21 @@ def _check_balance(line: InventoryLine) -> list[dict[str, Any]]:
             gia_tri = {"đầu_kỳ": line.opening_value, "nhập": line.in_value, "xuất": line.out_value, "cuối_kỳ_phải_là": round(exp_val), "cuối_kỳ_ghi": line.closing_value}
             bang_chung |= {f"giá_trị_{k}": v for k, v in gia_tri.items()} if lech else gia_tri
             lech.append("giá trị")
+            nho = nho and _lech_lam_tron(exp_val - line.closing_value, _BO_QUA_LAM_TRON, line.opening_value, line.in_value, line.out_value, line.closing_value)
     if not lech:
         return []
     chu = " và ".join(lech)
     return [_finding(
-        "balance_mismatch", "cao", line, f"{chu[0].upper()}{chu[1:]} không cân đối", bang_chung,
+        "balance_mismatch", "trung bình" if nho else "cao", line, f"{chu[0].upper()}{chu[1:]} không cân đối", bang_chung,
+        "Lệch rất nhỏ so với số phát sinh, thường do tệp làm tròn khi xuất. Muốn chắc thì xuất lại tệp với đủ phần thập phân." if nho else
         "Dòng này trong tệp không cộng đúng. Phần mềm kế toán thường tự cộng đúng, nên nghi tệp thiếu cột hoặc bị sửa tay: xuất lại tệp. "
-        "Các nhận xét khác về mã này tạm dừng.",
+        "Trừ tồn âm và giá trị ngược dấu, các nhận xét khác về mã này tạm dừng.",
     )]
+
+
+def _lech_lam_tron(lech: float, tran: float, *cac_so: float) -> bool:
+    """Lệch không quá `tran` và không quá 1% số lớn nhất của dòng: cỡ làm tròn, không phải tệp hỏng."""
+    return abs(lech) <= min(tran, 0.01 * max(abs(x) for x in cac_so)) + 1e-9
 
 
 def _don_gia_quy_doi(line: InventoryLine) -> tuple[Optional[float], str]:
@@ -415,7 +427,7 @@ def _check_price_jump(line: InventoryLine) -> list[dict[str, Any]]:
     """Giá nhập lệch mạnh so với giá tồn đầu kỳ — cảnh báo biên lợi nhuận."""
     o_u, i_u = line.opening_unit(), line.in_unit()
     if o_u is None or i_u is None or o_u <= 0 or i_u <= 0:
-        return []           # nhập 0 đồng là hàng tặng hoặc chưa ghi giá, không phải "giá giảm 100%"
+        return []           # nhập 0 đồng không phải "giá giảm 100%": `_check_purchase_without_price` hỏi riêng
     change = (i_u - o_u) / o_u * 100
     if abs(change) < _PRICE_JUMP_PCT or _gia_nhap_phi_ly(line):
         return []
@@ -428,6 +440,23 @@ def _check_price_jump(line: InventoryLine) -> list[dict[str, Any]]:
         # Bảng này không có giá bán, nên không được nói mã nào đang lỗ.
         "Xem giá bán của mã này đã tăng theo chưa: nếu chưa thì lãi mỗi đơn vị đang mỏng đi."
         if up else "Giá nhập giảm. Bảng này không có giá bán nên chưa nói được lãi thay đổi ra sao.",
+    )]
+
+
+def _check_purchase_without_price(line: InventoryLine) -> list[dict[str, Any]]:
+    """
+    Mã đang có giá vốn mà kỳ này nhập thêm với giá trị 0 đồng: hàng tặng, hoặc phiếu nhập thiếu đơn giá. Thiếu đơn giá thì giá vốn bình quân bị kéo thấp hơn thật.
+
+    Mã mà đầu kỳ cũng 0 đồng thì `_check_zero_value` đã hỏi. `None` là chưa biết giá trị, không phải 0.
+    """
+    o_u = line.opening_unit()
+    if line.in_qty <= _QTY_TOL or line.in_value is None or abs(line.in_value) > _VALUE_TOL or o_u is None or o_u <= 0:
+        return []
+    return [_finding(
+        "purchase_zero_value", "trung bình", line, "Có nhập hàng trong kỳ mà giá trị nhập bằng 0",
+        {"nhập": line.in_qty, "giá_trị_nhập": 0, "giá_đầu_kỳ": round(o_u), "quy_theo_giá_đầu_kỳ": round(line.in_qty * o_u)},
+        "Hỏi kế toán: đây là hàng tặng hay phiếu nhập thiếu đơn giá? Hàng tặng thì bình thường. Thiếu đơn giá thì giá vốn đang thấp hơn thật và lãi đang cao hơn thật: "
+        "bổ sung đơn giá rồi tính lại giá xuất kho.",
     )]
 
 
@@ -562,15 +591,16 @@ def audit_inventory(
     methods: dict[str, list[str]] = {}
 
     for line in lines:
-        if (hong := _check_balance(line)):
-            findings += hong
+        lech = _check_balance(line)
+        # Tồn âm và giá trị ngược dấu đọc thẳng từ ô cuối kỳ, không suy từ phép cộng: dòng không cân vẫn phải báo.
+        findings += lech + _check_negative(line) + _check_value_sign(line)
+        if any(f["severity"] == "cao" for f in lech):
             continue
-        findings += _check_negative(line)
         findings += _check_qty_rounded_zero(line)
-        findings += _check_value_sign(line)
         findings += _check_cost_drift(line)
         findings += _check_dead_and_slow(line, period_days)
         findings += _check_price_jump(line)
+        findings += _check_purchase_without_price(line)
         findings += _check_unit_price_outlier(line)
         findings += _check_issue_without_cost(line)
         # `allow_zero_value` chỉ tắt chuyện hàng 0 đồng từ đầu vào; giá vốn bị trừ hết vào phần đã xuất thì kho nào cũng phải báo.

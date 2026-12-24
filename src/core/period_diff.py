@@ -33,7 +33,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Optional
 
 from src.core.bieu_mau import _luong, _tien
@@ -82,8 +82,36 @@ def _finding(
                         code=code, product=product, money_impact=money_impact)
 
 
+_COT_SO = ("opening_qty", "opening_value", "in_qty", "in_value", "out_qty", "out_value", "closing_qty", "closing_value")
+
+
 def _lap_chi_muc(lines: list[InventoryLine]) -> dict[str, InventoryLine]:
-    return {str(d.code).strip(): d for d in lines if str(d.code or "").strip()}
+    """Mã -> dòng. Một mã ở nhiều dòng (bảng nhiều kho mà dòng không ghi kho) thì cộng lại: lấy một dòng bất kỳ là so kho này với kho kia khi thứ tự kho đổi."""
+    ra: dict[str, InventoryLine] = {}
+    for d in lines:
+        ma = str(d.code or "").strip()
+        if not ma:
+            continue
+        cu = ra.get(ma)
+        if cu is None:
+            ra[ma] = d
+            continue
+        cong: dict[str, Any] = {}
+        for cot in _COT_SO:
+            x, y = getattr(cu, cot), getattr(d, cot)
+            cong[cot] = None if x is None or y is None else x + y       # một dòng chưa biết giá trị thì tổng cũng chưa biết
+        ra[ma] = replace(cu, **cong)
+    return ra
+
+
+def _ten_kho(ban: ParseResult) -> dict[str, str]:
+    """Tên kho viết thường -> tên như trong tệp. Lấy từ từng dòng khi dòng nào cũng ghi kho, không thì từ tiêu đề."""
+    ten = [d.warehouse for d in ban.lines] if _dong_nao_cung_ghi_kho(ban) else ban.warehouse.split(",")
+    return {k.strip().lower(): k.strip() for k in ten if k.strip()}
+
+
+def _dong_nao_cung_ghi_kho(ban: ParseResult) -> bool:
+    return bool(ban.lines) and all(d.warehouse.strip() for d in ban.lines)
 
 
 def _so_sanh_duoc(truoc: ParseResult, sau: ParseResult) -> list[str]:
@@ -95,10 +123,13 @@ def _so_sanh_duoc(truoc: ParseResult, sau: ParseResult) -> list[str]:
     """
     ly_do: list[str] = []
 
-    kho_t = (truoc.warehouse or "").strip().lower()
-    kho_s = (sau.warehouse or "").strip().lower()
-    if kho_t and kho_s and kho_t != kho_s:
-        ly_do.append(f"Hai bản khác kho: '{truoc.warehouse}' và '{sau.warehouse}'.")
+    kho_t, kho_s = _ten_kho(truoc), _ten_kho(sau)
+    if kho_t and kho_s and set(kho_t) != set(kho_s):
+        hai_ten = f"'{', '.join(kho_t.values())}' và '{', '.join(kho_s.values())}'"
+        if not set(kho_t) & set(kho_s):
+            ly_do.append(f"Hai bản khác kho: {hai_ten}.")
+        elif not (_dong_nao_cung_ghi_kho(truoc) and _dong_nao_cung_ghi_kho(sau)):
+            ly_do.append(f"Hai bản không cùng số kho: {hai_ten}, mà bảng không ghi dòng nào thuộc kho nào nên không tách được phần chung. Xuất lại hai bản cho cùng các kho.")
 
     if not truoc.period_start or not sau.period_start:
         ly_do.append("Thiếu ngày bắt đầu kỳ ở ít nhất một bản.")
@@ -244,6 +275,8 @@ def doi_chieu_hai_lan_xuat(truoc: ParseResult, sau: ParseResult) -> dict[str, An
     """
     So hai lần xuất cùng một kỳ. `truoc` là bản xuất SỚM hơn.
 
+    Bảng nhiều kho mà dòng nào cũng ghi kho thì so TỪNG kho có ở cả hai bản, không phụ thuộc thứ tự kho. Kho chỉ có ở một bản thì báo một phát hiện và không so.
+
     Trả về {"findings": [...], "warnings": [...], "summary": {...}} — findings
     cùng hình dạng với `audit_inventory` để dùng lại chỗ hiển thị.
     """
@@ -259,6 +292,10 @@ def doi_chieu_hai_lan_xuat(truoc: ParseResult, sau: ParseResult) -> dict[str, An
     }
     if canh_bao:
         return {"findings": [], "warnings": canh_bao, "summary": tom_tat}
+
+    kho_t, kho_s = _ten_kho(truoc), _ten_kho(sau)
+    if _dong_nao_cung_ghi_kho(truoc) and _dong_nao_cung_ghi_kho(sau) and (len(kho_t) > 1 or len(kho_s) > 1):
+        return _so_tung_kho(truoc, sau, kho_t, kho_s, tom_tat)
 
     ct, cs = _lap_chi_muc(truoc.lines), _lap_chi_muc(sau.lines)
     fs: list[dict[str, Any]] = []
@@ -447,18 +484,43 @@ def doi_chieu_hai_lan_xuat(truoc: ParseResult, sau: ParseResult) -> dict[str, An
             money_impact=abs(chenh),
         ))
 
-    fs = sap_xep(fs)
-
-    tom_tat.update({
-        "số_mã_so_được": len(chung),
-        "số_phát_hiện": len(fs),
+    return _tong_ket(fs, len(chung), tom_tat, any(
         # Nghi đổi mã thì số cũ vẫn nguyên, chỉ tên mã khác: chưa phải là số cũ đã đổi. Hai tên
         # khác hẳn thì chưa chắc là một mã, nên vẫn tính.
-        "có_sửa_hồi_tố": any(
-            f["kind"] in ("history_decreased", "opening_changed", "line_disappeared")
-            and ("có_thể_đổi_thành_mã" not in f["evidence"] or f["code"] in doi_ma_khac_ten)
-            for f in fs
-        ),
+        f["kind"] in ("history_decreased", "opening_changed", "line_disappeared")
+        and ("có_thể_đổi_thành_mã" not in f["evidence"] or f["code"] in doi_ma_khac_ten)
+        for f in fs
+    ))
+
+
+def _so_tung_kho(truoc: ParseResult, sau: ParseResult, kho_t: dict[str, str], kho_s: dict[str, str], tom_tat: dict[str, Any]) -> dict[str, Any]:
+    """So riêng từng kho chung rồi gộp phát hiện, mỗi phát hiện kèm tên kho."""
+    fs: list[dict[str, Any]] = []
+    so_ma, sua_hoi_to = 0, False
+    for khoa in (k for k in kho_t if k in kho_s):
+        kq = doi_chieu_hai_lan_xuat(*(
+            replace(ban, warehouse=kho_s[khoa], lines=[replace(d, warehouse="") for d in ban.lines if d.warehouse.strip().lower() == khoa])
+            for ban in (truoc, sau)))
+        so_ma += kq["summary"]["số_mã_so_được"]
+        sua_hoi_to = sua_hoi_to or kq["summary"]["có_sửa_hồi_tố"]
+        fs += [f | {"evidence": {"kho": kho_s[khoa], **f["evidence"]}} for f in kq["findings"]]
+    le = {"chỉ_có_ở_bản_trước": [t for k, t in kho_t.items() if k not in kho_s], "chỉ_có_ở_bản_sau": [t for k, t in kho_s.items() if k not in kho_t]}
+    if any(le.values()):
+        tom_tat["kho_không_so"] = le["chỉ_có_ở_bản_trước"] + le["chỉ_có_ở_bản_sau"]
+        fs.append(_finding(
+            "warehouse_not_compared", "trung bình", None, None, "Có kho chỉ nằm ở một trong hai bản",
+            {k: v for k, v in le.items() if v},
+            f"Chỉ so các kho có ở cả hai bản. Chưa so: {', '.join(tom_tat['kho_không_so'])}. Muốn soát kho này thì xuất lại hai bản cho cùng các kho.",
+        ))
+    return _tong_ket(fs, so_ma, tom_tat, sua_hoi_to)
+
+
+def _tong_ket(fs: list[dict[str, Any]], so_ma: int, tom_tat: dict[str, Any], sua_hoi_to: bool) -> dict[str, Any]:
+    fs = sap_xep(fs)
+    tom_tat.update({
+        "số_mã_so_được": so_ma,
+        "số_phát_hiện": len(fs),
+        "có_sửa_hồi_tố": sua_hoi_to,
         # `money_impact=None` nghĩa là CHƯA QUY RA TIỀN ĐƯỢC (xem `findings.py`), khác 0.
         # Cộng chúng như 0 thì "tổng tiền ảnh hưởng" — con số đầu bảng chủ doanh nghiệp
         # đọc — thấp hơn thực tế mà không nói. Chỉ cộng phần ĐÃ quy ra tiền, và đếm
