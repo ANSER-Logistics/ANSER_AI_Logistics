@@ -488,3 +488,22 @@ def test_ma_moi_phieu_sai_don_vi_dong_hon_phieu_dung():
     phieu = [(5, 5 * 24 * 40_000.0), (240, 240 * 40_500.0), (10, 10 * 24 * 41_000.0)]
     assert _phieu_sai_don_vi(d, 15 * 23, phieu)[0] == [0, 2]
     assert _phieu_sai_don_vi(d, 200, phieu) is None
+
+
+def test_hao_vat_rai_rac_khong_thanh_viec_nang():
+    """Hai mươi mã, mỗi mã hụt hai, cộng lại hơn 2% giá trị tồn: vẫn kể ra, nhưng không phải việc phải dò gấp. Một mã hụt hai mươi thì có."""
+    kho = [_d(f"M{i:02d}", f"Mặt hàng {chr(97 + i)}{chr(97 + i)}{chr(97 + i)}") for i in range(20)]
+    rai = [v for v in _lap(kho, {d.code: d.closing_qty - 2 for d in kho}).viec if v["loai"] == "lech_kho"]
+    assert [v["muc_do"] for v in rai] == ["trung bình"] and rai[0]["tien"] == 20 * 2 * 100_000
+    [don] = [v for v in _lap(kho, {d.code: d.closing_qty - (20 if d.code == "M00" else 0) for d in kho}).viec if v["loai"] == "lech_kho"]
+    assert don["muc_do"] == "cao"
+
+
+def test_dem_lech_mot_hai_bao_o_nhieu_thu_hang_khong_thanh_nhieu_lan_chiet():
+    """Một bao 50 kg hụt, hai bao 25 kg dư, ở ba thứ hàng khác nhau: hỏi nhiều nhất một đôi, phần kia nằm ở danh sách đếm lại."""
+    ten = {"A": "Phân đạm Sông Cầu", "B": "Phân kali Hồng Hà", "C": "Phân lân Núi Voi"}
+    kho = [_d(f"{k}{kg}", f"{t} bao {kg}kg", dvt="bao", gia=kg * 10_000) for k, t in ten.items() for kg in (50, 25)]
+    lech = {f"{k}{kg}": (-1 if kg == 50 else 2) for k in ten for kg in (50, 25)}
+    kq = _lap(kho, {d.code: d.closing_qty + lech[d.code] for d in kho})
+    assert sum(1 for v in kq.viec if v["cap_ma"]) == 1
+    assert {m for v in kq.viec for m in v["ma"]} >= set(lech)

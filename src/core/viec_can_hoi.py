@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 from src.core.bieu_mau import _luong, _tien
 from src.core.cap_ma_hang import (
+    HAO_HUT,
     LECH_RO,
     THUONG_TOI_THIEU,
     CapMa,
@@ -62,6 +63,7 @@ _GIA_LIT_XA = 8.0           # rẻ hay đắt hơn mức giữa của cả bản
 _GOI_NHO = 0.5                   # chai phụ gia 180 ml đắt gấp mười dầu phuy tính theo lít là chuyện thường
 _GIA_LIT_TOI_THIEU_MA = 5
 _LECH_KHO_LON = 0.02        # tiền lệch kho từ 2% giá trị tồn thì là việc nặng; giả định hao hụt nửa năm của cửa hàng bán lẻ có thể tới 1%, chưa đo trên sổ thật
+_MOT_MA_LON = 0.05         # một mã đắt chỉ hụt một, hai cái thì dễ là đếm sót: phải từ 5% giá trị tồn mới gọi là việc nặng; giả định, chưa đo trên sổ thật
 _BAO_BI_DE_NHAM = 0.5       # mời đếm một cặp mã khi hai bao bì cùng cỡ hoặc gần cỡ; can 18 lít với phuy 200 lít thì không ai bốc nhầm
 _DEM_LECH_VAT = 2.0          # thừa tới hai đơn vị thì nhờ đếm lại trước, kể cả mã tồn ít
 _TOI_DA_NHO_DEM = 15         # nhắn người kho: kể tên tới chừng này mã, phần còn lại nằm trong bảng đối chiếu
@@ -435,6 +437,16 @@ def _viec_thieu_chua_doi(a: InventoryLine, ung_vien: list[CapMa], dong: dict[str
                  nguyen_nhan=[f"Phiếu ghi nhầm giữa {_goi(a)} và {' hoặc '.join(_goi(d) for d in kia)}", "Hàng đã giao mà chưa lập phiếu xuất", "Đếm sót, hàng để chỗ khác", "Mất hoặc hỏng hàng"])
 
 
+def _lech_lon(nhom: list[tuple[InventoryLine, float]], gia_tri_ton: float) -> bool:
+    """
+    Lệch đáng xem ngay hay không: cộng tiền của các mã lệch quá mức hao hụt, hoặc một mã đắt tự nó đã lớn hẳn.
+
+    Vài chục mã mỗi mã hụt một, hai cái thì cộng lại cũng ra tiền, nhưng đó là hao vặt của cả kho, không phải một chuyện phải dò gấp. Số tiền vẫn ghi trong việc.
+    """
+    tien = [(abs(x), t) for d, x in nhom if (t := _tien_hang([(d, x)])) is not None]
+    return gia_tri_ton > 0 and (sum(t for x, t in tien if x > HAO_HUT + _QTY_TOL) >= _LECH_KHO_LON * gia_tri_ton or any(t >= _MOT_MA_LON * gia_tri_ton for _, t in tien))
+
+
 def _viec_lech_kho(con: dict[str, float], lech: dict[str, float], lk: LechKho, dong: dict[str, InventoryLine], gia_tri_ton: float) -> list[dict[str, Any]]:
     """
     Phần lệch không ghép được với mã nào: hàng thiếu, hàng thừa, và hàng thừa một hai đơn vị (đếm lại đã, chưa hỏi kế toán). Không bỏ im phần nào.
@@ -460,7 +472,7 @@ def _viec_lech_kho(con: dict[str, float], lech: dict[str, float], lk: LechKho, d
         ten = [d.name or d.code for d, _ in nhom] + [m for m, _ in ngoai_so]
         dem = [_dem_cu(d, lech[d.code]) for d, _ in nhom]
         tien = _tien_hang(nhom)
-        lon = tien is not None and gia_tri_ton > 0 and tien >= _LECH_KHO_LON * gia_tri_ton
+        lon = _lech_lon(nhom, gia_tri_ton)
         chung: dict[str, Any] = {"so_lieu": ke, "ma": [d.code for d, _ in nhom] + [m for m, _ in ngoai_so], "tien": tien, "tien_la": "giá vốn của số hàng lệch", "chac_chan": NGHI}
         if loai == "thieu":
             cat_le = any(bo_dau(d.unit).strip(" .") in _DVT_CAT_LE for d, _ in nhom)
