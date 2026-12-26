@@ -275,6 +275,8 @@ def _doc_dau_bang(dong: list[Dong], i: int) -> tuple[list[tuple[str, OChu]], int
     cot = list(dong[i].o)
     k = i + 1
     while k < len(dong) and k < i + 4 and not re.match(r"\s*\d{1,4}(\s|$)", dong[k].chu) and _la_dong_tieu_de(dong[k]):
+        if _la_dong_danh_so(dong[k].o):     # "(1) (2) …" không phải tiêu đề: gộp vào thì sinh cột lạ, bóp vùng cột số, mất dòng hàng
+            break
         for c in dong[k].o:
             j = max(range(len(cot)), key=lambda n: _chong(cot[n], c))
             if _chong(cot[j], c) > 0:
@@ -490,9 +492,18 @@ def _ghep_ten(hang: list[dict[str, Any]], muc: list[tuple[Optional[int], Dong]])
         hh["ten"] = "" if i in mo_ho else " ".join([*them_tren.get(i, []), hh["ten"], *them_duoi.get(i, [])]).strip()
 
 
+_NGOAC = re.compile(r"\(\s*(\d{1,2}|[a-h])\s*\)")
+_CONG_THUC = re.compile(r"=\s*\(?\d{1,2}\)?(?:\s?[x×*+\-]\s?\(?\d{1,2}\)?)*")
+_SO_COT = re.compile(r"\(\d{1,2}\)|\([a-h]\)|\d{1,2}|[a-h]")
+
+
 def _la_dong_danh_so(o: list[OChu]) -> bool:
-    """Dòng đánh số cột "1 2 3 4 5 6=4x5"."""
-    return all(re.fullmatch(r"\d{1,2}|\d{1,2}\s*=\s*[\dx×*+.() ]+", c.chu) for c in o)
+    """Dòng đánh số cột: "1 2 3 4 5 6=4x5", "(1) (2) … (6)=(4)x(5)", "A B C 1 2 3=1x2"."""
+    if all(re.fullmatch(r"\d{1,2}|\d{1,2}\s*=\s*[\dx×*+.() ]+", c.chu) for c in o):
+        return True
+    chu = _CONG_THUC.sub(" ", " ".join(c.bd for c in o))
+    muc = _NGOAC.sub(r" (\1) ", chu).split()
+    return len(muc) >= 3 and all(_SO_COT.fullmatch(m) for m in muc)
 
 
 def _doc_bang(trang: list[list[Dong]], doc_so: _DocSoPdf, hong: list[dict[str, str]]) -> tuple[list[Dong], list[dict[str, Any]], list[Dong]]:

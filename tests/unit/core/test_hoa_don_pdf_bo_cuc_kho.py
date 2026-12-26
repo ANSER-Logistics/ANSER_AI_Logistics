@@ -211,3 +211,27 @@ def test_dung_giai_nen_ngay_khi_vuot_tran(monkeypatch):
     assert pdf._co_noi_dung({"/Contents": ArrayObject(cac)}, 1000) == 1200
     assert [c.da_doc for c in cac] == [True, True] + [False] * 14
 
+
+# Đo 25/12 trên bộ PDF hư cấu (#375): dòng đánh số dạng "(n)" bị gộp vào tiêu đề, ô không chạm chữ tiêu đề thành cột "?",
+# vùng cột số bị bóp lại và dòng hàng có ô lệch phải bị bỏ.
+TIEU_DE_RONG = "STT   Tên hàng hóa            ĐVT      Số lượng            Đơn giá              Thành tiền            Thuế suất"
+DONG_THANG = "1     Dầu mẫu             can           10           1.000.000            10.000.000             8%"
+DONG_LECH = "2     Dầu mẫu             can".ljust(42) + "10".ljust(32) + "1.000.000".ljust(18) + "10.000.000    8%"
+
+
+@pytest.mark.parametrize("danh_so", [
+    "(1)           (2)                  (3)               (4)                  (5)               (6)=(4)x(5)          (7)",
+    "(A)           (B)                  (C)               (1)                  (2)               (3)=(1)x(2)          (4)",
+    "( 1 )   (2) (3)               (4)                  (5)               (6) = (4) x (5)          (7)",
+])
+def test_dong_danh_so_trong_ngoac_khong_tao_cot_la(monkeypatch, danh_so: str):
+    kq = chay(monkeypatch, [*dau_to(), TIEU_DE_RONG, danh_so, DONG_THANG, DONG_LECH, *chan("20.000.000", "1.600.000", "21.600.000")])
+    assert [(d["so_luong"], d["don_gia"], d["thanh_tien"]) for d in kq["hoa_don"]["dong"]] == [(10, 1_000_000, 10_000_000)] * 2
+    assert not loai(kq)
+
+
+def test_dong_danh_so_chu_cai_kieu_cu_khong_bi_bao_dong_la(monkeypatch):
+    so = dong("A", "B", "C", "1", "2", "3=1x2", "4")
+    kq = chay(monkeypatch, [*dau_to(), TIEU_DE, so, hang(1, "Dầu mẫu A", "2", "1.000.000", "2.000.000"), *chan("2.000.000", "160.000", "2.160.000")])
+    assert len(kq["hoa_don"]["dong"]) == 1 and not loai(kq)
+
