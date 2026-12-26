@@ -55,6 +55,7 @@ from src.core import receivables as rcv
 from src.core import reporting as rp
 from src.core import theo_doi_van_ban as tdvb
 from src.core import vat_catalog as vc
+from src.core.bao_cao_con import dem_cua, loi_cua, tra_ve
 from src.core.mcp_server import MCPServer
 from src.core.pricing import (
     PricingRule,
@@ -1247,15 +1248,8 @@ class HealthReportRequest(_ToolIn):
     report_date: Optional[date] = None
 
 
-@router.post("/health-report")
-async def tool_health_report(req: HealthReportRequest, x_api_token: Optional[str] = Header(None)):
-    """
-    Gộp các phép soát (kho, hai bản xuất, công nợ, thuế suất) thành một báo cáo HTML và .docx (base64).
-
-    Ngoài manifest: người dùng bấm lập báo cáo từ dữ liệu đã nạp, mô hình không có việc gì ở đây.
-    """
-    require_api_token(x_api_token)
-
+def tham_so_bao_cao(req: HealthReportRequest) -> dict[str, Any]:
+    """Thân request -> tham số của `lap_bao_cao`. Đường trả ngay và đường chạy nền dùng chung."""
     def _kho(side: Optional[PeriodSideIn]) -> Optional[inv_import.ParseResult]:
         if side is None:
             return None
@@ -1266,32 +1260,36 @@ async def tool_health_report(req: HealthReportRequest, x_api_token: Optional[str
 
     # Không ai gửi cờ thuế thì "chưa gắn cờ" cả danh mục là buộc tội oan: không đối chiếu và nói ra.
     thieu_co = bool(req.products) and all("vat_flag" not in p.model_fields_set for p in req.products)
-    try:
-        kq = await chay_ngoai_loop(
-            bcks.lap_bao_cao,
-            ngay=req.report_date or hom_nay_vn(),
-            ten_cong_ty=req.company_name,
-            ton_kho=_kho(req.inventory),
-            ton_kho_truoc=_kho(req.previous_inventory),
-            kiem_ke=kk.tu_cac_dong([(x.code, x.name, x.unit, x.quantity) for x in req.stock_count], req.stock_count_date) if req.stock_count else None,
-            khach_hang=[pi.Partner(**p.model_dump(exclude={"role"}), role=pi.KHACH_HANG) for p in req.customers],
-            nha_cung_cap=[pi.Partner(**p.model_dump(exclude={"role"}), role=pi.NHA_CUNG_CAP) for p in req.suppliers],
-            hang_hoa=[] if thieu_co else [vc.SanPham(**p.model_dump()) for p in req.products],
-            chua_kiem_them=["Thuế suất: danh mục gửi lên không có cờ giảm thuế GTGT nên không đối chiếu."] if thieu_co else None,
-            hoa_don_no=[pi.KhoanNo(**x.model_dump()) for x in req.invoices],
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-    except OverflowError:      # tổng hai số hữu hạn vẫn có thể thành vô cực
-        raise HTTPException(status_code=422, detail="có số tiền quá lớn để cộng")
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
-    metrics.dem_phat_hien(sum(kq["tom_tat"]["so_phat_hien"].values()), bool(kq["chua_kiem"]))
     return {
-        **{k: v for k, v in kq.items() if k not in ("noi_dung", "phieu_dem")},
-        "docx_base64": base64.b64encode(kq["noi_dung"]).decode("ascii"),
-        "phieu_dem_base64": base64.b64encode(kq["phieu_dem"]).decode("ascii") if kq["phieu_dem"] else None,
+        "ngay": req.report_date or hom_nay_vn(),
+        "ten_cong_ty": req.company_name,
+        "ton_kho": _kho(req.inventory),
+        "ton_kho_truoc": _kho(req.previous_inventory),
+        "kiem_ke": kk.tu_cac_dong([(x.code, x.name, x.unit, x.quantity) for x in req.stock_count], req.stock_count_date) if req.stock_count else None,
+        "khach_hang": [pi.Partner(**p.model_dump(exclude={"role"}), role=pi.KHACH_HANG) for p in req.customers],
+        "nha_cung_cap": [pi.Partner(**p.model_dump(exclude={"role"}), role=pi.NHA_CUNG_CAP) for p in req.suppliers],
+        "hang_hoa": [] if thieu_co else [vc.SanPham(**p.model_dump()) for p in req.products],
+        "chua_kiem_them": ["Thuế suất: danh mục gửi lên không có cờ giảm thuế GTGT nên không đối chiếu."] if thieu_co else None,
+        "hoa_don_no": [pi.KhoanNo(**x.model_dump()) for x in req.invoices],
     }
+
+
+@router.post("/health-report")
+async def tool_health_report(req: HealthReportRequest, x_api_token: Optional[str] = Header(None)):
+    """
+    Gộp các phép soát (kho, hai bản xuất, công nợ, thuế suất) thành một báo cáo HTML và .docx (base64). Kho lớn có số đếm thì chạy quá thời hạn
+    của bên gọi: dùng `POST /api/v1/health-report/jobs` (`bao_cao_nen.py`).
+
+    Ngoài manifest: người dùng bấm lập báo cáo từ dữ liệu đã nạp, mô hình không có việc gì ở đây.
+    """
+    require_api_token(x_api_token)
+    try:
+        kq = await chay_ngoai_loop(bcks.lap_bao_cao, **tham_so_bao_cao(req))
+    except (ValueError, OverflowError, RuntimeError) as exc:
+        ma, chu = loi_cua(exc)
+        raise HTTPException(status_code=ma, detail=chu)
+    metrics.dem_phat_hien(*dem_cua(kq))
+    return tra_ve(kq)
 
 
 # ===========================================================================

@@ -138,6 +138,8 @@ DUOC_PHEP: dict[tuple[str, str], str] = {
         "model điền sai tham số sẽ nổ trên luồng bình thường",
     ("src/core/serving.py", "health"):
         "trả `reason` ra /health — chính /health là nơi kết quả được nhìn thấy",
+    ("src/core/bao_cao_con.py", "chay"):
+        "tiến trình con không có nhật ký riêng: gửi loại và vị trí lỗi về tiến trình cha, `bao_cao_nen.py` ghi",
 }
 
 
