@@ -854,23 +854,23 @@ async def tool_product_import(
 
 
 # ===========================================================================
-# 12) Hoá đơn điện tử (XML) → kiểm số học, bản nháp phiếu nhập kho. Không ghi gì.
+# 12) Hoá đơn điện tử (XML hoặc PDF có chữ) → kiểm số học, bản nháp phiếu nhập kho. Không ghi gì.
 # ===========================================================================
 @router.post("/einvoice-import")
 async def tool_einvoice_import(
     request: Request,
-    file: UploadFile = File(..., description="Tệp XML gốc của MỘT hoá đơn điện tử"),
+    file: UploadFile = File(..., description="Tệp XML gốc (ưu tiên) hoặc PDF có sẵn chữ của MỘT hoá đơn điện tử"),
     company_tax_id: str = Form("", max_length=20),
     x_api_token: Optional[str] = Header(None),
 ):
-    """Đọc một hoá đơn XML: tính lại tiền, xác định mua/bán, dựng bản nháp chờ người duyệt."""
+    """Đọc một hoá đơn XML hoặc PDF có chữ (nhận theo nội dung): tính lại tiền, xác định mua/bán, dựng bản nháp chờ người duyệt."""
     require_api_token(x_api_token)
     data = await _doc_file(request, file)
     try:
         ket_qua = await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    # Chữ trong XML do người bán soạn (#185). Chỉ GẮN CỜ như `/ocr` (có cờ mới thêm khoá), không viết lại dữ liệu: bản nháp
+    # Chữ trong tệp do người bán soạn (#185). Chỉ GẮN CỜ như `/ocr` (có cờ mới thêm khoá), không viết lại dữ liệu: bản nháp
     # luôn chờ duyệt, còn cắt chuỗi hay gộp khoảng trắng sẽ làm lệch thứ Body đối chiếu.
     _, co = lam_sach_cay(ket_qua)
     if co:
