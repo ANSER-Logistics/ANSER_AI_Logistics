@@ -34,7 +34,9 @@ from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
-from starlette.datastructures import UploadFile as TepGui          # lớp cha của UploadFile bên FastAPI; `request.form()` trả lớp này
+from starlette.datastructures import (
+    UploadFile as TepGui,  # lớp cha của UploadFile bên FastAPI; `request.form()` trả lớp này
+)
 
 from src.api import dependencies as _deps
 from src.api.chay_ngoai_loop import chay_ngoai_loop
