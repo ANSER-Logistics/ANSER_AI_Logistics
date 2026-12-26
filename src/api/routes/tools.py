@@ -34,6 +34,7 @@ from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from starlette.datastructures import UploadFile as TepGui          # lớp cha của UploadFile bên FastAPI; `request.form()` trả lớp này
 
 from src.api import dependencies as _deps
 from src.api.chay_ngoai_loop import chay_ngoai_loop
@@ -70,7 +71,7 @@ logger = logging.getLogger("projecta.api.tools")
 router = APIRouter(prefix="/tools")
 
 
-async def _doc_file(request: Request, file: UploadFile) -> bytes:
+async def _doc_file(request: Request, file: TepGui) -> bytes:
     """
     Đọc file tải lên vào bộ nhớ, chặn hai lần theo kích thước.
 

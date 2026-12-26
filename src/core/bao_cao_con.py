@@ -15,13 +15,14 @@ import base64
 import json
 import pickle
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from src.core.bao_cao_kham_so import lap_bao_cao
 from src.core.kham_so_tu_tep import lap_bao_cao_tu_tep
 from src.core.utils import loai_loi
 
-VIEC = {"du_lieu": lap_bao_cao, "tep": lap_bao_cao_tu_tep}
+VIEC: dict[str, Callable[..., dict[str, Any]]] = {"du_lieu": lap_bao_cao, "tep": lap_bao_cao_tu_tep}
 
 
 def tra_ve(kq: dict[str, Any]) -> dict[str, Any]:
