@@ -68,8 +68,8 @@ _TEN_TIEN = re.compile(r"(?:tong )?(?:gia tri|gt|tri gia|thanh tien|tien)\b")
 # Kỳ của bảng, đọc trên chữ đã bỏ dấu, các dòng cách nhau bằng ";". "Đến", "tới" hay gạch nối giữa hai mốc mới là một khoảng.
 _DEN = r"\s*;?\s*(?:den|toi|-|–|—)\s*(?:het\s*)?(?:ngay)?\s*:?\s*"
 # "Thông tư số 99/2025/TT-BTC" in sẵn trên mẫu sổ không phải tháng 99 năm 2025.
-_SO_VAN_BAN_RE = re.compile(r"\b\d{1,4}/20\d{2}/[a-z][\w\-]*|\b(?:thong tu|tt|nghi dinh|nd|quyet dinh|qd)\s*(?:so)?\s*:?\s*\d{1,4}/20\d{2}(?!\d)")
-_NGAY_ISO_RE = re.compile(r"(?<!\d)(20\d{2})-(\d{2})-(\d{2})(?: 00:00:00)?(?!\d)")
+_SO_VAN_BAN_RE = re.compile(r"\b\d{1,4}/20\d{2}/[a-z][\w\-]*|\b(?:thong tu|tt|nghi dinh|nd|quyet dinh|qd)\s*(?:so)?\s*:?\s*\d{1,4}/20\d{2}(?!\d)|\bso\s*:\s*\d{1,4}/20\d{2}(?!\d)")
+_NGAY_ISO_RE = re.compile(r"(?<!\d)(20\d{2})-(\d{2})-(\d{2})(?: 00:00:00)?(?!\d|-20\d{2}(?!-\d))")   # "02-01-2026-01-11-2026" là hai ngày viết liền
 _NGAY_CHAM_RE = re.compile(r"(?<![\d.\-/])(\d{1,2})([.\-])(\d{1,2})\2(20\d{2})(?!\d)")
 _QUY_LA_MA_RE = re.compile(r"\bquy (iv|i{1,3})\b")
 _NGAY_CHU_RE = re.compile(r"(?<!vat )(?<!dau )(\b(?:ngay|tu|den|toi|het)\s*:?\s*)(\d{1,2})\s*thang\s*(\d{1,2})(?!\d)(?:\s*(?:/|-|,|nam)?\s*(20\d{2})(?!\d))?")
