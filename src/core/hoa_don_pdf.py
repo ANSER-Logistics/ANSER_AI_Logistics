@@ -238,7 +238,7 @@ _CO_NHOM_NGHIN = re.compile(r"\d{1,3}(\.\d{3})+")
 _DONG_TONG = re.compile(
     r"\s*(cong( tien| thanh| khong| chiu|\s*[:(]|\s*$)|tong\b|tien thue|thue suat|thue gtgt|thue vat|chiet khau|tien chiet khau|so tien|ty gia|"
     r"da thanh toan|con (lai|phai)|lam tron|loai thue|bang tong hop|tien hang|gia tri|hang hoa[^:]*chiu thue|tien (le )?phi|(le )?phi\b[^:]*:|"
-    r"total|vat|grand total|sub ?total|discount|amount|\d{1,2}([.,]\d+)? ?%|kct|kkknt|khong chiu thue|khong ke khai)")
+    r"total|vat(?![a-z])(?! (tu|lieu|dung|pham)\b)|grand total|sub ?total|discount|amount|\d{1,2}([.,]\d+)? ?%|kct|kkknt|khong chiu thue|khong ke khai)")
 
 
 def _cot_cua(chu_bd: str) -> str:
@@ -386,23 +386,25 @@ class _Bang:
         })
 
     def la_dong_hang_sot(self, d: Dong) -> bool:
-        """Một dòng nằm SAU chỗ hết bảng mà trông vẫn là dòng hàng: có ô số nằm đúng dưới cột của bảng và không phải dòng tổng."""
+        """Một dòng nằm SAU chỗ hết bảng mà trông vẫn là dòng hàng: có ô số nằm giữa hai cột kế của một cột số và không phải dòng tổng.
+
+        Không đòi ô chạm chữ tiêu đề: tiêu đề canh giữa còn số canh phải thì hai bên lệch hẳn nhau.
+        """
         if _DONG_TONG.match(d.bd):
             return False
-        duoi_cot: dict[str, str] = {}
+        so_o = 0
         for c in d.o:
             if not _la_gia_tri(c):
                 continue
-            for j in self.cot_so:
-                truoc = self._giua(j - 1) if j else -1.0
-                sau = self._giua(j + 1) if j + 1 < len(self.cot) else 1e9
-                if truoc < c.giua < sau and _chong(c, self.cot[j][1]) >= 0:
-                    duoi_cot[self.ten[j]] = c.chu
-                    break
-        if any(_CO_NHOM_NGHIN.search(duoi_cot.get(k, "")) for k in ("don_gia", "thanh_tien")):
-            return True
+            vung = {self.ten[j] for j in self.cot_so
+                    if (self._giua(j - 1) if j else -1.0) < c.giua < (self._giua(j + 1) if j + 1 < len(self.cot) else 1e9)}
+            if not vung:
+                continue
+            so_o += 1
+            if vung & {"don_gia", "thanh_tien"} and _CO_NHOM_NGHIN.search(c.chu):
+                return True
         # hàng tặng 0 đồng: không có tiền, nhưng có số thứ tự và ít nhất hai ô số
-        return bool(re.match(r"\s*\d{1,4}\s", d.chu)) and len(duoi_cot) >= 2
+        return bool(re.match(r"\s*\d{1,4}\s", d.chu)) and so_o >= 2
 
     def la_dong_ten(self, o: list[OChu]) -> bool:
         """Dòng chỉ có chữ, nằm trọn trong vùng cột tên: phần tên hàng xuống dòng."""

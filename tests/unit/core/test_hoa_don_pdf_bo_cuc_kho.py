@@ -235,3 +235,33 @@ def test_dong_danh_so_chu_cai_kieu_cu_khong_bi_bao_dong_la(monkeypatch):
     kq = chay(monkeypatch, [*dau_to(), TIEU_DE, so, hang(1, "Dầu mẫu A", "2", "1.000.000", "2.000.000"), *chan("2.000.000", "160.000", "2.160.000")])
     assert len(kq["hoa_don"]["dong"]) == 1 and not loai(kq)
 
+
+# Review 27/12: tiêu đề canh giữa, số canh phải nên ô số KHÔNG chạm chữ tiêu đề; dòng sau "Chiết khấu thương mại" mất mà không báo.
+TD_GIUA = "STT  Tên hàng hóa          ĐVT      Số lượng        Đơn giá             Thành tiền"
+CANH_PHAI = (0, 5, 27, 46, 66, 90)   # mép trái từng ô: ba ô số bắt đầu sau khi chữ tiêu đề của cột đó đã hết
+
+
+def _phai(*o: str) -> str:
+    return dong(*o, cot=CANH_PHAI)
+
+
+@pytest.mark.parametrize("sot", [
+    _phai("2", "Dầu mẫu B", "can", "20", "305.000", "6.100.000"),
+    _phai("2", "Phễu tặng", "cái", "2", "0", "0"),
+    _phai("", "Vật tư phụ", "bộ", "2", "305.000", "610.000"),
+    _phai("", "Vật liệu lọc", "bộ", "2", "305.000", "610.000"),
+])
+def test_dong_hang_sau_chiet_khau_so_canh_phai_van_bi_bao(monkeypatch, sot: str):
+    dau_bang = [TD_GIUA, _phai("1", "Dầu mẫu A", "phuy", "5", "4.300.000", "21.500.000")]
+    kq = chay(monkeypatch, [*dau_to(), *dau_bang, "Chiết khấu thương mại: 500.000", sot, *chan("27.100.000", "2.710.000", "29.810.000")])
+    assert any(h["thẻ"] == "PDF: dòng nằm sau phần tổng" for h in kq["hoa_don"]["so_khong_doc_duoc"])
+    assert loai(kq)
+
+
+def test_dong_tong_va_vat_so_canh_phai_khong_bi_bao_thua(monkeypatch):
+    dau_bang = [TD_GIUA, _phai("1", "Dầu mẫu A", "phuy", "5", "4.300.000", "21.500.000")]
+    tong = [_phai("", "Cộng tiền hàng:", "", "", "", "21.500.000"), _phai("", "VAT (8%):", "", "", "", "1.720.000"),
+            _phai("", "VAT amount:", "", "", "", "1.720.000"), _phai("", "Tổng tiền thanh toán:", "", "", "", "23.220.000")]
+    kq = chay(monkeypatch, [*dau_to(), *dau_bang, *tong])
+    assert kq["hoa_don"]["so_khong_doc_duoc"] == []
+
