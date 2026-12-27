@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from statistics import median, median_high, median_low
 from typing import Any, Callable, Iterable, Mapping, Optional
 
@@ -56,6 +56,7 @@ _VIEC_KHO = frozenset({"nham_ma", "ton_am", "lech_kho", "doi_bao_bi", "chuyen_kh
 KHO_TRUOC = "người giữ kho trước, rồi kế toán"      # hàng giao nhầm thì phiếu đúng: hỏi kế toán trước là quy lỗi oan
 TOI_DA_MA_DEM = 10
 TOI_DA_THUA_CHUA_DOI = TOI_DA_GIA_LIT = 3
+TOI_DA_MA_GHEP = 500          # kho lệch nhiều mã hơn thế thì đôi nào cũng có thể bù nhau; ghép hết còn mất nhiều phút
 _QTY_TOL = 0.01
 _LECH_GIA_CHO_PHEP = 1.2    # giá nhập trôi vài phần trăm nên hệ số suy từ giá không tròn; hệ số suy từ số đếm mới tròn
 _GIA_LIT_GAP = 3.0          # cùng thứ hàng mà giá một lít giữa hai bao bì chênh từ ba lần: bao bì nhỏ đắt hơn thật, nhưng không tới mức đó
@@ -787,6 +788,15 @@ def _he_qua_don_gia(viec: list[dict[str, Any]], findings: list[dict[str, Any]], 
                 else "" if d.code in lech else " Nếu sai số lượng hoặc đơn vị tính thì tổng tiền nhập có thể vẫn đúng: đếm lại mã này là biết."))
 
 
+def _ngoai_tran(lech: Mapping[str, float], dong: Mapping[str, InventoryLine], chon: Iterable[str]) -> set[str]:
+    """Các mã lệch bị để ra ngoài khi kho lệch quá `TOI_DA_MA_GHEP` mã: giữ mã khách hỏi, rồi tới mã lệch nhiều tiền, nhiều số lượng."""
+    lech_that = [m for m, d in lech.items() if abs(d) > _QTY_TOL]
+    if len(lech_that) <= TOI_DA_MA_GHEP:
+        return set()
+    hoi = set(chon)
+    return set(sorted(lech_that, key=lambda m: (m not in hoi, -abs(lech[m]) * (gia_von(dong[m]) or 0.0), -abs(lech[m]), m))[TOI_DA_MA_GHEP:])
+
+
 def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke: Optional[KiemKe] = None, cuoi_ky: Optional[dt.date] = None,
              ma_chon: Iterable[str] = (), kho_khac: Optional[KhoKhac] = None, so_ma_dem: int = TOI_DA_MA_DEM,
              dem_ky_truoc: Iterable[str] = (), phieu_nhap: Optional[Mapping[str, list[tuple[float, float]]]] = None,
@@ -820,7 +830,13 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
                 ra.viec.append(chuyen)
                 da_co |= set(bu)
                 con = {m: d for m, d in con.items() if m not in bu}
-        cap = cap_tu_so_dem(lines, {m: d for m, d in lech.items() if m not in da_co}, dm, chon)
+        de_ghep = {m: d for m, d in lech.items() if m not in da_co}
+        bo_ghep = _ngoai_tran(de_ghep, dong, chon)
+        cap = cap_tu_so_dem(lines, {m: d for m, d in de_ghep.items() if m not in bo_ghep}, dm, chon)
+        if bo_ghep:         # mã bị để ra ngoài cũng có thể lệch đúng số đó, nên không cặp nào được nói chắc
+            cap = [replace(c, khop=False) for c in cap]
+            ra.lech.ghi_chu.append(f"Còn {_tien(len(bo_ghep) + TOI_DA_MA_GHEP)} mã lệch chưa rõ vì sao, quá nhiều để ghép hết: máy chỉ tìm cặp nhầm trong {TOI_DA_MA_GHEP} mã lệch nhiều tiền nhất, "
+                                   f"{_tien(len(bo_ghep))} mã còn lại chỉ tính vào phần lệch chung. Nên xem lại ngày đếm và cách đếm trước khi đi tìm từng cặp.")
         trong_cap = {m for c in cap for m in (c.so_ghi_thua, c.so_ghi_thieu)}
         for nhom in _gom_ho(_gom_cap(cap), dm):
             trong = {m for c in nhom for m in (c.so_ghi_thua, c.so_ghi_thieu)}
@@ -847,9 +863,9 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
                     elif len(set(v["ma"])) > 2:            # cả họ đã kể đủ từng mã và số còn lệch chung
                         con.pop(m, None)
     else:
-        con = {}
+        con, bo_ghep = {}, set()
 
-    chua_doi = {m for m in con if m in lech and (m in chon or not lech_vat(dong[m], lech[m]))}        # lệch thật mà chưa mã đã đếm nào giải thích được
+    chua_doi = {m for m in con if m in lech and m not in bo_ghep and (m in chon or not lech_vat(dong[m], lech[m]))}        # lệch thật mà chưa mã đã đếm nào giải thích được
     # Phần lệch đã có lời giải ở việc khác thì không đem giải thích thêm cho một mã âm: chỉ còn phần chưa ghép.
     ung_vien = cap_tu_ton_am(lines, {m: con.get(m, 0.0) if m in da_co else d for m, d in lech.items()}, dm)
     for d in lines:
@@ -865,7 +881,7 @@ def lap_viec(lines: list[InventoryLine], findings: list[dict[str, Any]], kiem_ke
     if ra.lech is not None:
         # Lệch cỡ mà nhiều mã khác cũng lệch thì là hao hụt, đếm sót: để ở danh sách đếm lại, không kéo thêm một mã nữa vào câu hỏi. Mã khách tự chọn thì luôn hỏi.
         da_dem = DaDem(dm, lech)
-        thuong = {m: da_dem.so_ma_lech_co_do(m, abs(d)) for m, d in con.items() if m in dm.dong}
+        thuong = {m: da_dem.so_ma_lech_co_do(m, abs(d)) for m, d in con.items() if m in dm.dong and m not in bo_ghep}
         dang_hoi = {m: con[m] for m, t in thuong.items() if m not in da_co and (m in chon or t < THUONG_TOI_THIEU)}
         thua_ra = cap_mot_ben(dm, {m: d for m, d in dang_hoi.items() if d > _QTY_TOL}, lech)
         thieu_ra = cap_mot_ben_thieu(dm, {m: -d for m, d in dang_hoi.items() if d < -_QTY_TOL}, lech)
@@ -973,6 +989,9 @@ def _chon_ma_dem(lines: list[InventoryLine], dm: DanhMuc, viec: list[dict[str, A
     """
     chon: dict[str, str] = {}
     cu = frozenset(ky_truoc)
+    con_dem = min(toi_da, sum(1 for m in dm.dong if m not in da_dem))
+    if con_dem <= 0:         # đếm đủ cả kho rồi: đừng đi tìm mã bên kia cho từng mã lệch
+        return []
 
     def them(ma: str, vi_sao: str) -> None:
         if ma in dm.dong and ma not in da_dem and ma not in chon and len(chon) < toi_da:
@@ -984,6 +1003,8 @@ def _chon_ma_dem(lines: list[InventoryLine], dm: DanhMuc, viec: list[dict[str, A
     for m, x in chua_doi.items():           # đã đếm, lệch bao nhiêu đã rõ, còn thiếu mã bên kia
         for k in anh_em_theo_lech(dm, m, x, so_anh_em + 1):
             them(k, f"có thể lẫn với {dm.dong[m].name or m}, mã đang {'thừa' if x > 0 else 'thiếu'} {_luong(abs(x))}")
+        if len(chon) >= con_dem:
+            break
     for m in ma_chon:
         them(m, "anh/chị chọn")
     for m in ma_chon:

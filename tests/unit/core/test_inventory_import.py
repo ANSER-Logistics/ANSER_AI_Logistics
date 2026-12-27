@@ -360,3 +360,110 @@ def test_tong_cong_nam_o_cot_ten_van_duoc_doi_chieu():
 def test_bang_khong_co_cot_ma_thi_noi_cach_sua():
     r = parse_inventory_table([_KY, ["Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn cuối"], ["Ống", 10, 5, 3, 12]])
     assert not r.ok and any("thêm một cột 'Mã'" in w for w in r.warnings)
+
+
+# ── Đọc nhầm mà vẫn báo ok (duyệt lại PR 405 ngày 27/12) ─────────────────────
+
+_COT4 = ["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn cuối"]
+
+
+@pytest.mark.parametrize("dong_ky, ky", [
+    ("Từ tháng 01/2026 đến tháng 06/2026", ("2026-01-01", "2026-06-30")),
+    ("Từ tháng 1 đến tháng 6 năm 2026", ("2026-01-01", "2026-06-30")),
+    ("Tháng 11/2025 - 02/2026", ("2025-11-01", "2026-02-28")),
+    ("Từ quý 1 đến quý 2/2026", ("2026-01-01", "2026-06-30")),
+    ("Quý 1 và quý 2/2026", (None, None)),
+    ("Tháng 4, 5 và tháng 6/2026", (None, None)),
+    ("Tháng 1-6/2026", (None, None)),
+    ("6 tháng đầu năm 2026", (None, None)),
+    ("Từ tháng 6/2026 đến tháng 1/2026", (None, None)),
+    ("Tháng 13/2026", (None, None)),
+    ("Tháng 6/2026. Ngày in 01/07/2026, ngày lập 02/07/2026", ("2026-06-01", "2026-06-30")),
+    ("Từ ngày: 01/01/2026 Đến ngày: 30/06/2026", ("2026-01-01", "2026-06-30")),
+])
+def test_ky_nhieu_thang_khong_bi_doc_thanh_mot_thang(dong_ky, ky):
+    r = parse_inventory_table([[dong_ky], _COT4, ["A1", "Ống", 10, 5, 3, 12]])
+    assert (r.period_start, r.period_end) == ky
+    assert any("khoảng thời gian" in w for w in r.warnings) is (ky[0] is None)
+
+
+def test_thang_trong_ten_hang_khong_phai_ky_cua_bang():
+    r = parse_inventory_table([["Bảng tồn kho"], _COT4, ["A1", "Sơn HSD tháng 12/2026", 10, 5, 3, 12]])
+    assert r.ok and r.period_start is None
+
+
+@pytest.mark.parametrize("la", ["Giá trị bán", "Giá trị nhập trả", "Giá trị xuất hủy", "Giá trị chuyển kho", "Đơn giá bán", "Giá trị (nghìn đồng)"])
+def test_cot_tien_khac_khong_thanh_gia_tri_ton(la):
+    r = parse_inventory_table([_KY, ["Mã hàng", "Tên hàng", "Tồn đầu kỳ", "SL nhập", "SL xuất", "Tồn cuối kỳ", la], ["A1", "Ống", 10, 5, 3, 12, 450_000], ["A2", "Co", 1, 1, 1, 1, 90_000]])
+    assert r.ok and all(v is None for d in r.lines for v in (d.opening_value, d.in_value, d.out_value, d.closing_value))
+
+
+def test_mot_tang_gia_tri_dung_sau_tung_giai_doan():
+    r = parse_inventory_table([_KY, ["Mã hàng", "Tên hàng", "Tồn đầu", "Giá trị", "Nhập", "Giá trị", "Xuất", "Giá trị", "Tồn cuối", "Giá trị (VNĐ)"], ["A1", "Ống", *_SO]])
+    [d] = r.lines
+    assert r.ok and [d.opening_value, d.in_value, d.out_value, d.closing_value] == _SO[1::2]
+
+
+@pytest.mark.parametrize("nhom", [("Số lượng", "Giá trị"), ("Giá trị", "Số lượng")])
+@pytest.mark.parametrize("nhan_o_tren", [True, False])
+def test_so_luong_gia_tri_nam_o_tang_tren(nhom, nhan_o_tren):
+    nhan, trong = ["Mã hàng", "Tên hàng"], [None, None]
+    so = {"Số lượng": _SO[::2], "Giá trị": _SO[1::2]}
+    r = parse_inventory_table([_KY, [*(nhan if nhan_o_tren else trong), nhom[0], None, None, None, nhom[1], None, None, None],
+                               [*(trong if nhan_o_tren else nhan), *["Tồn đầu", "Nhập", "Xuất", "Tồn cuối"] * 2], ["A1", "Ống", *so[nhom[0]], *so[nhom[1]]]])
+    [d] = r.lines
+    assert r.ok and [d.opening_qty, d.opening_value, d.in_qty, d.in_value, d.out_qty, d.out_value, d.closing_qty, d.closing_value] == _SO
+
+
+def test_ba_tang_tieu_de():
+    r = parse_inventory_table([_KY, ["Mã hàng", "Tên hàng", "Tồn đầu kỳ", None, "Phát sinh trong kỳ", None, None, None, "Tồn cuối kỳ", None],
+                               [None, None, None, None, "Nhập", None, "Xuất", None, None, None], [None, None, *["SL", "Giá trị"] * 4], ["A1", "Ống", *_SO]])
+    [d] = r.lines
+    assert r.ok and [d.opening_qty, d.opening_value, d.in_qty, d.in_value, d.out_qty, d.out_value, d.closing_qty, d.closing_value] == _SO
+
+
+@pytest.mark.parametrize("tren", [[None] * 8, ["Kho A", None, None, None, "Kho B", None, None, None]])
+def test_ten_tran_lap_lai_ma_so_khac_nhau_thi_tu_choi(tren):
+    """Hai nhóm cột cùng ghi "Tồn đầu, Nhập, Xuất, Tồn cuối": không biết nhóm nào là số lượng hay kho nào."""
+    r = parse_inventory_table([_KY, [None, None, *tren], ["Mã hàng", "Tên hàng", *["Tồn đầu", "Nhập", "Xuất", "Tồn cuối"] * 2], ["A1", "Ống", *_SO[1::2], *_SO[::2]]])
+    assert not r.ok and any("mà số khác nhau" in w for w in r.warnings)
+
+
+def _bang_tra(ten_nhap, tong_nhap, *, tra=3):
+    """20 mã, `tra` mã đầu có 2 cái khách trả lại; cột nhập ghi 5, cộng cả trả lại mới cân."""
+    dau = ["Mã hàng", "Tên hàng", "Tồn đầu", ten_nhap, "Nhập trả hàng", "Xuất", "Tồn cuối"]
+    return parse_inventory_table([_KY, dau, *([f"A{i}", "Ống", 10, 7 if tong_nhap and i < tra else 5, 2 if i < tra else 0, 3, 14 if i < tra else 12] for i in range(20))])
+
+
+def test_nhap_canh_nhap_tra_hang_chi_la_mot_phan_thi_tu_choi_va_neu_ten_cot():
+    r = _bang_tra("Nhập", tong_nhap=False)
+    assert not r.ok and any("'Nhập trả hàng'" in w and "3 dòng" in w for w in r.warnings)
+
+
+@pytest.mark.parametrize("ten_nhap, tong_nhap, tra", [("Nhập", True, 3), ("Nhập trong kỳ", True, 3), ("Tổng nhập", True, 3), ("Nhập", False, 0)])
+def test_cot_nhap_da_gom_phan_tra_lai_hay_khong_co_hang_tra_thi_doc_binh_thuong(ten_nhap, tong_nhap, tra):
+    r = _bang_tra(ten_nhap, tong_nhap, tra=tra)
+    assert r.ok and r.lines[0].in_qty == (7 if tra else 5)
+
+
+@pytest.mark.parametrize("cot_la", ["Khách trả hàng", "Chuyển kho"])
+def test_cot_la_nam_giua_dau_ky_va_cuoi_ky_cung_phai_kiem(cot_la):
+    r = parse_inventory_table([_KY, ["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", cot_la, "Xuất", "Tồn cuối"], ["A1", "Ống", 10, 5, 2, 3, 14], *([f"B{i}", "Co", 10, 5, 0, 3, 12] for i in range(9))])
+    assert not r.ok and any(f"'{cot_la}'" in w for w in r.warnings)
+
+
+def test_so_ghi_sai_that_khong_bi_do_oan_cho_cot_khac():
+    """Một dòng không cân vì sổ sai; "Giá vốn" có số ở mọi dòng nên không phải nguyên nhân. Để audit_inventory báo."""
+    r = parse_inventory_table([_KY, ["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Giá vốn", "Xuất", "Tồn cuối"], ["A1", "Ống", 10, 5, 900, 3, 99], *([f"B{i}", "Co", 10, 5, 900, 3, 12] for i in range(9))])
+    assert r.ok
+
+
+def test_gia_tri_nhap_tra_canh_gia_tri_nhap():
+    dau = ["Mã hàng", "Tên hàng", "Tồn đầu", "Giá trị tồn đầu", "Nhập", "Giá trị nhập", "Giá trị nhập trả", "Xuất", "Giá trị xuất", "Tồn cuối", "Giá trị tồn cuối"]
+    r = parse_inventory_table([_KY, dau, ["A1", "Ống", 10, 1_000_000, 5, 500_000, 200_000, 3, 300_000, 12, 1_400_000]])
+    assert not r.ok and any("'Giá trị nhập trả'" in w for w in r.warnings)
+
+
+def test_ma_hang_thang_ma_nhom_dung_truoc():
+    r = parse_inventory_table([_KY, ["Mã", "Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn cuối"], ["N1", "A1", "Ống", 10, 5, 3, 12], ["N1", "A2", "Co", 10, 5, 3, 12]])
+    assert r.ok and [d.code for d in r.lines] == ["A1", "A2"]
