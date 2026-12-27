@@ -380,6 +380,21 @@ _COT4 = ["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn c
     ("Tháng 13/2026", (None, None)),
     ("Tháng 6/2026. Ngày in 01/07/2026, ngày lập 02/07/2026", ("2026-06-01", "2026-06-30")),
     ("Từ ngày: 01/01/2026 Đến ngày: 30/06/2026", ("2026-01-01", "2026-06-30")),
+    ("Từ đầu năm đến tháng 6/2026", (None, None)),
+    ("Lũy kế đến tháng 6/2026", (None, None)),
+    ("Từ tháng 1/2026 đến nay", (None, None)),
+    ("Đến hết tháng 6/2026", (None, None)),
+    ("Từ giữa tháng 5/2026 đến tháng 6/2026", (None, None)),
+    ("Hà Nội, ngày 5 tháng 7 năm 2026", (None, None)),
+    ("Từ 01/01/2026 đến tháng 6/2026", ("2026-01-01", "2026-06-30")),
+    ("01/2026-06/2026", ("2026-01-01", "2026-06-30")),
+    ("Từ ngày 15 tháng 3 năm 2026 đến ngày 20 tháng 3 năm 2026", ("2026-03-15", "2026-03-20")),
+    ("Từ ngày 15 tháng 3 đến ngày 20 tháng 3 năm 2026", ("2026-03-15", "2026-03-20")),
+    ("Từ ngày 1 đến ngày 30 tháng 6 năm 2026", ("2026-06-01", "2026-06-30")),
+    ("Từ ngày 31/06/2026 đến ngày 31/07/2026", (None, None)),
+    ("Tháng 6/2026. Hà Nội, ngày 5 tháng 7 năm 2026", ("2026-06-01", "2026-06-30")),
+    ("Thông tư số 99/2025/TT-BTC ngày 27/10/2025. Tháng 6 năm 2026", ("2026-06-01", "2026-06-30")),
+    ("Tồn kho vật tư, kho dầu - Tháng 6/2026", ("2026-06-01", "2026-06-30")),
 ])
 def test_ky_nhieu_thang_khong_bi_doc_thanh_mot_thang(dong_ky, ky):
     r = parse_inventory_table([[dong_ky], _COT4, ["A1", "Ống", 10, 5, 3, 12]])
@@ -467,3 +482,23 @@ def test_gia_tri_nhap_tra_canh_gia_tri_nhap():
 def test_ma_hang_thang_ma_nhom_dung_truoc():
     r = parse_inventory_table([_KY, ["Mã", "Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn cuối"], ["N1", "A1", "Ống", 10, 5, 3, 12], ["N1", "A2", "Co", 10, 5, 3, 12]])
     assert r.ok and [d.code for d in r.lines] == ["A1", "A2"]
+
+
+def test_ky_ghi_o_hai_dong():
+    r = parse_inventory_table([["Từ ngày: 01/01/2026"], ["Đến ngày: 30/06/2026"], _COT4, ["A1", "Ống", 10, 5, 3, 12]])
+    assert (r.period_start, r.period_end) == ("2026-01-01", "2026-06-30")
+
+
+@pytest.mark.parametrize("tieu_de, dong, cot", [
+    ([["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Giá vốn xuất", "Tồn cuối"]], ["A1", "Ống", 10, 5, 3, 300_000, 12], "Giá vốn xuất"),
+    ([["Mã hàng", "Tên hàng", "Tồn đầu kỳ", None, "Nhập", None, "Xuất", None, "Tồn cuối kỳ", None], ["", ""] + ["SL", "TT"] * 4], ["A1", "Ống", 10, 100, 5, 50, 3, 30, 12, 120], "TT"),
+], ids=["gia_von_xuat", "tt"])
+def test_cot_tien_khong_hieu_thi_de_trong_va_noi_ra(tieu_de, dong, cot):
+    r = parse_inventory_table([_KY, *tieu_de, dong])
+    [cau] = [w for w in r.warnings if "Cột máy chưa hiểu" in w]
+    assert cot in cau and "giá trị xuất" in cau and r.lines[0].out_value is None
+
+
+def test_bang_chi_co_so_luong_thi_khong_nhac_cot_tien():
+    r = parse_inventory_table([_KY, ["TT", *_COT4], [1, "A1", "Ống", 10, 5, 3, 12]])
+    assert r.ok and not r.warnings
