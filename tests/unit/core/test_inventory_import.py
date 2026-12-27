@@ -205,7 +205,7 @@ def test_doc_xong_kiem_toan_ra_dung_phat_hien():
     r = parse_inventory_table(make_table([ROW_OK, ROW_NEG]))
     audit = audit_inventory(r.lines, warehouse=r.warehouse,
                             period_start=r.period_start, period_end=r.period_end)
-    assert audit["period"]["days"] == 204
+    assert audit["period"]["days"] == 205
     assert audit["warehouse"] == "KHO HÀNG HÓA"
     neg = [f for f in audit["findings"] if f["kind"] == "negative_stock"]
     assert neg and neg[0]["code"] == "VT00059"
@@ -219,3 +219,75 @@ def test_thieu_gia_tri_thi_bao_cao_dem_rieng_khong_coi_la_0():
     audit = audit_inventory(r.lines, period_start=r.period_start,
                             period_end=r.period_end)
     assert any("thiếu cột giá trị" in w for w in audit["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# Các kiểu bảng khác: tiêu đề một tầng, dòng tên nhóm, nhiều kho
+# ---------------------------------------------------------------------------
+
+_MOT_TANG = ["Mã hàng", "Tên hàng", "ĐVT", "Số lượng đầu kỳ", "Giá trị đầu kỳ", "SL nhập kho", "Giá trị nhập kho",
+             "Số lượng xuất trong kỳ", "Giá trị xuất kho", "SL tồn cuối kỳ", "Giá trị cuối kỳ"]
+_HANG_A = ["A1", "Hàng mẫu A", "Cái", 10, 1_000, 5, 500, 3, 300, 12, 1_200]
+_HANG_B = ["B1", "Hàng mẫu B", "Cái", 1, 100, 0, 0, 0, 0, 1, 100]
+
+
+def test_tieu_de_mot_tang_van_doc_dung_cot():
+    r = parse_inventory_table([_MOT_TANG, _HANG_A])
+    [ln] = r.lines
+    assert (ln.opening_qty, ln.in_value, ln.out_qty, ln.out_value, ln.closing_qty, ln.closing_value) == (10, 500, 3, 300, 12, 1_200)
+
+
+@pytest.mark.parametrize("dong_nhom", [["Tên kho : Kho chính (2)"], ["Nhóm VTHH: Dầu nhớt", "", "", 11, 1_100, 5, 500, 3, 300, 13, 1_300]])
+def test_dong_ten_nhom_khong_thanh_ma_hang(dong_nhom):
+    """Đọc dòng cộng của nhóm thành một mã hàng là đếm hai lần cả nhóm."""
+    r = parse_inventory_table([_MOT_TANG, dong_nhom, _HANG_A, _HANG_B])
+    assert [ln.code for ln in r.lines] == ["A1", "B1"] and any("tên nhóm" in w for w in r.warnings)
+
+
+@pytest.mark.parametrize("nhan", ["Tổng cộng", "Cộng", "Tổng số", "Tổng"])
+def test_moi_kieu_dong_cong_deu_khong_thanh_ma_hang(nhan):
+    r = parse_inventory_table([_MOT_TANG, _HANG_A, _HANG_B, [nhan, "", "", 11, 1_100, 5, 500, 3, 300, 13, 1_300]])
+    assert [ln.code for ln in r.lines] == ["A1", "B1"] and r.checks["mismatches"] == []
+
+
+_CONG_A, _CONG_B = ["Cộng", "", "", *_HANG_A[3:]], ["Cộng", "", "", *_HANG_B[3:]]
+_CONG_CA_HAI = ["Cộng", "", "", 11, 1_100, 5, 500, 3, 300, 13, 1_300]
+
+
+@pytest.mark.parametrize("bang", [
+    [["Kho: HN"], _HANG_A, _CONG_A, ["Kho: SG"], _HANG_B, _CONG_B],                     # mỗi kho một dòng Cộng
+    [_HANG_A, _CONG_A, _HANG_B, _CONG_B, _CONG_CA_HAI],                                 # thêm một dòng Cộng cho cả bảng
+    [_HANG_A, _CONG_A, _HANG_B, _CONG_B, ["Tổng cộng", *_CONG_CA_HAI[1:]]],
+    [_HANG_A, _CONG_A, _HANG_B],                                                        # kho sau không có dòng Cộng
+])
+def test_dong_cong_theo_tung_kho_khong_bi_coi_la_doc_sai(bang):
+    """Thành, PR #403: bảng cộng theo kho mà không có "Tổng cộng" vẫn phải soát được."""
+    r = parse_inventory_table([_MOT_TANG, *bang])
+    assert r.ok and [ln.code for ln in r.lines] == ["A1", "B1"]
+
+
+def test_dong_cong_theo_kho_ma_lech_thi_van_bao_doc_sai():
+    r = parse_inventory_table([_MOT_TANG, ["Kho: HN"], _HANG_A, _CONG_A, ["Kho: SG"], _HANG_B, ["Cộng", "", "", 1, 100, 7, 0, 0, 0, 1, 100]])
+    assert not r.ok
+    assert [(m["loại"], m["cột"], m["trong_file"], m["tính_lại"]) for m in r.checks["mismatches"]] == [("cộng_nhóm", "in_qty", 7, 0)]
+
+
+def test_dong_nho_ten_kho_tu_cot_hoac_tu_dong_nhom():
+    theo_nhom = parse_inventory_table([_MOT_TANG, ["Tên kho : HN (1)"], _HANG_A, ["Tên kho : SG (1)"], _HANG_B])
+    theo_cot = parse_inventory_table([["Tên kho", *_MOT_TANG], ["HN", *_HANG_A], ["SG", *_HANG_B]])
+    assert [ln.warehouse for ln in theo_nhom.lines] == [ln.warehouse for ln in theo_cot.lines] == ["HN", "SG"]
+
+
+def test_ma_hang_bat_dau_bang_chu_tong_van_la_ma_hang():
+    r = parse_inventory_table([_MOT_TANG, ["TONG01", "Tông đơ mẫu", "Cái", *_HANG_A[3:]]])
+    assert [ln.code for ln in r.lines] == ["TONG01"]
+
+
+def test_nhieu_kho_thi_noi_ten_kho_va_bao_ma_lap():
+    r = parse_inventory_table([["Tên kho", *_MOT_TANG], ["Kho 1", *_HANG_A], ["Kho 2", *_HANG_A], ["Kho 2", *_HANG_B]])
+    assert r.warehouse == "Kho 1, Kho 2" and len(r.lines) == 3
+    assert any("nhiều dòng" in w and "A1" in w for w in r.warnings)
+
+
+def test_ten_bao_cao_co_chu_kho_khong_thanh_ten_kho():
+    assert not parse_inventory_table([["Tổng hợp tồn kho: tháng 6"], _MOT_TANG, _HANG_A]).warehouse

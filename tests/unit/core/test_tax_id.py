@@ -4,9 +4,8 @@ Kiểm thử src/core/tax_id.py.
 Giá trị mong đợi ở đây tính TAY từ công thức, không lấy từ chính hàm đang kiểm.
 
 Mã số thuế và số định danh trong file này đều là giá trị TỔNG HỢP: không thuộc doanh nghiệp
-hay cá nhân nào. Công thức đã được đối chiếu với các mã thật trong hồ sơ của khách pilot khi
-viết module (08/2026) và không có mã nào lệch; những mã thật đó KHÔNG được đưa vào repo
-công khai (AGENTS.md R2). Cho mã mới thì dùng tiền tố 99 hoặc 09: không phải mã tỉnh nào.
+hay cá nhân nào. Công thức đã chạy trên mã trong sổ thật và không báo sai mã nào; những mã
+thật đó KHÔNG được đưa vào repo công khai (AGENTS.md R2). Cho mã mới thì dùng tiền tố 99 hoặc 09: không phải mã tỉnh nào.
 """
 
 from __future__ import annotations
@@ -101,8 +100,8 @@ def test_chi_nhanh_sai_thi_phan_10_so_van_phai_dung():
 @pytest.mark.parametrize("raw", ["", "   ", None])
 def test_o_rong_tra_None_chu_khong_tra_False(raw):
     """
-    Danh sách khách hàng có 32 khách lẻ không có mã số thuế. Coi đó là 'sai'
-    thì báo cáo sẽ buộc tội 32 dòng hoàn toàn bình thường.
+    Danh sách khách hàng thường có khách lẻ không có mã số thuế. Coi đó là 'sai'
+    thì báo cáo sẽ buộc tội những dòng hoàn toàn bình thường.
     """
     assert kiem_ma_so_thue(raw).hop_le is None
 
@@ -116,7 +115,7 @@ def test_khuon_la_thi_tra_None_kem_ly_do(raw):
 
 
 # ---------------------------------------------------------------------------
-# Số định danh cá nhân 12 số — Thông tư 86/2024/TT-BTC
+# Số định danh cá nhân 12 số — nay theo Thông tư 90/2026/TT-BTC
 # ---------------------------------------------------------------------------
 
 # Năm số định danh cá nhân tổng hợp (tiền tố 700, không phải mã tỉnh nào), dạng hộ kinh doanh
@@ -134,13 +133,13 @@ DINH_DANH_THAT = [
 def test_so_dinh_danh_12_so_KHONG_bi_coi_la_sai_khuon(so):
     """
     Từ 01/7/2025, cá nhân và hộ kinh doanh dùng số định danh cá nhân thay mã số
-    thuế. Coi chúng là mã số thuế hỏng là buộc tội năm dòng hoàn toàn hợp lệ —
-    và là kiểu lỗi sẽ xuất hiện ở MỌI khách hàng bán lẻ, không riêng khách pilot.
+    thuế. Coi chúng là mã số thuế hỏng là buộc tội những dòng hoàn toàn hợp lệ,
+    và là kiểu lỗi sẽ xuất hiện ở mọi doanh nghiệp bán cho khách lẻ.
     """
     kq = kiem_ma_so_thue(so)
     assert kq.la_dinh_danh_ca_nhan
     assert kq.chuan_hoa == so
-    assert "86/2024" in kq.ly_do
+    assert "90/2026" in kq.ly_do and "86/2024" not in kq.ly_do      # Thông tư 86/2024 đã bị thay từ 01/7/2026
 
 
 @pytest.mark.parametrize("so", DINH_DANH_THAT)

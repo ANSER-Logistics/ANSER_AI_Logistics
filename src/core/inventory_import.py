@@ -26,11 +26,11 @@ Không lớp nào tự sửa dữ liệu. Lệch thì báo, để người quy�
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
-from io import BytesIO
 from typing import Any, Optional
 
-from src.core.doc_xlsx import TRAN_DONG_BANG_DANH_MUC, doc_dong_xlsx
+from src.core.doc_xlsx import TRAN_DONG_BANG_DANH_MUC, doc_dong_xlsx, doc_dong_xlsx_bytes
 from src.core.inventory import InventoryLine
 from src.core.utils import bo_dau
 
@@ -46,11 +46,17 @@ _MAX_ROWS = TRAN_DONG_BANG_DANH_MUC
 _DATE_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 # '25.000', '1.500.000' — mọi nhóm sau dấu chấm đều đúng 3 chữ số.
 _THOUSAND_GROUPS_RE = re.compile(r"[+-]?\d{1,3}(?:\.\d{3})+")
-_WAREHOUSE_RE = re.compile(r"kho\s*:\s*([^,\n]+)", re.IGNORECASE)
+# "Tổng hợp tồn kho: tháng 6" không phải tên kho.
+_WAREHOUSE_RE = re.compile(r"(?<!tồn )\bkho\s*:\s*([^,;\n]+)", re.IGNORECASE)
+# Dòng cộng: "Tổng cộng", "Tổng", "Cộng", "Tổng số", "Cộng nhóm hàng..."
+_DONG_CONG_RE = re.compile(r"(tong|cong)(\s+(cong|so)\b.*|\s*:.*)?")
+# Bản xuất chọn cột tay có tiêu đề MỘT tầng: "Số lượng đầu kỳ", "SL tồn cuối kỳ", "Giá trị nhập kho".
+_COT_MOT_TANG_RE = re.compile(r"(so luong|sl|gia tri|don gia)(?: bq| binh quan)?(?: ton)? (dau ky|nhap|xuat|cuoi ky)(?: kho)?(?: trong ky)?")
 
 # (nhóm cột, cột con) -> tên trường trong InventoryLine
 _GROUPS = {"dau ky": "opening", "nhap": "in", "xuat": "out", "cuoi ky": "closing"}
 _SUBS = {"so luong": "qty", "gia tri": "value", "don gia": "unit"}
+_SUBS_MOT_TANG = {**_SUBS, "sl": "qty"}
 
 
 def _norm(value: Any) -> str:
@@ -228,6 +234,8 @@ def _build_columns(rows: list[list[Any]], hdr: _Header) -> dict[str, int]:
                 cols.setdefault("unit", idx)
             elif label.startswith("ten kho"):
                 cols.setdefault("warehouse", idx)
+            elif (m := _COT_MOT_TANG_RE.fullmatch(label)):
+                cols.setdefault(f"{_GROUPS[m.group(2)]}_{_SUBS_MOT_TANG[m.group(1)]}", idx)
 
         sub = _norm(sub_row[idx]) if idx < len(sub_row) else ""
         if current:
@@ -292,23 +300,40 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
     # --- dòng dữ liệu -------------------------------------------------------
     totals_row: Optional[list[Any]] = None
     unit_mismatches: list[dict[str, Any]] = []
+    ten_kho: list[str] = []
+    kho_nhom = ""                                           # kho của nhóm đang đọc ("Tên kho : Kho chính")
+    cong_nhom: list[tuple[list[Any], int]] = []             # dòng "Cộng" và số dòng hàng đã đọc trước nó
+    dong_nhom = 0
 
     for row in rows[hdr.data_start:]:
         code = _cell(row, cols.get("code"))
         code_text = "" if code is None else str(code).strip()
         first = _norm(row[0] if row else "")
 
+        name = str(_cell(row, cols.get("name")) or "").strip()
+        unit = str(_cell(row, cols.get("unit")) or "").strip()
         if first.startswith("tong cong") or _norm(code_text).startswith("tong cong"):
             totals_row = row
+            continue
+        if not name and not unit and any(_DONG_CONG_RE.fullmatch(x) for x in (first, _norm(code_text))):
+            cong_nhom.append((row, len(res.lines)))
+            continue
+        # Bản xuất gộp nhóm ("Tên kho : Kho chính", "Nhóm VTHH: ...") để tên nhóm ở cột mã, có khi kèm số cộng của nhóm. Đọc nó thành mã hàng là
+        # đếm hai lần cả nhóm; dòng tổng mà cũng vắng thì không lớp tự kiểm nào kêu.
+        nhom = next((x for x in (code_text, str(row[0] or "").strip() if row else "") if ":" in x), "")
+        if nhom and not name and not unit:
+            dong_nhom += 1
+            if _norm(nhom).startswith(("ten kho", "kho")):
+                kho_nhom = re.sub(r"\s*\(\s*\d+\s*\)\s*$", "", nhom.split(":", 1)[1]).strip()
+                ten_kho.append(kho_nhom)
             continue
         if not code_text:
             continue
 
-        line = InventoryLine(
-            code=code_text,
-            name=str(_cell(row, cols.get("name")) or "").strip(),
-            unit=str(_cell(row, cols.get("unit")) or "").strip(),
-        )
+        kho = str(_cell(row, cols.get("warehouse")) or "").strip()
+        line = InventoryLine(code=code_text, name=name, unit=unit, warehouse=kho or kho_nhom)
+        if kho:
+            ten_kho.append(kho)
         for stage in ("opening", "in", "out", "closing"):
             qty = parse_vn_number(_cell(row, cols.get(f"{stage}_qty")))
             val = parse_vn_number(_cell(row, cols.get(f"{stage}_value")))
@@ -332,7 +357,18 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
         res.checks = {"missing_columns": [], "mismatches": []}
         return res
 
-    res.checks = _verify(res, totals_row, cols, unit_mismatches)
+    ten_kho = [k for k in dict.fromkeys(ten_kho) if k]
+    if ten_kho and (len(ten_kho) > 1 or not res.warehouse):
+        res.warehouse = ", ".join(ten_kho)
+    if dong_nhom:
+        res.warnings.append(f"Bỏ qua {dong_nhom} dòng tên nhóm trong bảng (tên kho, nhóm hàng): không phải mã hàng.")
+    lap = [ma for ma, n in Counter(d.code for d in res.lines).items() if n > 1]
+    if lap:
+        res.warnings.append(
+            f"{len(lap)} mã nằm ở nhiều dòng (ví dụ {', '.join(lap[:3])}), có thể vì bảng gồm nhiều kho: mỗi dòng được soát riêng, và các mã này không được ghép cặp."
+        )
+
+    res.checks = _verify(res, totals_row, cong_nhom, cols, unit_mismatches)
     res.checks["missing_columns"] = missing
     if res.checks["mismatches"]:
         res.warnings.append(
@@ -342,17 +378,54 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
     return res
 
 
+def _kiem_cong_nhom(lines: list[InventoryLine], cong_nhom: list[tuple[list[Any], int]], cols: dict[str, int]) -> list[dict[str, Any]]:
+    """
+    Mỗi dòng "Cộng" phải bằng tổng các dòng hàng đứng ngay trên nó, bắt đầu từ một dòng "Cộng" trước đó hoặc từ đầu bảng (cộng nhóm nằm trong cộng kho).
+
+    Mọi cột của một dòng "Cộng" phải khớp cùng MỘT đoạn. Không đoạn nào khớp thì báo theo đoạn gần nhất.
+    """
+    lech_het: list[dict[str, Any]] = []
+    moc = [0]
+    for row, den in cong_nhom:
+        gan_nhat: Optional[list[dict[str, Any]]] = None
+        for tu in sorted({m for m in moc if m < den}, reverse=True):
+            lech: list[dict[str, Any]] = []
+            for stage in ("opening", "in", "out", "closing"):
+                for kind, tol in (("qty", _QTY_TOL), ("value", _VALUE_TOL)):
+                    stated = parse_vn_number(_cell(row, cols.get(f"{stage}_{kind}")))
+                    if stated is None:
+                        continue
+                    computed = sum(v for ln in lines[tu:den] if (v := getattr(ln, f"{stage}_{kind}")) is not None)
+                    if abs(computed - stated) > max(tol, abs(stated) * 1e-6):
+                        lech.append({"loại": "cộng_nhóm", "dòng_hàng": f"{tu + 1}-{den}", "cột": f"{stage}_{kind}", "trong_file": stated, "tính_lại": round(computed, 2)})
+            gan_nhat = lech if gan_nhat is None else gan_nhat
+            if not lech:
+                gan_nhat = []
+                break
+        lech_het += gan_nhat or []
+        moc.append(den)
+    return lech_het
+
+
 def _verify(
     res: ParseResult,
     totals_row: Optional[list[Any]],
+    cong_nhom: list[tuple[list[Any], int]],
     cols: dict[str, int],
     unit_mismatches: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Lớp tự kiểm 1 (đơn giá) + lớp 2 (dòng Tổng cộng của chính file)."""
+    """
+    Lớp tự kiểm 1 (đơn giá) + lớp 2 (dòng Tổng cộng của chính file).
+
+    Không có "Tổng cộng" thì đối chiếu bằng các dòng "Cộng": một dòng "Cộng" duy nhất, đứng cuối (hoặc đứng đầu) là tổng cả bảng; nhiều dòng thì mỗi dòng là tổng của
+    kho hay nhóm đứng ngay trên nó.
+    """
     mismatches: list[dict[str, Any]] = []
     mismatches += [{"loại": "đơn_giá", **m} for m in unit_mismatches]
 
     totals_checked: dict[str, Any] = {}
+    if totals_row is None and len(cong_nhom) == 1 and cong_nhom[0][1] in (0, len(res.lines)):
+        totals_row, cong_nhom = cong_nhom[0][0], []
     if totals_row is not None:
         for stage in ("opening", "in", "out", "closing"):
             for kind, tol in (("qty", _QTY_TOL), ("value", _VALUE_TOL)):
@@ -370,6 +443,9 @@ def _verify(
                         "loại": "tổng_cộng", "cột": f"{stage}_{kind}",
                         "trong_file": stated, "tính_lại": round(computed, 2),
                     })
+    elif cong_nhom:
+        mismatches += _kiem_cong_nhom(res.lines, cong_nhom, cols)
+        totals_checked["note"] = f"Bản xuất không có dòng 'Tổng cộng'; đã đối chiếu {len(cong_nhom)} dòng cộng theo kho hoặc nhóm."
     else:
         totals_checked["note"] = (
             "Bản xuất không có dòng 'Tổng cộng' — mất một lớp đối chiếu."
@@ -393,28 +469,8 @@ def load_xlsx(path: str, sheet: Optional[str] = None) -> ParseResult:
 
 
 def load_xlsx_bytes(data: bytes, sheet: Optional[str] = None) -> ParseResult:
-    """
-    Như `load_xlsx` nhưng nhận nội dung file — dùng cho đường HTTP upload, khỏi
-    phải ghi tạm ra đĩa (P2: dữ liệu kho của khách không nằm lại trên máy Brain).
-
-    Phân biệt rõ hai lỗi mà openpyxl gộp chung thành một thông báo khó hiểu:
-    file .xls đời cũ, và file không phải Excel.
-    """
-    if not data:
-        raise ValueError("File rỗng.")
-    # .xlsx là file zip -> luôn bắt đầu bằng 'PK'. .xls đời cũ là OLE2 -> D0 CF.
-    if data[:2] == b"\xd0\xcf":
-        raise ValueError(
-            "Đây là .xls đời cũ (Excel 97-2003), openpyxl không đọc được. "
-            "Mở bằng Excel rồi Save As -> Excel Workbook (.xlsx)."
-        )
-    if data[:2] != b"PK":
-        raise ValueError(
-            "Không phải file .xlsx. Nếu khách gửi PDF thì xin lại bản Excel gốc — "
-            "MISA/Fast/Bravo đều xuất được, và đọc Excel thì chính xác tuyệt đối "
-            "còn OCR bảng số tiền thì không."
-        )
-    return parse_inventory_table(_rows_from_workbook(BytesIO(data), sheet))
+    """Như `load_xlsx` nhưng nhận nội dung file. Kiểm dạng tệp ở `doc_xlsx.doc_dong_xlsx_bytes` (một chỗ, R4)."""
+    return parse_inventory_table(doc_dong_xlsx_bytes(data, sheet, max_rows=_MAX_ROWS))
 
 
 __all__ = [

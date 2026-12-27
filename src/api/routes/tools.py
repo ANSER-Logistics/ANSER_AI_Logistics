@@ -33,7 +33,7 @@ from datetime import date, datetime, timezone
 from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from src.api import dependencies as _deps
 from src.api.chay_ngoai_loop import chay_ngoai_loop
@@ -42,6 +42,7 @@ from src.core import bang_gia_van_tai as bgvt
 from src.core import bao_cao_kham_so as bcks
 from src.core import bieu_mau as bm
 from src.core import carrier_selection as cs
+from src.core import doi_chieu_dau_vao as dcdv
 from src.core import forecasting as fc
 from src.core import han_nghia_vu, metrics
 from src.core import hoa_don_dien_tu as hddt
@@ -328,6 +329,7 @@ class InventoryLineIn(_ToolIn):
     out_value: Optional[float] = Field(None, description="Giá trị xuất kho = giá vốn hàng bán")
     closing_qty: float = 0.0
     closing_value: Optional[float] = None
+    warehouse: str = Field("", description="Tên kho của dòng, khi bảng gồm nhiều kho")
 
 
 class InventoryAuditRequest(_ToolIn):
@@ -369,8 +371,11 @@ class PartnerAuditRequest(_ToolIn):
     suppliers: list[PartnerIn] = []
     cogs_per_day: Optional[float] = Field(
         None, gt=0,
-        description="Giá vốn bán ra mỗi ngày, để quy phải thu ra số ngày. "
-                    "Bỏ trống thì bỏ qua phép kiểm đó chứ không đoán.",
+        description="Giá vốn bán ra mỗi ngày. Chỉ ghi kèm: không dùng để quy phải thu ra số ngày, vì phải thu gồm thuế và lãi còn giá vốn thì không.",
+    )
+    revenue_per_day: Optional[float] = Field(
+        None, gt=0,
+        description="Doanh thu ĐÃ GỒM THUẾ mỗi ngày của kỳ, để quy phải thu ra số ngày. Bỏ trống thì bỏ qua phép kiểm đó chứ không đoán.",
     )
 
 
@@ -575,9 +580,9 @@ async def tool_inventory_audit(
     Soi lỗi sổ sách trên bảng TỔNG HỢP TỒN KHO.
 
     Bảng kế toán xuất ra LUÔN cân đối về cộng trừ — phần mềm tự tính. Cân đối
-    không có nghĩa là đúng: tồn âm, đơn giá tồn cuối vượt mọi giá đầu vào, và
-    hai phương pháp tính giá vốn chạy song song đều nằm dưới lớp cân đối đó.
-    Mỗi phát hiện ở đây là một bất đẳng thức số học kèm bằng chứng, không suy đoán.
+    không có nghĩa là đúng: tồn âm, đơn giá nhập gõ thừa số 0, xuất kho chưa có
+    giá vốn đều nằm dưới lớp cân đối đó. Mỗi phát hiện là một con số mâu thuẫn kèm
+    bằng chứng; vì sao mâu thuẫn thì bảng tổng hợp không cho biết, phải hỏi.
     """
     require_api_token(x_api_token)
     try:
@@ -683,10 +688,9 @@ async def tool_partner_audit(
     """
     Soi công nợ từ số dư khách hàng và nhà cung cấp.
 
-    Với doanh nghiệp phân phối, tiền nằm ở khách thường NHIỀU HƠN tiền nằm ở
-    kho — số thật của khách đầu tiên: phải thu 3,96 tỷ so với tồn kho 2,87 tỷ.
-    Phần mềm kế toán trình bày công nợ dưới dạng danh sách, mà danh sách thì
-    không cho thấy hai khách đang giữ 56% số tiền chưa về.
+    Với doanh nghiệp phân phối, tiền nằm ở khách có khi nhiều hơn tiền nằm ở kho.
+    Danh sách công nợ của phần mềm kế toán không nêu riêng số dư ngược dấu, mã số
+    thuế sai số kiểm tra, hay một đối tác bị tạo thành hai mã.
 
     Không tính được tuổi nợ vì số dư không kèm ngày hoá đơn; giới hạn đó được
     ghi thẳng trong `summary.không_phân_tích_được`.
@@ -707,6 +711,7 @@ async def tool_partner_audit(
             [pi.Partner(**p.model_dump(exclude={"role"}), role=pi.NHA_CUNG_CAP)
              for p in req.suppliers],
             gia_von_moi_ngay=req.cogs_per_day,
+            doanh_thu_moi_ngay=req.revenue_per_day,
         )
         return _dem_doi_tac(kq)
     except ValueError as exc:
@@ -853,23 +858,23 @@ async def tool_product_import(
 
 
 # ===========================================================================
-# 12) Hoá đơn điện tử (XML) → kiểm số học, bản nháp phiếu nhập kho. Không ghi gì.
+# 12) Hoá đơn điện tử (XML hoặc PDF có chữ) → kiểm số học, bản nháp phiếu nhập kho. Không ghi gì.
 # ===========================================================================
 @router.post("/einvoice-import")
 async def tool_einvoice_import(
     request: Request,
-    file: UploadFile = File(..., description="Tệp XML gốc của MỘT hoá đơn điện tử"),
+    file: UploadFile = File(..., description="Tệp XML gốc (ưu tiên) hoặc PDF có sẵn chữ của MỘT hoá đơn điện tử"),
     company_tax_id: str = Form("", max_length=20),
     x_api_token: Optional[str] = Header(None),
 ):
-    """Đọc một hoá đơn XML: tính lại tiền, xác định mua/bán, dựng bản nháp chờ người duyệt."""
+    """Đọc một hoá đơn XML hoặc PDF có chữ (nhận theo nội dung): tính lại tiền, xác định mua/bán, dựng bản nháp chờ người duyệt."""
     require_api_token(x_api_token)
     data = await _doc_file(request, file)
     try:
         ket_qua = await chay_ngoai_loop(hddt.doc_va_kiem, data, company_tax_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    # Chữ trong XML do người bán soạn (#185). Chỉ GẮN CỜ như `/ocr` (có cờ mới thêm khoá), không viết lại dữ liệu: bản nháp
+    # Chữ trong tệp do người bán soạn (#185). Chỉ GẮN CỜ như `/ocr` (có cờ mới thêm khoá), không viết lại dữ liệu: bản nháp
     # luôn chờ duyệt, còn cắt chuỗi hay gộp khoảng trắng sẽ làm lệch thứ Body đối chiếu.
     _, co = lam_sach_cay(ket_qua)
     if co:
@@ -905,6 +910,87 @@ async def tool_einvoice_match(body: EinvoiceMatchIn, x_api_token: Optional[str] 
     matches = await chay_ngoai_loop(
         hddt.khop_hang, [d.model_dump() for d in body.lines], [p.model_dump() for p in body.products], body.direction)
     return {"ok": True, "matches": matches}
+
+
+class HoaDonLienQuanIn(_ToolIn):
+    """Hoá đơn gốc mà hoá đơn này thay thế hoặc điều chỉnh (như `lien_quan` của `/einvoice-import`)."""
+    tinh_chat: str = Field("", max_length=20)
+    ky_hieu: str = Field("", max_length=20)
+    so: str = Field("", max_length=20)
+    ngay: str = Field("", max_length=20)
+    mau_so: str = Field("", max_length=10)
+    loai: str = Field("", max_length=10)
+
+
+class HoaDonVaoIn(_ToolIn):
+    """Một hoá đơn mua đã đọc. Trường trống là CHƯA BIẾT, không phải 0."""
+    ref: str = Field("", max_length=200, description="Tên tệp hoặc mã của bên gọi, trả lại nguyên trong kết quả")
+    mst_ban: str = Field("", max_length=20)
+    ten_ban: str = Field("", max_length=500)
+    mau_so: str = Field("", max_length=10)
+    ky_hieu: str = Field("", max_length=20)
+    so: str = Field("", max_length=20)
+    ngay_lap: str = Field("", max_length=20)
+    tien_te: Optional[str] = Field(None, max_length=3)
+    tong_thanh_toan: Optional[float] = Field(None, allow_inf_nan=False)
+    tong_thue: Optional[float] = Field(None, allow_inf_nan=False)
+    tong_chua_thue: Optional[float] = Field(None, allow_inf_nan=False)
+    chieu: Optional[Literal["mua", "ban"]] = None
+    lien_quan: Optional[HoaDonLienQuanIn] = None
+
+
+TOI_DA_HOA_DON_DOI_CHIEU = 2000
+_DS_HOA_DON = TypeAdapter(Annotated[list[HoaDonVaoIn], Field(min_length=1, max_length=TOI_DA_HOA_DON_DOI_CHIEU)])
+
+
+def _doi_chieu_mua(data: bytes, sheet: Optional[str], hoa_don: list[HoaDonVaoIn], tu: Optional[date], den: Optional[date]) -> dict[str, Any]:
+    bang = dcdv.doc_bang_mua_xlsx(data, sheet)
+    if not bang.ok:
+        return {"ok": False, "warnings": bang.warnings, "checks": bang.checks, "ket_qua": None}
+    ket_qua = dcdv.doi_chieu([dcdv.tu_dict(h.model_dump()) for h in hoa_don], bang, tu, den)
+    return {"ok": True, "warnings": ket_qua.pop("warnings"), "checks": bang.checks, "ket_qua": ket_qua}
+
+
+@router.post("/purchase-reconcile")
+async def tool_purchase_reconcile(
+    request: Request,
+    file: UploadFile = File(..., description="Bảng mua hàng xuất từ MISA (.xlsx)"),
+    # Mặc định rỗng chứ không bắt buộc ở tầng form: để tệp quá trần vẫn ra 413 như mọi route nhận tệp. Rỗng thì 422 ở dưới.
+    invoices: str = Form("", description="Bắt buộc. JSON: danh sách hoá đơn mua đã đọc (xem HoaDonVaoIn)"),
+    sheet: Optional[str] = Form(None),
+    period_start: Optional[date] = Form(None, description="Đầu kỳ của bảng mua hàng, nếu biết"),
+    period_end: Optional[date] = Form(None, description="Cuối kỳ của bảng mua hàng, nếu biết"),
+    x_api_token: Optional[str] = Header(None),
+):
+    """
+    Đối chiếu hoá đơn đầu vào với sổ mua hàng: hoá đơn chưa vào sổ, sổ không có hoá đơn, lệch tiền, trùng, không so được.
+    Không ghi gì. File không lưu. Chỉ tìm được hoá đơn CÓ TỆP mà chưa vào sổ.
+    """
+    require_api_token(x_api_token)
+    data = await _doc_file(request, file)
+    try:
+        hoa_don = _DS_HOA_DON.validate_json(invoices)
+    except ValidationError as exc:
+        # Chỉ trả vị trí và loại lỗi: giá trị gửi lên có thể là dữ liệu của khách.
+        loi = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors(include_input=False, include_url=False)[:20]]
+        raise HTTPException(status_code=422, detail={"invoices": loi})
+    if (period_start is None) != (period_end is None):
+        raise HTTPException(status_code=422, detail="Khai cả period_start và period_end, hoặc bỏ cả hai.")
+    if period_start and period_end and period_start > period_end:
+        raise HTTPException(status_code=422, detail="period_start phải không sau period_end.")
+    try:
+        ra = await chay_ngoai_loop(_doi_chieu_mua, data, sheet, hoa_don, period_start, period_end)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    kq = ra["ket_qua"]
+    if kq is None:
+        metrics.dem_phat_hien(0, True)
+    else:
+        can_xem = sum(len(kq[k]) for k in ("thieu_trong_so", "khong_co_tep", "lech_tien", "trung"))
+        metrics.dem_phat_hien(can_xem, bool(kq["khong_du_thong_tin"]))
+    return ra
 
 
 # ===========================================================================
@@ -1255,8 +1341,8 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "method": "POST",
         "path": "/tools/inventory-audit",
         "description": (
-            "Soi lỗi sổ sách trên bảng tổng hợp tồn kho: tồn âm, đơn giá tồn cuối "
-            "vượt mọi giá đầu vào, hai phương pháp tính giá vốn chạy song song, "
+            "Soi lỗi sổ sách trên bảng tổng hợp tồn kho: tồn âm, đơn giá nhập nghi gõ "
+            "sai, giá xuất kho lạc khỏi cách tính chung, xuất kho chưa có giá vốn, "
             "hàng chết, hàng bán chậm, giá nhập nhảy vọt, hàng không ghi nhận giá trị. "
             "Mỗi phát hiện kèm bằng chứng số và ước lượng tiền bị ghi sai chỗ."
         ),
@@ -1270,7 +1356,8 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "Soi công nợ từ số dư khách hàng và nhà cung cấp: mức độ tập trung "
             "(một khách giữ bao nhiêu phần trăm tiền chưa về), số dư ngược dấu, "
             "đối tác vừa mua vừa bán có thể bù trừ, mã số thuế sai hoặc trùng, "
-            "phải thu quy ra bao nhiêu ngày giá vốn. KHÔNG tính được tuổi nợ vì "
+            "phải thu quy ra bao nhiêu ngày doanh thu đã gồm thuế (khi có "
+            "revenue_per_day). KHÔNG tính được tuổi nợ vì "
             "số dư không kèm ngày hoá đơn."
         ),
         "input_schema": PartnerAuditRequest.model_json_schema(),

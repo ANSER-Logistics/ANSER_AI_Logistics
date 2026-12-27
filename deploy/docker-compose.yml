@@ -51,6 +51,9 @@
 #
 # `tests/contracts/test_deploy_config.py` giữ danh sách này đồng bộ với code: nối xong cái
 # nào thì test đỏ, buộc phải sửa cả chú thích này.
+#
+# POD RUNPOD (#325): pod không chạy compose, nhưng `offline_training/chay_pod.py` ĐỌC tệp này để chạy mọi
+# service trong một container (README §9). Sửa lệnh, biến, volume hay healthcheck ở đây là sửa luôn pod.
 
 services:
   vllm-text:
@@ -131,6 +134,12 @@ services:
       - hf-cache:/root/.cache/huggingface
     ports:
       - "127.0.0.1:8002:8002"
+    # Bật SAU KHI vllm-text khoẻ, đúng thứ tự của phiên đo (offline_training/demo_colab.py bật lần lượt từng
+    # server). vLLM đo bộ nhớ GPU lúc khởi động; một tiến trình khác cấp phát cùng lúc làm phép đo đó sai.
+    # Bật song song chưa ai đo, nên không dùng (#325).
+    depends_on:
+      vllm-text:
+        condition: service_healthy
     shm_size: "4gb"
     deploy:
       resources:

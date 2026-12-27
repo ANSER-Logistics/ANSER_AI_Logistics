@@ -225,3 +225,21 @@ async def test_khong_co_ngu_canh_thi_khong_dung_prompt_chi_theo_tai_lieu():
     await m.answer_retrieval("thuế môn bài là gì", context="ĐOẠN A")
     assert da_gui[0] == Prompts.GENERAL_SYSTEM
     assert da_gui[1] == Prompts.RETRIEVAL_SYSTEM.format(context="ĐOẠN A")
+
+
+# ---------------------------------------------------------------------------
+# Câu router chuyển sang tra kho (#393) mà được phép tra web: vẫn qua chốt lọc truy vấn (#385)
+# ---------------------------------------------------------------------------
+
+def test_cau_noi_bo_duoc_tra_web_nhung_loc_khong_sach_thi_khong_goi_web(router_that, monkeypatch):
+    from src.api.routes import chat as chat_mod
+    from src.core.retrieval_policy import KHONG_GUI_TRA_CUU
+
+    da_goi = []
+    monkeypatch.setattr(chat_mod, "web_search_fallback", lambda q: da_goi.append(q) or "")
+    kho = _dat_kho(monkeypatch, [])
+    cau = "shop mình nợ bảo hiểm xã hội 3 củ thì làm thủ tục gì"
+    assert SemanticRouter(tu_nap_embedder=False).route_with_score(cau)["method"] == "noi_bo"
+
+    assert _hoi(cau).endswith(KHONG_GUI_TRA_CUU)
+    assert len(kho.calls) == 1 and not da_goi

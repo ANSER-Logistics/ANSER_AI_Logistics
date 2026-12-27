@@ -56,7 +56,8 @@ def test_du_lieu_mau_cho_dung_cac_tong():
     tt = kq["tom_tat"]
     dong_sau = {d.code: d for d in mau.DONG_BAN_SAU}
     dung = round(sum(dong_sau[d.code].ck_value() for d in mau.DONG if set(d.loi_gieo) & {"dead_stock", "slow_moving"}))
-    assert tt["tien_dong_trong_kho"] == dung and "tien_dong_trong_kho" not in tt["mot_phan"]
+    # Bảng mẫu có một dòng không tự cân (DN-BR-18): máy không soát được mã đó, nên tổng phải tự nói là chưa đủ.
+    assert tt["tien_dong_trong_kho"] == dung and "tien_dong_trong_kho" in tt["mot_phan"] and "Chưa kiểm được" in kq["html"]
     assert tt["phai_thu"] == round(sum(p.balance for p in mau.DOI_TAC[KHACH_HANG] if p.balance > 0))
     assert tt["phai_tra"] == round(sum(p.balance for p in mau.DOI_TAC[NHA_CUNG_CAP] if p.balance > 0))
     assert tt["no_qua_han"] is None
@@ -87,7 +88,7 @@ def test_ky_ngan_khong_noi_khong_co_tien_dong():
 
 
 def test_hang_dung_im_thieu_gia_tri_thi_noi_la_chua_biet():
-    dong = InventoryLine(code="A", name="Nhớt", unit="can", closing_qty=5, closing_value=None)
+    dong = InventoryLine(code="A", name="Nhớt", unit="can", opening_qty=5, closing_qty=5, closing_value=None)
     kq = lap_bao_cao(ngay=NGAY, ton_kho=ParseResult(lines=[dong], period_start="2026-01-01", period_end="2026-06-30"))
     assert kq["tom_tat"]["tien_dong_trong_kho"] is None
     assert kq["tom_tat"]["ton_kho_cuoi_ky"] is None
@@ -156,7 +157,7 @@ def test_so_thieu_hoac_dem_trung_phai_mang_nhan():
 
 
 def test_gia_tri_am_khong_tru_bot_tien_dong():
-    dong = [InventoryLine(code=m, closing_qty=5, closing_value=v) for m, v in (("A", 5_000_000), ("B", -4_000_000))]
+    dong = [InventoryLine(code=m, opening_qty=5, opening_value=v, closing_qty=5, closing_value=v) for m, v in (("A", 5_000_000), ("B", -4_000_000))]
     kq = lap_bao_cao(ngay=NGAY, ton_kho=ParseResult(lines=dong, period_start="2026-01-01", period_end="2026-06-30"))
     assert kq["tom_tat"]["tien_dong_trong_kho"] == 5_000_000
     assert "tien_dong_trong_kho" in kq["tom_tat"]["mot_phan"]
@@ -227,7 +228,8 @@ def test_tien_dang_ket_cong_hai_phan_va_khong_bien_thieu_thanh_0():
     chi_kho = lap_bao_cao(ngay=NGAY, ton_kho=parse_inventory_table(mau.bang()))["tom_tat"]
     assert chi_kho["tien_dang_ket"] == chi_kho["tien_dong_trong_kho"] and "tien_dang_ket" in chi_kho["mot_phan"]
     khoan = [KhoanNo(code="K", name="K", invoice="1", invoice_date=dt.date(2026, 1, 1), due_date=dt.date(2026, 2, 1), remaining=700)]
-    ca_hai = lap_bao_cao(ngay=NGAY, ton_kho=parse_inventory_table(mau.bang()), hoa_don_no=khoan)
+    tu_can = [d for d in mau.DONG if "balance_mismatch" not in d.loi_gieo]          # dòng không tự cân thì tổng nào cũng là một phần
+    ca_hai = lap_bao_cao(ngay=NGAY, ton_kho=parse_inventory_table(mau.bang(dong=tu_can)), hoa_don_no=khoan)
     tt = ca_hai["tom_tat"]
     assert tt["tien_dang_ket"] == tt["tien_dong_trong_kho"] + 700 and "tien_dang_ket" not in tt["mot_phan"]
     assert "Tiền đang kẹt" in ca_hai["html"]

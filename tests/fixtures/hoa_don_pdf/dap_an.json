@@ -1,0 +1,1896 @@
+{
+ "01_co_ban": {
+  "bo_cuc": 1,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu thủy lực AW46 can 18L",
+     "ma": "",
+     "don_vi": "can",
+     "so_luong": 20,
+     "don_gia": 305000,
+     "thanh_tien": 6100000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 27600000,
+   "tong_thue": 2208000,
+   "tong_thanh_toan": 29808000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "02_lech_dong": {
+  "bo_cuc": 1,
+  "doc_du": true,
+  "phat_hien": [
+   "line_amount_mismatch"
+  ],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu phanh DOT4 chai 1L",
+     "ma": "",
+     "don_vi": "chai",
+     "so_luong": 24,
+     "don_gia": 85000,
+     "thanh_tien": 2400000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 23900000,
+   "tong_thue": 1912000,
+   "tong_thanh_toan": 25812000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "03_lech_tong_thanh_toan": {
+  "bo_cuc": 1,
+  "doc_du": true,
+  "phat_hien": [
+   "grand_total_mismatch"
+  ],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu thủy lực AW46 can 18L",
+     "ma": "",
+     "don_vi": "can",
+     "so_luong": 20,
+     "don_gia": 305000,
+     "thanh_tien": 6100000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 27600000,
+   "tong_thue": 2208000,
+   "tong_thanh_toan": 29908000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "04_lech_tien_thue": {
+  "bo_cuc": 1,
+  "doc_du": true,
+  "phat_hien": [
+   "tax_amount_mismatch"
+  ],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu thủy lực AW46 can 18L",
+     "ma": "",
+     "don_vi": "can",
+     "so_luong": 20,
+     "don_gia": 305000,
+     "thanh_tien": 6100000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 27600000,
+   "tong_thue": 2258000,
+   "tong_thanh_toan": 29808000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "05_lech_tien_hang": {
+  "bo_cuc": 1,
+  "doc_du": true,
+  "phat_hien": [
+   "total_before_tax_mismatch"
+  ],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu thủy lực AW46 can 18L",
+     "ma": "",
+     "don_vi": "can",
+     "so_luong": 20,
+     "don_gia": 305000,
+     "thanh_tien": 6100000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 27610000,
+   "tong_thue": 2208000,
+   "tong_thanh_toan": 29808000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "06_khuyen_mai": {
+  "bo_cuc": 1,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Phễu rót dầu nhớt (hàng khuyến mại)",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 0,
+     "thanh_tien": 0,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "3",
+     "ten": "Mỡ bôi trơn chịu nhiệt 2,5 kg",
+     "ma": "",
+     "don_vi": "hộp",
+     "so_luong": 1.5,
+     "don_gia": 240000,
+     "thanh_tien": 360000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 21860000,
+   "tong_thue": 1748800,
+   "tong_thanh_toan": 23608800,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "07_thieu_don_gia": {
+  "bo_cuc": 1,
+  "doc_du": false,
+  "phat_hien": [
+   "number_unreadable"
+  ],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu cầu GL-5 85W140 can 18L",
+     "ma": "",
+     "don_vi": "can",
+     "so_luong": 4,
+     "don_gia": null,
+     "thanh_tien": 2760000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 24260000,
+   "tong_thue": 1940800,
+   "tong_thanh_toan": 26200800,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "08_ten_dai_canh_giua": {
+  "bo_cuc": 1,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel cao cấp CI-4 Plus SAE 15W40 đóng phuy hai trăm lít dùng cho xe tải nặng và máy công trình",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 3,
+     "don_gia": 5100000,
+     "thanh_tien": 15300000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu thủy lực AW46 can 18L",
+     "ma": "",
+     "don_vi": "can",
+     "so_luong": 20,
+     "don_gia": 305000,
+     "thanh_tien": 6100000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "3",
+     "ten": "Dầu động cơ Diesel cao cấp CI-4 Plus SAE 15W40 đóng phuy hai trăm lít dùng cho xe tải nặng và máy công trình loại mới",
+     "ma": "",
+     "don_vi": "phuy",
+     "so_luong": 3,
+     "don_gia": 5100000,
+     "thanh_tien": 15300000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "4",
+     "ten": "Dầu phanh DOT4 chai 1L",
+     "ma": "",
+     "don_vi": "chai",
+     "so_luong": 24,
+     "don_gia": 85000,
+     "thanh_tien": 2040000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 38740000,
+   "tong_thue": 3099200,
+   "tong_thanh_toan": 41839200,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "09_ma_hang": {
+  "bo_cuc": 2,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TNB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "PN-CF4",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu thủy lực AW46 can 18L",
+     "ma": "PN-TL46",
+     "don_vi": "can",
+     "so_luong": 20,
+     "don_gia": 305000,
+     "thanh_tien": 6100000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "3",
+     "ten": "Dầu phanh DOT4 chai 1L",
+     "ma": "PN-DOT4",
+     "don_vi": "chai",
+     "so_luong": 24,
+     "don_gia": 85000,
+     "thanh_tien": 2040000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 29640000,
+   "tong_thue": 2371200,
+   "tong_thanh_toan": 32011200,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "10_nhieu_thue_suat": {
+  "bo_cuc": 2,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TNB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "PN-CF4",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Phí giao hàng hư cấu",
+     "ma": "PHI",
+     "don_vi": "chuyến",
+     "so_luong": 1,
+     "don_gia": 500000,
+     "thanh_tien": 500000,
+     "thue_suat": "10%"
+    },
+    {
+     "stt": "3",
+     "ten": "Sổ tay bảo dưỡng",
+     "ma": "SO-TAY",
+     "don_vi": "cuốn",
+     "so_luong": 10,
+     "don_gia": 25000,
+     "thanh_tien": 250000,
+     "thue_suat": "KCT"
+    }
+   ],
+   "tong_chua_thue": 22250000,
+   "tong_thue": 1770000,
+   "tong_thanh_toan": 24020000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": null
+  }
+ },
+ "11_lech_bang_thue": {
+  "bo_cuc": 2,
+  "doc_du": true,
+  "phat_hien": [
+   "tax_table_amount_mismatch"
+  ],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TNB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "PN-CF4",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu thủy lực AW46 can 18L",
+     "ma": "PN-TL46",
+     "don_vi": "can",
+     "so_luong": 20,
+     "don_gia": 305000,
+     "thanh_tien": 6100000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 27600000,
+   "tong_thue": 2208000,
+   "tong_thanh_toan": 29808000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "12_ban_ra": {
+  "bo_cuc": 2,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TNB",
+   "so": "00000456",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "ben_mua": {
+    "ten": "Công ty TNHH Vận tải Mẫu Đại Phát",
+    "ma_so_thue": "0990002918",
+    "dia_chi": "3 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ xăng SG 20W50 can 18L",
+     "ma": "DN-SG",
+     "don_vi": "can",
+     "so_luong": 10,
+     "don_gia": 420000,
+     "thanh_tien": 4200000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu phanh DOT4 chai 1L",
+     "ma": "PN-DOT4",
+     "don_vi": "chai",
+     "so_luong": 24,
+     "don_gia": 85000,
+     "thanh_tien": 2040000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 6240000,
+   "tong_thue": 499200,
+   "tong_thanh_toan": 6739200,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "13_dieu_chinh": {
+  "bo_cuc": 2,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TNB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel CF-4 15W40 phuy 200L",
+     "ma": "PN-CF4",
+     "don_vi": "phuy",
+     "so_luong": 5,
+     "don_gia": 4300000,
+     "thanh_tien": 21500000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 21500000,
+   "tong_thue": 1720000,
+   "tong_thanh_toan": 23220000,
+   "lien_quan": "điều chỉnh",
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "14_ten_dai_canh_tren": {
+  "bo_cuc": 2,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TNB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Dầu động cơ Diesel cao cấp CI-4 Plus SAE 15W40 đóng phuy hai trăm lít dùng cho xe tải nặng và máy công trình",
+     "ma": "PN-CI4",
+     "don_vi": "phuy",
+     "so_luong": 3,
+     "don_gia": 5100000,
+     "thanh_tien": 15300000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dầu thủy lực AW46 can 18L",
+     "ma": "PN-TL46",
+     "don_vi": "can",
+     "so_luong": 20,
+     "don_gia": 305000,
+     "thanh_tien": 6100000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 21400000,
+   "tong_thue": 1712000,
+   "tong_thanh_toan": 23112000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "15_mau_so_rieng": {
+  "bo_cuc": 3,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TAB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Lọc dầu hư cấu",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 12,
+     "don_gia": 95000,
+     "thanh_tien": 1140000,
+     "thue_suat": "10%"
+    },
+    {
+     "stt": "2",
+     "ten": "Gioăng làm kín",
+     "ma": "",
+     "don_vi": "bộ",
+     "so_luong": 2.5,
+     "don_gia": 40000,
+     "thanh_tien": 100000,
+     "thue_suat": "10%"
+    }
+   ],
+   "tong_chua_thue": 1240000,
+   "tong_thue": 124000,
+   "tong_thanh_toan": 1364000,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "10%"
+  }
+ },
+ "16_nhieu_trang": {
+  "bo_cuc": 3,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TAB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Vật tư hư cấu số 1",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 11000,
+     "thanh_tien": 22000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Vật tư hư cấu số 2",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 12000,
+     "thanh_tien": 36000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "3",
+     "ten": "Vật tư hư cấu số 3",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 13000,
+     "thanh_tien": 52000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "4",
+     "ten": "Vật tư hư cấu số 4",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 14000,
+     "thanh_tien": 70000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "5",
+     "ten": "Vật tư hư cấu số 5",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 15000,
+     "thanh_tien": 90000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "6",
+     "ten": "Vật tư hư cấu số 6",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 16000,
+     "thanh_tien": 112000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "7",
+     "ten": "Vật tư hư cấu số 7",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 17000,
+     "thanh_tien": 17000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "8",
+     "ten": "Vật tư hư cấu số 8",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 18000,
+     "thanh_tien": 36000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "9",
+     "ten": "Vật tư hư cấu số 9",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 19000,
+     "thanh_tien": 57000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "10",
+     "ten": "Vật tư hư cấu số 10",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 20000,
+     "thanh_tien": 80000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "11",
+     "ten": "Vật tư hư cấu số 11",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 21000,
+     "thanh_tien": 105000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "12",
+     "ten": "Vật tư hư cấu số 12",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 22000,
+     "thanh_tien": 132000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "13",
+     "ten": "Vật tư hư cấu số 13",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 23000,
+     "thanh_tien": 161000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "14",
+     "ten": "Vật tư hư cấu số 14",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 24000,
+     "thanh_tien": 24000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "15",
+     "ten": "Vật tư hư cấu số 15",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 25000,
+     "thanh_tien": 50000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "16",
+     "ten": "Vật tư hư cấu số 16",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 26000,
+     "thanh_tien": 78000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "17",
+     "ten": "Vật tư hư cấu số 17",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 27000,
+     "thanh_tien": 108000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "18",
+     "ten": "Vật tư hư cấu số 18",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 28000,
+     "thanh_tien": 140000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "19",
+     "ten": "Vật tư hư cấu số 19",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 29000,
+     "thanh_tien": 174000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "20",
+     "ten": "Vật tư hư cấu số 20",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 30000,
+     "thanh_tien": 210000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "21",
+     "ten": "Vật tư hư cấu số 21",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 31000,
+     "thanh_tien": 31000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "22",
+     "ten": "Vật tư hư cấu số 22",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 32000,
+     "thanh_tien": 64000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "23",
+     "ten": "Vật tư hư cấu số 23",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 33000,
+     "thanh_tien": 99000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "24",
+     "ten": "Vật tư hư cấu số 24",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 34000,
+     "thanh_tien": 136000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "25",
+     "ten": "Vật tư hư cấu số 25",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 35000,
+     "thanh_tien": 175000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "26",
+     "ten": "Vật tư hư cấu số 26",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 36000,
+     "thanh_tien": 216000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "27",
+     "ten": "Vật tư hư cấu số 27",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 37000,
+     "thanh_tien": 259000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "28",
+     "ten": "Vật tư hư cấu số 28",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 38000,
+     "thanh_tien": 38000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "29",
+     "ten": "Vật tư hư cấu số 29",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 39000,
+     "thanh_tien": 78000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "30",
+     "ten": "Vật tư hư cấu số 30",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 40000,
+     "thanh_tien": 120000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "31",
+     "ten": "Vật tư hư cấu số 31",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 41000,
+     "thanh_tien": 164000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "32",
+     "ten": "Vật tư hư cấu số 32",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 42000,
+     "thanh_tien": 210000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "33",
+     "ten": "Vật tư hư cấu số 33",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 43000,
+     "thanh_tien": 258000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "34",
+     "ten": "Vật tư hư cấu số 34",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 44000,
+     "thanh_tien": 308000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "35",
+     "ten": "Vật tư hư cấu số 35",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 45000,
+     "thanh_tien": 45000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "36",
+     "ten": "Vật tư hư cấu số 36",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 46000,
+     "thanh_tien": 92000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "37",
+     "ten": "Vật tư hư cấu số 37",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 47000,
+     "thanh_tien": 141000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "38",
+     "ten": "Vật tư hư cấu số 38",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 48000,
+     "thanh_tien": 192000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "39",
+     "ten": "Vật tư hư cấu số 39",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 49000,
+     "thanh_tien": 245000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "40",
+     "ten": "Vật tư hư cấu số 40",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 50000,
+     "thanh_tien": 300000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "41",
+     "ten": "Vật tư hư cấu số 41",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 51000,
+     "thanh_tien": 357000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "42",
+     "ten": "Vật tư hư cấu số 42",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 52000,
+     "thanh_tien": 52000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "43",
+     "ten": "Vật tư hư cấu số 43",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 53000,
+     "thanh_tien": 106000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "44",
+     "ten": "Vật tư hư cấu số 44",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 54000,
+     "thanh_tien": 162000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "45",
+     "ten": "Vật tư hư cấu số 45",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 55000,
+     "thanh_tien": 220000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 5822000,
+   "tong_thue": 465760,
+   "tong_thanh_toan": 6287760,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "17_nhieu_trang_lech": {
+  "bo_cuc": 3,
+  "doc_du": true,
+  "phat_hien": [
+   "line_amount_mismatch"
+  ],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TAB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Vật tư hư cấu số 1",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 11000,
+     "thanh_tien": 22000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Vật tư hư cấu số 2",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 12000,
+     "thanh_tien": 36000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "3",
+     "ten": "Vật tư hư cấu số 3",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 13000,
+     "thanh_tien": 52000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "4",
+     "ten": "Vật tư hư cấu số 4",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 14000,
+     "thanh_tien": 70000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "5",
+     "ten": "Vật tư hư cấu số 5",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 15000,
+     "thanh_tien": 90000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "6",
+     "ten": "Vật tư hư cấu số 6",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 16000,
+     "thanh_tien": 112000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "7",
+     "ten": "Vật tư hư cấu số 7",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 17000,
+     "thanh_tien": 17000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "8",
+     "ten": "Vật tư hư cấu số 8",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 18000,
+     "thanh_tien": 36000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "9",
+     "ten": "Vật tư hư cấu số 9",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 19000,
+     "thanh_tien": 57000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "10",
+     "ten": "Vật tư hư cấu số 10",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 20000,
+     "thanh_tien": 80000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "11",
+     "ten": "Vật tư hư cấu số 11",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 21000,
+     "thanh_tien": 105000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "12",
+     "ten": "Vật tư hư cấu số 12",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 22000,
+     "thanh_tien": 132000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "13",
+     "ten": "Vật tư hư cấu số 13",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 23000,
+     "thanh_tien": 161000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "14",
+     "ten": "Vật tư hư cấu số 14",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 24000,
+     "thanh_tien": 24000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "15",
+     "ten": "Vật tư hư cấu số 15",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 25000,
+     "thanh_tien": 50000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "16",
+     "ten": "Vật tư hư cấu số 16",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 26000,
+     "thanh_tien": 78000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "17",
+     "ten": "Vật tư hư cấu số 17",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 27000,
+     "thanh_tien": 108000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "18",
+     "ten": "Vật tư hư cấu số 18",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 28000,
+     "thanh_tien": 140000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "19",
+     "ten": "Vật tư hư cấu số 19",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 29000,
+     "thanh_tien": 174000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "20",
+     "ten": "Vật tư hư cấu số 20",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 30000,
+     "thanh_tien": 210000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "21",
+     "ten": "Vật tư hư cấu số 21",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 31000,
+     "thanh_tien": 31000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "22",
+     "ten": "Vật tư hư cấu số 22",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 32000,
+     "thanh_tien": 64000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "23",
+     "ten": "Vật tư hư cấu số 23",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 33000,
+     "thanh_tien": 99000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "24",
+     "ten": "Vật tư hư cấu số 24",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 34000,
+     "thanh_tien": 136000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "25",
+     "ten": "Vật tư hư cấu số 25",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 35000,
+     "thanh_tien": 175000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "26",
+     "ten": "Vật tư hư cấu số 26",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 36000,
+     "thanh_tien": 216000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "27",
+     "ten": "Vật tư hư cấu số 27",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 37000,
+     "thanh_tien": 259000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "28",
+     "ten": "Vật tư hư cấu số 28",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 38000,
+     "thanh_tien": 38000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "29",
+     "ten": "Vật tư hư cấu số 29",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 39000,
+     "thanh_tien": 78000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "30",
+     "ten": "Vật tư hư cấu số 30",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 40000,
+     "thanh_tien": 120000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "31",
+     "ten": "Vật tư hư cấu số 31",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 41000,
+     "thanh_tien": 164000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "32",
+     "ten": "Vật tư hư cấu số 32",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 42000,
+     "thanh_tien": 210000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "33",
+     "ten": "Vật tư hư cấu số 33",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 43000,
+     "thanh_tien": 258000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "34",
+     "ten": "Vật tư hư cấu số 34",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 44000,
+     "thanh_tien": 308000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "35",
+     "ten": "Vật tư hư cấu số 35",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 45000,
+     "thanh_tien": 45000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "36",
+     "ten": "Vật tư hư cấu số 36",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 46000,
+     "thanh_tien": 92000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "37",
+     "ten": "Vật tư hư cấu số 37",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 47000,
+     "thanh_tien": 141000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "38",
+     "ten": "Vật tư hư cấu số 38",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 48000,
+     "thanh_tien": 192000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "39",
+     "ten": "Vật tư hư cấu số 39",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 5,
+     "don_gia": 49000,
+     "thanh_tien": 245000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "40",
+     "ten": "Vật tư hư cấu số 40",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 50000,
+     "thanh_tien": 300000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "41",
+     "ten": "Vật tư hư cấu số 41",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 7,
+     "don_gia": 51000,
+     "thanh_tien": 362000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "42",
+     "ten": "Vật tư hư cấu số 42",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 1,
+     "don_gia": 52000,
+     "thanh_tien": 52000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "43",
+     "ten": "Vật tư hư cấu số 43",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 2,
+     "don_gia": 53000,
+     "thanh_tien": 106000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "44",
+     "ten": "Vật tư hư cấu số 44",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 3,
+     "don_gia": 54000,
+     "thanh_tien": 162000,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "45",
+     "ten": "Vật tư hư cấu số 45",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 4,
+     "don_gia": 55000,
+     "thanh_tien": 220000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 5827000,
+   "tong_thue": 466160,
+   "tong_thanh_toan": 6293160,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "18_thay_the": {
+  "bo_cuc": 3,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TAB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Lọc nhớt hư cấu",
+     "ma": "",
+     "don_vi": "Cái",
+     "so_luong": 6,
+     "don_gia": 120000,
+     "thanh_tien": 720000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 720000,
+   "tong_thue": 57600,
+   "tong_thanh_toan": 777600,
+   "lien_quan": "thay thế",
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ },
+ "19_ngoai_te": {
+  "bo_cuc": 3,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TAB",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "USD",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Phụ gia nhập khẩu hư cấu",
+     "ma": "",
+     "don_vi": "thùng",
+     "so_luong": 2,
+     "don_gia": 150,
+     "thanh_tien": 300,
+     "thue_suat": "10%"
+    }
+   ],
+   "tong_chua_thue": 300,
+   "tong_thue": 30,
+   "tong_thanh_toan": 330,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "10%"
+  }
+ },
+ "20_so_le": {
+  "bo_cuc": 1,
+  "doc_du": true,
+  "phat_hien": [],
+  "hd": {
+   "mau_so": "1",
+   "ky_hieu": "C26TMA",
+   "so": "00000123",
+   "ngay_lap": "2026-11-20",
+   "tien_te": "VND",
+   "ben_ban": {
+    "ten": "Công ty TNHH Dầu nhớt Mẫu Phương Nam",
+    "ma_so_thue": "0990010316",
+    "dia_chi": "Số 1 đường Hư Cấu, phường Mẫu, TP. Hồ Chí Minh"
+   },
+   "ben_mua": {
+    "ten": "CÔNG TY TNHH THƯƠNG MẠI VÀ VẬN TẢI MẪU",
+    "ma_so_thue": "0991234566",
+    "dia_chi": "2 đường Hư Cấu, TP. Mẫu"
+   },
+   "dong": [
+    {
+     "stt": "1",
+     "ten": "Xăng trắng pha chế hư cấu",
+     "ma": "",
+     "don_vi": "lít",
+     "so_luong": 12.5,
+     "don_gia": 21000,
+     "thanh_tien": 262500,
+     "thue_suat": "8%"
+    },
+    {
+     "stt": "2",
+     "ten": "Dung môi hư cấu",
+     "ma": "",
+     "don_vi": "kg",
+     "so_luong": 0.75,
+     "don_gia": 80000,
+     "thanh_tien": 60000,
+     "thue_suat": "8%"
+    }
+   ],
+   "tong_chua_thue": 322500,
+   "tong_thue": 25800,
+   "tong_thanh_toan": 348300,
+   "lien_quan": null,
+   "co_ma_co_quan_thue": true,
+   "thue_suat_duy_nhat": "8%"
+  }
+ }
+}

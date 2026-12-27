@@ -292,3 +292,22 @@ def test_them_ten_khoa_thue_gap_0_thi_khong_tinh(khoa):
     cau = json.dumps({"items": [{"name": QUOC_TE, "price": 5_000_000, khoa: 0}]}, ensure_ascii=False)
     assert _chay("Kiểm hoá đơn: " + cau, 5_000_000)[2] == "thue_suat_khac"
 
+
+
+# Gộp với #403: câu trả lời tự nhiên cho câu Brain vừa hỏi, trên hoá đơn đã in mức thuế.
+@pytest.mark.parametrize("tra_loi, muc", [("10%", 0.10), ("em lấy 10 nhé", 0.10), ("8%", 0.08), ("lấy 8 nhé", 0.08), ("vẫn muốn 8%", 0.08)])
+def test_tra_loi_cau_hoi_thue_tren_hoa_don_in_san(tra_loi, muc):
+    from src.core.doc_dau_vao import chot_dau_vao, noi_tra_loi_hoi_thue
+
+    hoa_don = _hoa_don(("Cho vay vốn", 1_000_000, 8), stated=999_999)
+    args, hoi, ly_do = chot_dau_vao("vat", {"items": [], "stated_total": 999_999}, hoa_don)
+    assert ly_do == "thue_suat" and "Cho vay" in hoi           # dòng chưa rõ: hỏi, không tự lấy mức in 8%
+    ls = [{"role": "user", "content": hoa_don}, {"role": "assistant", "content": hoi}]
+    ghep = noi_tra_loi_hoi_thue(tra_loi, ls)
+    args, hoi, ly_do = chot_dau_vao("vat", {"items": [], "stated_total": 999_999}, ghep, history=ls)
+    assert ly_do == "ok" and hoi is None
+    assert args["items"][0]["is_reduced_vat"] is (muc == 0.08)
+    kq = {"is_valid": False, "calculated_total": 1_000_000 * (1 + muc), "stated_total": 999_999, "difference": 1,
+          "lines": [{"base": 1_000_000, "tax_rate": muc}]}
+    # Đã chọn mức nào thì không còn câu "hoá đơn ghi 8% nhưng có dòng tôi tính 10% vì chưa đủ căn cứ".
+    assert "Hoá đơn ghi thuế suất 8%" not in _cau_so_dung(json.dumps([{"tool": "vat", "result": kq}]), "Có sai.", ghep)

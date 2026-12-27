@@ -10,6 +10,7 @@ File hỏng, file rỗng hay tên sheet không tồn tại làm hai endpoint sau
 
 from __future__ import annotations
 
+from io import BytesIO
 from typing import Any, Optional
 
 # Trần dòng của MỘT bảng danh mục/tổng hợp (tồn kho, đối tác, hàng hoá). Một định nghĩa cho cả ba importer (R4). Đo 04/12/2026 (#210): tệp
@@ -77,3 +78,26 @@ def doc_dong_xlsx(
         return rows
     finally:
         wb.close()
+
+
+def doc_dong_xlsx_bytes(data: bytes, sheet: Optional[str] = None, *, max_rows: Optional[int] = None) -> list[list[Any]]:
+    """
+    Như `doc_dong_xlsx` nhưng nhận nội dung file (đường HTTP upload): khỏi ghi tạm ra đĩa, dữ liệu kho của khách không nằm lại trên máy Brain (R2).
+
+    Phân biệt rõ hai lỗi mà openpyxl gộp chung thành một thông báo khó hiểu: file .xls đời cũ, và file không phải Excel.
+    """
+    if not data:
+        raise ValueError("File rỗng.")
+    # .xlsx là file zip -> luôn bắt đầu bằng 'PK'. .xls đời cũ là OLE2 -> D0 CF.
+    if data[:2] == b"\xd0\xcf":
+        raise ValueError(
+            "Đây là .xls đời cũ (Excel 97-2003), openpyxl không đọc được. "
+            "Mở bằng Excel rồi Save As -> Excel Workbook (.xlsx)."
+        )
+    if data[:2] != b"PK":
+        raise ValueError(
+            "Không phải file .xlsx. Nếu khách gửi PDF thì xin lại bản Excel gốc — "
+            "MISA/Fast/Bravo đều xuất được, và đọc Excel thì chính xác tuyệt đối "
+            "còn OCR bảng số tiền thì không."
+        )
+    return doc_dong_xlsx(BytesIO(data), sheet, max_rows=max_rows)

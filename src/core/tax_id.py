@@ -10,10 +10,11 @@ không bao giờ báo nhầm.
 
 Đơn vị phụ thuộc dùng 13 chữ số: 10 số của đơn vị chủ quản + 3 số thứ tự chi
 nhánh, thường viết '0123456789-001'. Phần 10 số đầu vẫn phải đúng số kiểm tra.
+Căn cứ hiện hành: Thông tư 90/2026/TT-BTC, thay Thông tư 86/2024/TT-BTC từ
+01/7/2026 (tra qua trang đăng lại, chưa đối chiếu bản gốc).
 
-ĐỐI CHIẾU THỰC TẾ: chạy trên 109 mã số thuế thật trong danh sách khách hàng và
-nhà cung cấp của khách pilot — 0 mã sai. Một công thức sai sẽ không cho kết quả
-sạch như vậy trên dữ liệu thật.
+ĐỐI CHIẾU THỰC TẾ: công thức đã chạy trên mã số thuế trong sổ thật và không báo
+sai mã nào. Một công thức sai sẽ không cho kết quả sạch như vậy.
 
 Hàm này KHÔNG nói mã số thuế có tồn tại hay không, cũng không nói doanh nghiệp
 còn hoạt động hay đã đóng. Nó chỉ nói chuỗi số này có tự nhất quán không.
@@ -77,21 +78,20 @@ def kiem_ma_so_thue(ma: object) -> KetQuaMST:
         return KetQuaMST(goc="", hop_le=None, ly_do="Chưa có mã số thuế")
 
     if _DINH_DANH_RE.match(goc):
-        # Thông tư 86/2024/TT-BTC: từ 01/7/2025, SỐ ĐỊNH DANH CÁ NHÂN (12 chữ số
-        # do Bộ Công an cấp) thay cho mã số thuế của cá nhân, hộ kinh doanh và
-        # người phụ thuộc.
+        # Từ 01/7/2025, SỐ ĐỊNH DANH CÁ NHÂN (12 chữ số do Bộ Công an cấp) thay cho
+        # mã số thuế của cá nhân, hộ kinh doanh và người phụ thuộc. Quy định ra đời
+        # ở Thông tư 86/2024/TT-BTC, nay là Thông tư 90/2026/TT-BTC.
         #
-        # Trên dữ liệu thật của khách pilot có 5 khách như vậy — hộ kinh doanh và
-        # cá nhân. Bản đầu của hàm này báo cả 5 là "không đúng khuôn", tức là
-        # buộc tội năm dòng hoàn toàn hợp lệ, chỉ vì luật vừa đổi.
+        # Đã gặp trên sổ thật: hộ kinh doanh và cá nhân ghi số này. Bản đầu của hàm
+        # báo chúng "không đúng khuôn", tức là buộc tội những dòng hoàn toàn hợp lệ.
         #
         # Số định danh KHÔNG có chữ số kiểm tra như mã số thuế, nên `hop_le` phải
         # là None: đúng khuôn nhưng không có cách nào đối chiếu. Nói "hợp lệ" ở
         # đây là hứa một thứ ta không kiểm được.
         return KetQuaMST(
             goc=goc, chuan_hoa=goc, hop_le=None, la_dinh_danh_ca_nhan=True,
-            ly_do="Số định danh cá nhân 12 số (Thông tư 86/2024/TT-BTC, dùng thay "
-                  "mã số thuế cho cá nhân và hộ kinh doanh từ 01/7/2025) — không có "
+            ly_do="Số định danh cá nhân 12 số (dùng thay mã số thuế cho cá nhân và hộ "
+                  "kinh doanh từ 01/7/2025, nay theo Thông tư 90/2026/TT-BTC) — không có "
                   "số kiểm tra để đối chiếu",
         )
 

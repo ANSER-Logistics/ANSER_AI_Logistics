@@ -212,7 +212,7 @@ def test_cho_sau_luot_thu_lai_som_gian_dan_roi_cho_dau_gio():
     assert sl.cho_sau_luot(3, sat_gio) == 10, "không bao giờ ngủ quá đầu giờ sau"
 
 
-def test_chay_mai_luot_dau_hong_thi_thu_lai_sau_30_giay_khong_ngu_toi_dau_gio(moi_truong):
+def test_chay_mai_luot_dau_hong_thi_thu_lai_sau_30_giay_khong_ngu_toi_dau_gio(moi_truong, monkeypatch):
     """Review #317 mục 1: Redis chưa sẵn sàng lúc dựng máy thì lượt đầu hỏng; trước đây ngủ tới đầu giờ sau (healthcheck đỏ ~1 giờ)."""
     r, tep, tm = moi_truong
     bgsave_that = r.bgsave
@@ -225,6 +225,9 @@ def test_chay_mai_luot_dau_hong_thi_thu_lai_sau_30_giay_khong_ngu_toi_dau_gio(mo
         return bgsave_that()
 
     r.bgsave = bgsave_luc_dau_hong  # type: ignore[method-assign]
+    # Đứng ở đầu giờ: chạy đúng 30 giây cuối giờ thì lượt chờ bị cắt ngắn và test đỏ oan.
+    cho_that = sl.cho_sau_luot
+    monkeypatch.setattr(sl, "cho_sau_luot", lambda n, _: cho_that(n, datetime(2026, 12, 3, 14, 0, tzinfo=UTC)))
     da_ngu: list[float] = []
     sl.chay_mai(r, tep, tm, 24, 7, ngu=da_ngu.append, so_vong=2)
     assert da_ngu[0] == 30
