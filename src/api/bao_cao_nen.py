@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -34,6 +36,9 @@ logger = logging.getLogger("projecta.api.bao_cao_nen")
 
 GOC_REPO = Path(__file__).resolve().parents[2]
 LENH = (sys.executable, "-m", "src.core.bao_cao_con")
+# Tiến trình con chỉ đọc Excel, không cần khoá API, `DATABASE_URL` hay khoá HMAC. Danh sách cho phép, không phải danh sách cấm: biến bí mật thêm sau này
+# cũng không lọt sang.
+BIEN_CHO_CON = ("PATH", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "LD_LIBRARY_PATH", "SYSTEMROOT", "LANG", "LC_ALL", "TZ")
 DUONG_DAN = "/tools/health-report"        # tên ghi vào nhật ký dùng công cụ: trả ngay hay chạy nền đều là một lượt khám sổ
 
 CHAY_CUNG_LUC = 2
@@ -120,7 +125,13 @@ class KhoBaoCao:
         self._xong(ma, v, dau, than)
 
     def _goi_con(self, v: BaoCao, vao: bytes) -> tuple[dict[str, Any], bytes]:
-        con = subprocess.Popen(self._lenh, cwd=GOC_REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        # openpyxl ghi tệp tạm khi dựng phiếu đếm. Tiến trình con bị giết giữa chừng thì không tự dọn được, nên thư mục tạm do bên này xoá (R2).
+        with tempfile.TemporaryDirectory(prefix="anser-bao-cao-", ignore_cleanup_errors=True) as tam:
+            moi_truong = {k: os.environ[k] for k in BIEN_CHO_CON if k in os.environ} | dict.fromkeys(("TMPDIR", "TEMP", "TMP"), tam)
+            return self._chay_con(v, vao, moi_truong)
+
+    def _chay_con(self, v: BaoCao, vao: bytes, moi_truong: dict[str, str]) -> tuple[dict[str, Any], bytes]:
+        con = subprocess.Popen(self._lenh, cwd=GOC_REPO, env=moi_truong, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         with con:
             with self._khoa:
                 v.con = con

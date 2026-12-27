@@ -5,7 +5,10 @@ import json
 import logging
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
+import zipfile
 from io import BytesIO
 from pathlib import Path
 
@@ -118,6 +121,30 @@ def test_tep_dem_hong_thi_van_ra_bao_cao_va_noi_dung_tep(client):
     assert list(kq["tep_khong_dung"]) == ["stock_count_file"] and any("Bảng đếm kho: đọc không được" in x for x in kq["chua_kiem"])
 
 
+def test_tep_nhieu_sheet_thi_noi_ra_sheet_chua_doc(client):
+    from openpyxl import load_workbook
+
+    def them_sheet(*dong) -> bytes:
+        wb, ra = load_workbook(BytesIO(TON_KHO)), BytesIO()
+        ws = wb.create_sheet("Kho Hai")
+        for d in dong:
+            ws.append(list(d))
+        wb.save(ra)
+        return ra.getvalue()
+
+    kq = _gui_tep(client, inventory_file=them_sheet(["Mã hàng", "Tên hàng"], ["NX99", "Nhớt mẫu khác"]))["result"]
+    [cau] = [x for x in kq["chua_kiem"] if "chỉ đọc sheet đầu" in x]
+    assert "Kho Hai" in cau and cau.startswith("Tệp tồn kho:") and kq["tep_khong_dung"] == {}
+    hong = BytesIO()
+    with zipfile.ZipFile(BytesIO(them_sheet(["x"]))) as goc, zipfile.ZipFile(hong, "w") as moi:
+        for ten in goc.namelist():
+            moi.writestr(ten, goc.read(ten).split(b"</sheetData>")[0] if ten == "xl/worksheets/sheet2.xml" else goc.read(ten))
+    kq = _gui_tep(client, inventory_file=hong.getvalue())["result"]              # sheet phụ hỏng không làm mất báo cáo từ sheet đầu
+    assert any("Kho Hai" in x for x in kq["chua_kiem"]) and kq["tep_khong_dung"] == {}
+    trong = _gui_tep(client, inventory_file=them_sheet())["result"]              # Sheet2 trống Excel tạo sẵn: không nhắc
+    assert not any("chỉ đọc sheet đầu" in x for x in trong["chua_kiem"])
+
+
 def test_khong_co_ton_kho_dung_duoc_thi_khong_im_lang_bo_phieu_dem(client):
     khach = _xlsx(["Mã khách hàng", "Tên khách hàng", "Số dư nợ"], ["K1", "Khách mẫu", 1_000_000])
     kq = _gui_tep(client, customers_file=khach, stock_count_file=DEM)["result"]
@@ -178,6 +205,76 @@ def test_khoa_hmac_khac_thi_khong_doc_duoc():
     ma = kho.nhan(("khoa-1", "u", "s"), "du_lieu", {})
     assert kho.xem(("khoa-1", "u", "s"), ma) is not None and kho.xem(("khoa-2", "u", "s"), ma) is None
     kho.dung()
+
+
+def test_enforce_khoa_khac_khong_doc_duoc_va_cua_hang_ngoai_quyen_bi_403(client, monkeypatch):
+    """Đi hết đường HTTP với hai khoá: bỏ `kiem_quyen_tenant` hay bỏ key id khỏi chủ của việc thì test này đỏ."""
+    from src.api import hmac_auth as h
+
+    khoa = {"body": "b" * 40, "n8n": "n" * 40}
+    monkeypatch.setenv("API_HMAC_MODE", "enforce")
+    for ten, gia_tri in khoa.items():
+        monkeypatch.setenv(f"{h.TIEN_TO_KHOA}{ten.upper()}", gia_tri)
+    monkeypatch.setenv(f"{h.TIEN_TO_TENANT}BODY", "*")
+    monkeypatch.setenv(f"{h.TIEN_TO_TENANT}N8N", "kho-1")
+
+    def goi(ten, method, duong, cua_hang="kho-1", than=b""):
+        ts, nonce = str(int(time.time())), uuid.uuid4().hex
+        ky = h.ky(khoa[ten].encode(), ten, ts, nonce, method, duong, "", than)
+        return client.request(method, duong, content=than, headers={"X-User-Id": "nguoi-1", "X-Store-Id": cua_hang, "X-Key-Id": ten, "X-Timestamp": ts, "X-Nonce": nonce,
+                                                                    "X-Signature": f"v1={ky}", "Content-Type": "application/json"})
+
+    than = json.dumps(THAN).encode()
+    r = goi("body", "POST", DUONG, than=than)
+    assert r.status_code == 202, r.text
+    ma = r.json()["task_id"]
+    assert goi("body", "GET", f"{DUONG}/{ma}").status_code == 200
+    assert goi("n8n", "GET", f"{DUONG}/{ma}").status_code == 404                       # cùng người, cùng cửa hàng, khác khoá
+    assert goi("n8n", "POST", DUONG, "kho-2", than).status_code == goi("n8n", "GET", f"{DUONG}/{ma}", "kho-2").status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Tiến trình con: chỉ nhận đủ thứ nó cần
+# ---------------------------------------------------------------------------
+
+def _con_in_ra(bieu_thuc: str) -> tuple[str, ...]:
+    return (sys.executable, "-c", f"import sys, os, json, tempfile; sys.stdin.buffer.read(); print(json.dumps({{'ma': 422, 'loi': {bieu_thuc}}}))")
+
+
+def test_tien_trinh_con_khong_nhan_bien_bi_mat(monkeypatch):
+    for ten in ("API_AUTH_TOKEN", "DATABASE_URL", "API_HMAC_KEY_BODY", "BIEN_THEM_SAU_NAY"):
+        monkeypatch.setenv(ten, "khong-duoc-lot")
+    kho = bcn.KhoBaoCao(lenh=_con_in_ra("json.dumps(dict(os.environ))"))
+    ma = kho.nhan(A, "du_lieu", {})
+    _doi(lambda: kho.xem(A, ma).trang_thai == "failed")
+    thay = json.loads(kho.xem(A, ma).loi)
+    assert "PATH" in thay and "khong-duoc-lot" not in thay.values()
+    kho.dung()
+
+
+def test_tep_tam_cua_tien_trinh_con_bi_xoa_ke_ca_khi_bi_giet(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    kho = bcn.KhoBaoCao(lenh=(sys.executable, "-c", "import tempfile, time; tempfile.NamedTemporaryFile(delete=False).write(b'x'); time.sleep(60)"), han_chay_s=5)
+    ma = kho.nhan(A, "du_lieu", {})
+    _doi(lambda: list(tmp_path.glob("anser-bao-cao-*/*")))           # tệp tạm nằm trong thư mục riêng của việc
+    kho.xem(A, ma).con.kill()
+    _doi(lambda: kho.xem(A, ma).trang_thai == "failed")
+    assert not list(tmp_path.glob("anser-bao-cao-*"))
+    kho.dung()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows không có `resource`")
+def test_tep_nen_bung_qua_lon_thi_dung_va_noi_ro(client):
+    # Mỗi dòng chỉ có một ô, ở cột cuối cùng của Excel: vài chục byte trong tệp, khoảng 131 KB trong RAM.
+    dong = "".join(f'<row r="{i}"><c r="XFD{i}"><v>1</v></c></row>' for i in range(1, 20_001))
+    ra = BytesIO()
+    with zipfile.ZipFile(BytesIO(TON_KHO)) as goc, zipfile.ZipFile(ra, "w", zipfile.ZIP_DEFLATED) as moi:
+        for ten in goc.namelist():
+            la_sheet = ten == "xl/worksheets/sheet1.xml"
+            moi.writestr(ten, f'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{dong}</sheetData></worksheet>' if la_sheet else goc.read(ten))
+    assert len(ra.getvalue()) < 200_000
+    j = _gui_tep(client, inventory_file=ra.getvalue())
+    assert (j["status"], j["error_status"]) == ("failed", 413) and "quá lớn" in j["error"]
 
 
 # ---------------------------------------------------------------------------

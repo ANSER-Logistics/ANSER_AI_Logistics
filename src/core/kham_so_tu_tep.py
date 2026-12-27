@@ -2,7 +2,8 @@
 src/core/kham_so_tu_tep.py — từ các tệp Excel của khách tới báo cáo khám sổ. MỘT chỗ cho cả lệnh chạy tay và đường HTTP (R4).
 
 Tệp đọc không chắc chắn thì bỏ và nói ra, không soi trên dữ liệu lệch cột. Tệp dùng được vẫn mang theo cảnh báo của bộ đọc (mã lặp, thiếu cột,
-bị cắt): bỏ chúng đi là báo cáo nói chắc hơn bộ đọc. Code thuần, không mô hình (R1); đọc trong bộ nhớ, không ghi đĩa, không gọi mạng (R2).
+bị cắt): bỏ chúng đi là báo cáo nói chắc hơn bộ đọc. Code thuần, không mô hình (R1); đọc trong bộ nhớ, không gọi mạng (R2).
+Dựng phiếu đếm thì openpyxl có ghi tệp tạm rồi tự xoá; đường chạy nền gom chúng vào thư mục riêng của từng việc (`bao_cao_nen`).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from src.core import inventory_import as inv_import
 from src.core import partner_import as pi
 from src.core import vat_catalog as vc
 from src.core.bao_cao_kham_so import lap_bao_cao
+from src.core.doc_xlsx import sheet_chua_doc
 from src.core.kiem_ke import load_kiem_ke_xlsx_bytes
 from src.core.so_chi_tiet import load_so_chi_tiet_xlsx_bytes
 
@@ -45,6 +47,10 @@ def doc_cac_tep(tep: Mapping[str, bytes]) -> CacTep:
     if la := set(tep) - set(TEN_TEP):
         raise KeyError(f"không có loại tệp {sorted(la)}")
     ra = CacTep()
+    for khoa, noi_dung in tep.items():
+        if them := sheet_chua_doc(noi_dung):
+            ra.ghi_chu.append(f"Tệp {TEN_TEP[khoa]}: máy chỉ đọc sheet đầu, chưa đọc {len(them)} sheet khác có dữ liệu ({', '.join(them[:5])}{'...' if len(them) > 5 else ''}). "
+                              "Nếu hàng nằm ở các sheet đó thì gộp vào sheet đầu rồi lập lại.")
     for khoa, (doc, lay) in _BO_DOC.items():
         if khoa not in tep:
             continue

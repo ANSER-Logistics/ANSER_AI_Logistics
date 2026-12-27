@@ -10,8 +10,15 @@ File hỏng, file rỗng hay tên sheet không tồn tại làm hai endpoint sau
 
 from __future__ import annotations
 
+import logging
+import re
 from io import BytesIO
 from typing import Any, Optional
+from zipfile import BadZipFile, ZipFile
+
+from src.core.utils import loai_loi
+
+logger = logging.getLogger("projecta.core.doc_xlsx")
 
 # Trần dòng của MỘT bảng danh mục/tổng hợp (tồn kho, đối tác, hàng hoá). Một định nghĩa cho cả ba importer (R4). Đo 04/12/2026 (#210): tệp
 # 5,15 MB chứa 200.000 dòng; đọc hết rồi mới cắt mất khoảng 10 giây CPU mỗi lượt, còn dừng ở dòng 50.001 thì khoảng 4 giây.
@@ -46,6 +53,8 @@ def doc_dong_xlsx(
     # ngày, không phải lỗi lập trình.
     try:
         wb = load_workbook(source, data_only=True, read_only=True)
+    except MemoryError:              # tệp quá lớn, không phải tệp hỏng: để bên gọi nói đúng lý do
+        raise
     except Exception as exc:
         raise ValueError(
             f"Không mở được file Excel ({type(exc).__name__}). File có thể hỏng "
@@ -68,7 +77,7 @@ def doc_dong_xlsx(
                         "Nhiều khả năng đây là bảng KÊ CHI TIẾT từng phiếu, không phải "
                         "bảng danh mục/tổng hợp."
                     )
-        except ValueError:
+        except (ValueError, MemoryError):
             raise
         except Exception as exc:
             raise ValueError(
@@ -101,3 +110,45 @@ def doc_dong_xlsx_bytes(data: bytes, sheet: Optional[str] = None, *, max_rows: O
             "còn OCR bảng số tiền thì không."
         )
     return doc_dong_xlsx(BytesIO(data), sheet, max_rows=max_rows)
+
+
+_SHEET_XML = re.compile(r"xl/worksheets/[^/]+\.xml")
+_DONG_DO_SHEET = 200
+
+
+def sheet_chua_doc(data: bytes) -> list[str]:
+    """
+    Tên các sheet CÓ CHỮ nằm sau sheet đầu. `doc_dong_xlsx` chỉ đọc sheet đầu, nên bên gọi cần cái này để nói ra phần chưa đọc.
+
+    Sheet trống (Excel cũ tạo sẵn Sheet2, Sheet3) không tính. Chỉ dò `_DONG_DO_SHEET` dòng đầu mỗi sheet. Tệp không mở được trả danh sách rỗng: lỗi đó do
+    bộ đọc chính báo.
+    """
+    try:
+        with ZipFile(BytesIO(data)) as z:
+            if sum(bool(_SHEET_XML.fullmatch(t)) for t in z.namelist()) < 2:         # hầu hết tệp: khỏi mở lại lần hai
+                return []
+    except BadZipFile:
+        return []
+    from openpyxl import load_workbook
+
+    try:
+        wb = load_workbook(BytesIO(data), data_only=True, read_only=True)
+    except MemoryError:
+        raise
+    except Exception:
+        logger.warning("Không dò được các sheet sau: %s", loai_loi())
+        return []
+    try:
+        return [ws.title for ws in wb.worksheets[1:] if _co_chu(ws)]
+    finally:
+        wb.close()
+
+
+def _co_chu(ws: Any) -> bool:
+    try:
+        return any(str(o).strip() for d in ws.iter_rows(max_row=_DONG_DO_SHEET, values_only=True) for o in d if o is not None)
+    except MemoryError:
+        raise
+    except Exception:                    # sheet hỏng: coi là có dữ liệu chưa đọc, và không làm mất báo cáo từ sheet đầu
+        logger.warning("Không đọc được một sheet phụ: %s", loai_loi())
+        return True
