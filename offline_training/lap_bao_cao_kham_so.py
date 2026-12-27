@@ -32,16 +32,14 @@ import argparse
 import datetime as dt
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from offline_training.tom_tat_cau_truc import tom_tat_tep
 from src.core import inventory_import as inv_import
 from src.core import metrics
-from src.core import partner_import as pi
-from src.core import vat_catalog as vc
 from src.core.bao_cao_kham_so import lap_bao_cao
+from src.core.kham_so_tu_tep import TEN_TEP, THIEU_TON_KHO, CacTep, doc_cac_tep
 from src.core.kiem_ke import KiemKe, load_kiem_ke_xlsx_bytes
-from src.core.so_chi_tiet import load_so_chi_tiet_xlsx_bytes
 from src.core.utils import hom_nay_vn
 from src.core.viec_can_hoi import TOI_DA_MA_DEM
 from src.core.xem_danh_muc import xem_danh_muc
@@ -49,49 +47,19 @@ from src.core.xem_danh_muc import xem_danh_muc
 GOC_REPO = Path(__file__).resolve().parents[1]
 
 
-_TEN_TEP = {"ton_kho": "tồn kho", "ton_kho_truoc": "tồn kho bản cũ", "khach_hang": "khách hàng",
-            "nha_cung_cap": "nhà cung cấp", "hang_hoa": "danh mục hàng", "hoa_don_no": "công nợ chi tiết"}
 
-
-def _nap(a: argparse.Namespace) -> tuple[dict[str, Any], list[str], list[tuple[str, Path]]]:
-    """
-    Đọc các tệp được đưa -> (dữ liệu, ghi chú cho mục "chưa kiểm", các tệp không dùng được).
-
-    Tệp đọc không chắc chắn thì bỏ, không soi trên dữ liệu lệch cột. Tệp dùng được vẫn mang theo cảnh báo của bộ đọc
-    (mã lặp, thiếu cột, bị cắt): bỏ chúng đi là báo cáo nói chắc hơn bộ đọc.
-    """
-    du_lieu: dict[str, Any] = {}
-    ghi_chu: list[str] = []
-    bo: list[tuple[str, Path]] = []
-    for khoa, duong, doc, lay in (
-        ("ton_kho", a.ton_kho, inv_import.load_xlsx_bytes, lambda r: r),
-        ("ton_kho_truoc", a.ton_kho_truoc, inv_import.load_xlsx_bytes, lambda r: r),
-        ("khach_hang", a.khach, lambda b: pi.load_partners_xlsx_bytes(b, role=pi.KHACH_HANG), lambda r: r.partners),
-        ("nha_cung_cap", a.ncc, lambda b: pi.load_partners_xlsx_bytes(b, role=pi.NHA_CUNG_CAP), lambda r: r.partners),
-        ("hang_hoa", a.hang_hoa, vc.load_products_xlsx_bytes, lambda r: r.products),
-        ("hoa_don_no", a.cong_no_chi_tiet, pi.load_invoices_xlsx_bytes, lambda r: r.invoices),
-    ):
-        if duong is None:
-            continue
-        kq = doc(duong.read_bytes())
-        ten = f"Tệp {_TEN_TEP[khoa]}"
-        ghi_chu += [f"{ten}: {w}" for w in kq.warnings]
-        if not kq.ok:
-            ghi_chu.append(f"{ten}: đọc không chắc chắn nên không dùng.")
-            bo.append((khoa, duong))
-        elif khoa == "hang_hoa" and "vat_flag" not in kq.checks.get("columns", {}):
-            # Thiếu cột cờ thuế mà vẫn soát thì mọi mã thành "chưa gắn cờ", tức buộc tội oan cả danh mục.
-            ghi_chu.append(f"{ten}: không có cột giảm thuế GTGT nên không đối chiếu thuế suất.")
-            bo.append((khoa, duong))
-        else:
-            du_lieu[khoa] = lay(kq)
-    return du_lieu, ghi_chu, bo
+def _nap(a: argparse.Namespace) -> tuple[CacTep, list[tuple[str, Path]]]:
+    """(dữ liệu đã đọc, các tệp cần gửi bố cục về vì không đọc được)."""
+    duong = {"ton_kho": a.ton_kho, "ton_kho_truoc": a.ton_kho_truoc, "khach_hang": a.khach, "nha_cung_cap": a.ncc, "hang_hoa": a.hang_hoa,
+             "hoa_don_no": a.cong_no_chi_tiet, "kiem_ke": a.kiem_ke, "so_chi_tiet": a.so_chi_tiet}
+    doc = doc_cac_tep({k: d.read_bytes() for k, d in duong.items() if d is not None})
+    return doc, [(k, duong[k]) for k, vi_sao in doc.khong_dung.items() if k not in ("kiem_ke", "so_chi_tiet") and vi_sao != THIEU_TON_KHO]
 
 
 def _ghi_bo_cuc(ra: Path, bo: list[tuple[str, Path]]) -> None:
     dong = ["Đọc lại trước khi gửi: không được có tên người, tên công ty, tuyến đường hay số liệu."]
     for i, (khoa, duong) in enumerate(bo, 1):
-        dong += ["", f"Loại: {_TEN_TEP[khoa]}", *tom_tat_tep(duong, i)]
+        dong += ["", f"Loại: {TEN_TEP[khoa]}", *tom_tat_tep(duong, i)]
     ra.mkdir(parents=True, exist_ok=True)
     (ra / "bo_cuc_tep_khong_doc.txt").write_text("\n".join(dong) + "\n", encoding="utf-8")
 
@@ -131,7 +99,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ra = a.ra.resolve()
     if ra == GOC_REPO or GOC_REPO in ra.parents:
         ap.error("--ra phải nằm ngoài thư mục repo: báo cáo chứa số liệu thật")
-    du_lieu, ghi_chu, bo = _nap(a)
+    doc, bo = _nap(a)
+    du_lieu, ghi_chu = doc.du_lieu, doc.ghi_chu
     if bo:
         _ghi_bo_cuc(ra, bo)          # ghi TRƯỚC khi lập: không đọc được tệp nào là lúc cần bố cục nhất
         print(f"Đã ghi bo_cuc_tep_khong_doc.txt vào {ra}")
@@ -145,17 +114,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         (ra / "xem_danh_muc.txt").write_text("\n".join(xem_danh_muc(dong)) + "\n", encoding="utf-8")
         print(f"Đã ghi xem_danh_muc.txt vào {ra}")
         return 0
-    if "ton_kho" not in du_lieu:
-        du_lieu.pop("ton_kho_truoc", None)
-    elif a.kiem_ke is not None:
-        kiem_ke: Optional[KiemKe] = None
-        try:
-            kiem_ke = load_kiem_ke_xlsx_bytes(a.kiem_ke.read_bytes())
-        except ValueError as exc:      # bảng đếm hỏng không được làm mất cả báo cáo; người chạy thấy ngay cách sửa
-            print(f"Không dùng được bảng đếm kho: {exc}")
-            ghi_chu.append("Bảng đếm kho: đọc không được nên không so.")
-        if kiem_ke is not None:
-            du_lieu["kiem_ke"] = kiem_ke
+    if "ton_kho" in du_lieu and "kiem_ke" in doc.khong_dung:          # người chạy thấy ngay cách sửa
+        print(f"Không dùng được bảng đếm kho: {doc.khong_dung['kiem_ke']}")
     if a.ton_kho_2 is not None and "kiem_ke" in du_lieu:
         kho_2 = inv_import.load_xlsx_bytes(a.ton_kho_2.read_bytes())
         try:
@@ -167,8 +127,6 @@ def main(argv: Optional[list[str]] = None) -> int:
             du_lieu["kho_khac"] = (kho_2, dem_2)
         else:
             ghi_chu.append("Kho thứ hai: đọc không chắc chắn nên không dùng, chưa tìm được hàng chuyển kho quên ghi phiếu.")
-    if a.so_chi_tiet is not None and "ton_kho" in du_lieu:
-        du_lieu["so_chi_tiet"] = load_so_chi_tiet_xlsx_bytes(a.so_chi_tiet.read_bytes())
     if "ton_kho" in du_lieu:
         da_dem: set[str] = set()
         for tep in a.phieu_ky_truoc:

@@ -19,8 +19,8 @@ QUYẾT ĐỊNH (chốt 21/11/2026 ở #218, uỷ quyền chủ dự án, đảo
 HAI NHÓM, KHÁC NGƯỠNG
 ---------------------
 - `gpu`: route chạm model hoặc embedding/xếp hạng lại nặng: `POST /chat`, `/ocr`, `/ocr/freight`, `/upload`, `/knowledge/search`, `/knowledge/documents`. Mặc định 30 lượt/phút, đỉnh 10.
-- `tools`: route tất định `/tools/*` và `/mcp/*`, rẻ hơn nhiều. Mặc định 300 lượt/phút, đỉnh 60.
-Không giới hạn: `/health`, `GET /api/v1/task/{id}` (Body hỏi kết quả mỗi giây), `OPTIONS`, các route đọc nhẹ còn lại.
+- `tools`: route tất định `/tools/*`, `/mcp/*` và `POST /api/v1/health-report/jobs*` (hàng đợi của nó có trần riêng), rẻ hơn nhiều. Mặc định 300 lượt/phút, đỉnh 60.
+Không giới hạn: `/health`, `GET /api/v1/task/{id}` và `GET /api/v1/health-report/jobs/{id}` (Body hỏi kết quả mỗi vài giây), `OPTIONS`, các route đọc nhẹ còn lại.
 
 NÚM (R5, đọc lúc gọi; `0` ở số lượt/phút = tắt nhóm đó; giá trị hỏng thì dịch vụ KHÔNG khởi động, vì đặt sai mà chạy tiếp là tưởng đã bảo vệ)
     RATE_LIMIT_GPU_PER_MIN, RATE_LIMIT_GPU_BURST, RATE_LIMIT_TOOLS_PER_MIN, RATE_LIMIT_TOOLS_BURST
@@ -105,7 +105,7 @@ def nhom_cua(method: str, path: str) -> Optional[str]:
         return None
     if method == "POST" and path in _ROUTE_GPU:
         return NHOM_GPU
-    if path.startswith("/tools/") or path.startswith("/mcp/"):
+    if path.startswith(("/tools/", "/mcp/")) or (method == "POST" and path.startswith("/api/v1/health-report/")):
         return NHOM_TOOLS
     return None
 

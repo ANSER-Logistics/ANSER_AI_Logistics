@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from src.api import gioi_han_toc_do, hmac_auth
+from src.api.bao_cao_nen import kho_bao_cao
 from src.api.dependencies import (
     API_AUTH_TOKEN,
     RUNTIME_PROFILE,
@@ -81,6 +82,7 @@ async def lifespan(app: FastAPI):
     yield
     if tham_do is not None:
         tham_do.cancel()
+    kho_bao_cao.dung()                # tiến trình con đang lập báo cáo không được sống lâu hơn Brain
     # Shutdown — close the shared HTTP client pool
     from src.core.utils import HttpClientPool
     await HttpClientPool.close()
@@ -321,6 +323,7 @@ async def health():
 
 
 # Register routers
+from src.api.routes.bao_cao_nen import router as bao_cao_nen_router
 from src.api.routes.chat import router as chat_router
 from src.api.routes.documents import router as documents_router
 from src.api.routes.knowledge import router as knowledge_router
@@ -341,6 +344,7 @@ _CAN_TOKEN = [Depends(auth_guard_hmac)]
 
 app.include_router(chat_router, dependencies=_CAN_TOKEN)
 app.include_router(documents_router, dependencies=_CAN_TOKEN)
+app.include_router(bao_cao_nen_router, dependencies=_CAN_TOKEN)   # khám sổ kho chạy nền (#407)
 app.include_router(tools_router, dependencies=_CAN_TOKEN)   # tầng tool tất định — n8n + agentic dùng chung
 app.include_router(knowledge_router, dependencies=_CAN_TOKEN)  # nạp/tra cứu kho tri thức (RAG), có workspace
 app.include_router(mcp_router, dependencies=_CAN_TOKEN)     # MCP bọc đúng manifest trên (không định nghĩa lại)
