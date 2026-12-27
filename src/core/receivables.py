@@ -6,7 +6,8 @@ CÁI NÀY LÀM ĐƯỢC, CÁI KIA KHÔNG
 Đầu vào là số dư từng đối tác, không có ngày hoá đơn. Nên:
 
   làm được   mức độ tập trung · số dư ngược dấu · đối tác trùng · vừa mua vừa
-             bán · mã số thuế sai · phải thu quy ra bao nhiêu ngày giá vốn
+             bán · mã số thuế sai · phải thu bằng bao nhiêu ngày doanh thu
+             (chỉ khi được đưa doanh thu cùng kỳ)
   KHÔNG làm  tuổi nợ (30/60/90 ngày) · nợ quá hạn · dự báo thu tiền
 
 Tuổi nợ cần đầu vào khác, mỗi dòng một hoá đơn: `tuoi_no()` ở cuối tệp.
@@ -14,29 +15,61 @@ Tuổi nợ cần đầu vào khác, mỗi dòng một hoá đơn: `tuoi_no()` �
 Ranh giới này được viết thẳng vào kết quả trả về (`không_phân_tích_được`) để
 không ai đọc báo cáo rồi tưởng đã có phân tích tuổi nợ.
 
-VÌ SAO TẬP TRUNG KHÁCH HÀNG LÀ RỦI RO CAO NHẤT VỚI DOANH NGHIỆP NHỎ
--------------------------------------------------------------------
-Số liệu thật của khách pilot: phải thu 3,88 tỷ trong khi tồn kho 2,87 tỷ — tiền
-nằm ở khách nhiều hơn nằm ở kho. Hai khách lớn nhất chiếm 56% phải thu. Một
-khách chậm trả là cả doanh nghiệp đứng hình, và đó không phải chuyện kho vận.
-Phần mềm kế toán trình bày công nợ theo danh sách; danh sách không làm ai giật
-mình, một tỷ lệ phần trăm thì có.
+BẢNG SỐ DƯ CHỈ ĐỦ ĐỂ HỎI
+------------------------
+Mỗi đối tác một con số, không thấy phiếu nào. Nên trừ mã số thuế sai số kiểm tra,
+mọi phát hiện ở đây là câu hỏi cho kế toán: kể đủ các nguyên nhân có thể, kể cả
+chuyện bình thường (tiền ứng trước) và chuyện do chính công ty gửi chứng từ chậm.
+
+Khách nợ tập trung hay phải thu nhiều ngày KHÔNG phải lỗi sổ, chỉ là tin kinh
+doanh: luôn ở mức thấp. Đã gặp trên sổ thật: tiền nằm ở khách nhiều hơn nằm ở kho,
+mà danh sách công nợ của phần mềm kế toán không làm ai để ý.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any, Iterable, Optional
 
+from src.core.bieu_mau import _tien
 from src.core.findings import finding, sap_xep
-from src.core.partner_import import KhoanNo, Partner
+from src.core.partner_import import KHACH_HANG, NHA_CUNG_CAP, KhoanNo, Partner
 from src.core.tax_id import chuan_hoa, kiem_ma_so_thue
+from src.core.utils import bo_dau
 
 # --- Ngưỡng nghiệp vụ (đổi được, có lý do) --------------------------------
-_MOT_KHACH_PCT = 20.0     # một khách vượt 1/5 phải thu = mất khách đó là mất mảng lớn
-_BA_KHACH_PCT = 50.0      # ba khách vượt một nửa = doanh nghiệp phụ thuộc số ít
-_NGAY_PHAI_THU_CAO = 90   # quá 90 ngày giá vốn là vốn bị chiếm dụng quá lâu
+_MOT_KHACH_PCT = 20.0     # một khách từ 1/5 phải thu
+_BA_KHACH_PCT = 50.0      # ba khách từ một nửa phải thu
+# Từ sáu khách còn nợ trở xuống thì ba khách đầu LUÔN chiếm ít nhất một nửa, dù ai cũng nợ bằng
+# nhau: hai ngưỡng trên vô nghĩa, chỉ nêu khi một khách vượt hẳn mức dưới.
+_IT_KHACH = 6
+_MOT_KHACH_PCT_KHI_IT = 40.0
+# Khoản nợ lặt vặt không được làm danh sách trông như nhiều khách: chỉ đếm số khách nợ lớn nhất
+# cần để gom đủ phần còn lại sau khi bỏ 1% nhỏ nhất.
+_PHAN_LAT_VAT_PCT = 1.0
+_NGAY_PHAI_THU_CAO = 90   # phải thu từ 90 ngày doanh thu
 _TIEN_TOL = 1.0           # đồng
+
+# Tên đối tác (đã bỏ dấu) có dấu hiệu là chi nhánh hay cửa hàng của một công ty khác.
+# Chữ CN giữa tên thường là công nghiệp, công nghệ ("Công ty TNHH SX CN ..."), nên chỉ nhận khi có
+# số đi kèm, đứng đầu hay cuối tên, sau dấu gạch, hoặc trong ngoặc.
+_TEN_CHI_NHANH_RE = re.compile(
+    r"\b(?:chi nhanh|cua hang|ch\d*|showroom|dia diem kinh doanh|van phong dai dien|vpdd|co so \d+)\b"
+    r"|\b(?<!khu )(?<!cp )(?<!tnhh )cn ?(?:so )?\d+\b|(?:^|[-–—(,/] ?)cn\b(?! viet\b)|\b(?<!khu )(?<!thiet bi )cn$"
+)
+
+# Với khách thì mình XUẤT hoá đơn, với nhà cung cấp thì mình NHẬN hoá đơn: việc cần làm khác nhau.
+_SUA_MST = {
+    KHACH_HANG: "Hỏi lại khách, tra trên trang của Cục Thuế rồi sửa danh mục trước khi xuất "
+                "hoá đơn tiếp theo.",
+    NHA_CUNG_CAP: "So với hoá đơn họ đã xuất và trang tra cứu của Cục Thuế rồi sửa danh mục. "
+                  "Nếu chính hoá đơn mua ghi sai thì hỏi kế toán trước khi khấu trừ thuế.",
+}
+_BO_SUNG_MST = {
+    KHACH_HANG: "Hỏi khách rồi bổ sung trước lần xuất hoá đơn tiếp theo.",
+    NHA_CUNG_CAP: "Lấy mã trên hoá đơn họ đã xuất để bổ sung vào danh mục.",
+}
 
 
 def _so_du(p: Partner) -> float:
@@ -64,84 +97,156 @@ def _khoa(p: Partner) -> str:
     return f"mst:{mst}" if mst else f"ma:{p.code.strip().upper()}"
 
 
+def _gom(ds: Iterable[Partner]) -> dict[str, list[Partner]]:
+    """
+    Đối tác theo khoá gộp. Một pháp nhân có thể có nhiều mã (tách theo nơi giao hàng), nên phải giữ
+    đủ, xếp theo mã để kết quả không phụ thuộc thứ tự dòng trong tệp.
+    """
+    ra: dict[str, list[Partner]] = {}
+    for p in sorted(ds, key=lambda p: p.code):
+        ra.setdefault(_khoa(p), []).append(p)
+    return ra
+
+
+def _tong_da_biet(ds: list[Partner]) -> Optional[float]:
+    """Tổng các số dư ĐÃ BIẾT; không mã nào biết thì None, không phải 0."""
+    biet = [p.balance for p in ds if p.balance is not None]
+    return sum(biet) if biet else None
+
+
+def _cac_ma(ds: list[Partner]) -> str:
+    return ", ".join(p.code for p in ds)
+
+
+def _dem_chua_biet(*nhom: list[Partner]) -> dict[str, Any]:
+    """Phần bằng chứng nói tổng còn thiếu mấy mã; đủ hết, hoặc cả vai đều chưa biết, thì rỗng."""
+    n = sum(len(_chua_biet(ds)) for ds in nhom if _tong_da_biet(ds) is not None)
+    return {"số_mã_chưa_có_số_dư": n} if n else {}
+
+
 # ---------------------------------------------------------------------------
 # Từng phép kiểm
 # ---------------------------------------------------------------------------
 
-def _kiem_so_du_nguoc_dau(ds: list[Partner], la_khach: bool) -> list[dict[str, Any]]:
+def _kiem_so_du_nguoc_dau(
+    ds: list[Partner], la_khach: bool, ben_kia: Iterable[Partner] = ()
+) -> list[dict[str, Any]]:
     """
-    Phải thu âm = khách đã trả nhiều hơn số nợ. Phải trả âm = mình trả thừa NCC.
+    Phải thu âm = khách đã trả nhiều hơn số nợ ghi sổ. Phải trả âm = mình đã trả nhiều hơn số nợ.
 
-    Cả hai đều là TIỀN THẬT đang nằm sai chỗ, và cả hai đều không hiện lên
-    trong bất kỳ báo cáo tổng nào vì chúng bị số dương của người khác che mất.
+    Thường là tiền ứng trước, hoặc chứng từ của bên kia chưa vào sổ. Số âm không hiện lên trong
+    báo cáo tổng nào vì bị số dương của người khác che mất, nên phải nêu riêng từng đối tác.
+
+    `ben_kia` là danh sách của vai còn lại: khách âm mà cũng là nhà cung cấp (hoặc ngược lại) thì
+    nói luôn ở đây, không ra phát hiện thứ hai cho cùng đối tác.
     """
+    theo_ben_kia = _gom(ben_kia)
     ra: list[dict[str, Any]] = []
     for p in ds:
         v = _so_du(p)
         if v >= -_TIEN_TOL:
             continue
+        bang_chung: dict[str, Any] = {"số_dư": v, "mã_số_thuế": p.tax_id or None}
+        so_tien = _tien(round(abs(v)))
+        kia = theo_ben_kia.get(_khoa(p))
         if la_khach:
-            tieu_de = "Khách hàng có số dư phải thu ÂM"
-            goi_y = ("Khách đã trả nhiều hơn số nợ ghi nhận: tiền về rồi mà hoá đơn "
-                     "chưa xuất, hoặc một khoản mua hàng của chính đối tác này bị ghi "
-                     "vào tài khoản phải thu. Đối chiếu sao kê với sổ chi tiết.")
+            tieu_de = "Khách hàng có số dư phải thu âm"
+            goi_y = (
+                f"Khách này đang dư {so_tien} đồng, tức sổ ghi khách đã trả nhiều hơn số nợ. "
+                "Hỏi kế toán: đây là tiền khách ứng trước (bình thường), hàng đã giao mà chưa ghi "
+                "doanh thu (kể cả vì công ty gửi chứng từ giao hàng chậm), hay tiền của khách khác "
+                "ghi nhầm sang? Nếu đã giao hàng thì phải có hoá đơn từ ngày giao. Nếu chưa giao "
+                "thì để nguyên là khách trả trước. Dịch vụ thu tiền trước thì khác: hỏi kế toán "
+                "khi nào phải lập hoá đơn."
+            )
+            if kia:
+                tieu_de += ", cũng là nhà cung cấp"
+                bang_chung |= {"mã_nhà_cung_cấp": _cac_ma(kia),
+                               "số_dư_phải_trả": _tong_da_biet(kia)} | _dem_chua_biet(kia)
+                goi_y += (
+                    " Đối tác này cũng là nhà cung cấp, nên xem thêm có khoản mua hàng nào của họ "
+                    "đang ghi bên phải thu không."
+                )
         else:
-            tieu_de = "Nhà cung cấp có số dư phải trả ÂM"
-            goi_y = ("Đã trả nhiều hơn số nợ: tiền của mình đang nằm ở nhà cung cấp. "
-                     "Đối chiếu để trừ vào đơn sau hoặc đòi lại.")
+            tieu_de = "Nhà cung cấp có số dư phải trả âm"
+            goi_y = (
+                f"Sổ ghi đã trả nhà cung cấp này nhiều hơn số nợ {so_tien} đồng. Hỏi kế toán, theo "
+                "thứ tự: (1) hoá đơn mua đã có mà chưa vào sổ, kể cả vì công ty gửi hoá đơn chậm; "
+                "(2) tiền ứng trước cho đơn chưa giao (bình thường); (3) trả nhầm hoặc trả hai "
+                "lần. Chưa loại trừ hai khả năng đầu thì chưa nên coi đây là tiền trả thừa."
+            )
+            if kia:
+                tieu_de += ", cũng là khách hàng"
+                bang_chung |= {"mã_khách_hàng": _cac_ma(kia),
+                               "số_dư_phải_thu": _tong_da_biet(kia)} | _dem_chua_biet(kia)
+                goi_y += (
+                    " Đối tác này cũng là khách hàng, nên xem thêm có khoản bán hàng nào cho họ "
+                    "đang ghi bên phải trả không."
+                )
         ra.append(finding(
             "negative_receivable" if la_khach else "negative_payable",
-            "trung bình", tieu_de,
-            {"số_dư": v, "mã_số_thuế": p.tax_id or None},
+            "trung bình", tieu_de, bang_chung,
             goi_y, code=p.code, product=p.label(), money_impact=abs(v),
         ))
     return ra
 
 
 def _kiem_tap_trung(khach: list[Partner]) -> list[dict[str, Any]]:
-    """Bao nhiêu phần trăm phải thu nằm ở một khách, và ở ba khách lớn nhất."""
+    """
+    Bao nhiêu phần trăm phải thu nằm ở một khách, và ở ba khách lớn nhất. Một phát hiện, mức thấp.
+
+    Hai tỷ lệ nằm chung một phát hiện vì khách đầu cũng nằm trong ba khách đầu: tách ra là đếm
+    một khoản nợ hai lần.
+    """
     duong = [p for p in khach if _so_du(p) > _TIEN_TOL]
     tong = _tong(duong)
     if tong <= _TIEN_TOL or not duong:
         return []
 
     xep = sorted(duong, key=lambda p: -_so_du(p))
-    ra: list[dict[str, Any]] = []
+    dau, ba = xep[0], xep[:3]
+    pct = _so_du(dau) / tong * 100
+    pct3 = _tong(ba) / tong * 100
+    # Số khách nợ lớn nhất cần để gom đủ 99% phải thu.
+    con_lai, dang_ke = tong, 0
+    while con_lai * 100 > tong * _PHAN_LAT_VAT_PCT:
+        con_lai -= _so_du(xep[dang_ke])
+        dang_ke += 1
+    # Cả sổ chỉ vài khách mà hai người giữ gần hết thì khách đầu luôn chiếm từ một nửa trở lên, không nói lên điều gì. Sổ đông khách
+    # mà vẫn vậy thì đó là ca tập trung nặng nhất, phải nói.
+    if len(duong) <= 2 or dang_ke <= 2 and len(duong) - dang_ke <= _IT_KHACH:
+        return []
+    if dang_ke <= _IT_KHACH:
+        if pct <= _MOT_KHACH_PCT_KHI_IT:
+            return []
+    elif pct < _MOT_KHACH_PCT and pct3 < _BA_KHACH_PCT:
+        return []
 
+    tieu_de = f"Khách nợ nhiều nhất chiếm {pct:.0f}% tiền phải thu"
+    bang_chung: dict[str, Any] = {
+        "khách": dau.label(), "số_dư": _so_du(dau),
+        "tổng_phải_thu": round(tong), "tỷ_lệ_%": round(pct, 1),
+    }
+    # Chỉ có ba khách nợ đáng kể thì "ba khách đầu chiếm 100%" không nói thêm gì.
+    if dang_ke > len(ba):
+        tieu_de += f", ba khách đầu chiếm {pct3:.0f}%"
+        bang_chung |= {
+            "ba_khách_đầu": [p.label() for p in ba],
+            "số_dư_ba_khách_đầu": [_so_du(p) for p in ba],
+            "tỷ_lệ_ba_khách_đầu_%": round(pct3, 1),
+        }
     # Tỷ lệ chỉ tính trên khách ĐÃ CÓ số dư. Có khách chưa biết số dư thì mẫu số
     # thật còn lớn hơn và tỷ lệ thật thấp hơn: nói ra trong bằng chứng, để người
-    # đọc không tưởng "56%" là con số đầy đủ.
-    thieu = len(_chua_biet(khach))
-    them: dict[str, Any] = {"khách_chưa_có_số_dư": thieu} if thieu else {}
-
-    dau = xep[0]
-    pct = _so_du(dau) / tong * 100
-    if pct >= _MOT_KHACH_PCT:
-        ra.append(finding(
-            "customer_concentration", "cao",
-            f"Một khách chiếm {pct:.0f}% tổng phải thu",
-            {"khách": dau.label(), "số_dư": _so_du(dau),
-             "tổng_phải_thu": round(tong), "tỷ_lệ_%": round(pct, 1)} | them,
-            "Khách này chậm trả là dòng tiền cả công ty bị ảnh hưởng. Đặt hạn mức "
-            "công nợ và điều kiện thanh toán riêng cho nhóm khách lớn.",
-            code=dau.code, product=dau.label(), money_impact=_so_du(dau),
-        ))
-
-    if len(xep) >= 3:
-        ba = sum(_so_du(p) for p in xep[:3])
-        pct3 = ba / tong * 100
-        if pct3 >= _BA_KHACH_PCT:
-            ra.append(finding(
-                "customer_concentration", "cao",
-                f"Ba khách lớn nhất chiếm {pct3:.0f}% tổng phải thu",
-                {"khách": [p.label() for p in xep[:3]],
-                 "số_dư": [_so_du(p) for p in xep[:3]],
-                 "tổng_phải_thu": round(tong), "tỷ_lệ_%": round(pct3, 1)} | them,
-                "Doanh nghiệp đang phụ thuộc số ít khách. Theo dõi riêng nhóm này "
-                "hằng tuần thay vì gộp chung vào báo cáo công nợ.",
-                money_impact=ba,
-            ))
-    return ra
+    # đọc không tưởng tỷ lệ này là con số đầy đủ.
+    if thieu := len(_chua_biet(khach)):
+        bang_chung["khách_chưa_có_số_dư"] = thieu
+    return [finding(
+        "customer_concentration", "thấp", tieu_de, bang_chung,
+        "Đây không phải lỗi sổ. Bảng này chỉ có khách đang nợ, khách trả ngay không nằm ở đây, nên "
+        "chưa nói được công ty có phụ thuộc vài khách hay không: muốn biết phải xem doanh thu. Có "
+        "thể xem các khách này có khoản nào quá hạn không (cần sổ chi tiết công nợ).",
+        code=dau.code, product=dau.label(), money_impact=_so_du(dau),
+    )]
 
 
 def _kiem_vua_mua_vua_ban(
@@ -150,55 +255,54 @@ def _kiem_vua_mua_vua_ban(
     """
     Cùng một pháp nhân nằm ở cả hai danh sách.
 
-    Hai số dư của cùng một đối tác nên được nhìn cùng lúc: nếu cùng dương thì
-    bù trừ được, đỡ phải chuyển tiền hai chiều. Nếu số dư khách ÂM còn số dư
-    nhà cung cấp bằng 0 thì gần như chắc chắn nghiệp vụ MUA đã bị ghi nhầm vào
-    tài khoản phải thu.
+    Hai số dư của cùng một đối tác nên được nhìn cùng lúc: nếu cùng dương thì có
+    thể bù trừ, đỡ phải chuyển tiền hai chiều. Số dư ÂM ở vai nào thì
+    `_kiem_so_du_nguoc_dau` đã nêu kèm vai kia, ở đây không nêu lại.
+
+    Một pháp nhân có nhiều mã thì cộng các mã lại và ra MỘT phát hiện: xét từng mã thì cùng một
+    khoản phải trả bị đem bù trừ nhiều lần.
     """
-    theo_ncc: dict[str, Partner] = {_khoa(p): p for p in ncc}
+    theo_ncc = _gom(ncc)
     ra: list[dict[str, Any]] = []
-    for k in khach:
-        n = theo_ncc.get(_khoa(k))
+    for khoa, k in _gom(khach).items():
+        n = theo_ncc.get(khoa)
         if n is None:
             continue
-        thu, tra = _so_du(k), _so_du(n)
-        if abs(thu) <= _TIEN_TOL and abs(tra) <= _TIEN_TOL:
-            continue
-
+        no_thu, no_tra = _tong_da_biet(k), _tong_da_biet(n)
+        thu, tra = no_thu or 0.0, no_tra or 0.0
+        thieu = _chua_biet(k + n)
         bang_chung = {
-            "mã_khách_hàng": k.code, "số_dư_phải_thu": thu,
-            "mã_nhà_cung_cấp": n.code, "số_dư_phải_trả": tra,
-            "mã_số_thuế": k.tax_id or n.tax_id or None,
-        }
+            "mã_khách_hàng": _cac_ma(k), "số_dư_phải_thu": no_thu,
+            "mã_nhà_cung_cấp": _cac_ma(n), "số_dư_phải_trả": no_tra,
+            "mã_số_thuế": next((p.tax_id for p in k + n if p.tax_id), None),
+        } | _dem_chua_biet(k, n)
         if thu > _TIEN_TOL and tra > _TIEN_TOL:
             tien = min(thu, tra)
             ra.append(finding(
                 "partner_both_roles", "trung bình",
-                "Vừa là khách vừa là nhà cung cấp — công nợ hai chiều bù trừ được",
+                "Vừa là khách vừa là nhà cung cấp, công nợ hai chiều có thể bù trừ",
                 bang_chung | {"bù_trừ_được": round(tien)},
-                "Lập biên bản bù trừ công nợ thay vì chuyển tiền hai chiều. "
-                "Cần văn bản có chữ ký hai bên mới được hạch toán bù trừ.",
-                code=k.code, product=k.label(), money_impact=tien,
+                "Hai bên đang nợ lẫn nhau. Nếu muốn bù trừ thay vì chuyển tiền hai chiều: hợp đồng "
+                "phải có điều khoản bù trừ, và hai bên ký biên bản đối chiếu. Hỏi kế toán hợp đồng "
+                "hiện có đủ hai điều này chưa."
+                + (f" Mã {_cac_ma(thieu)} chưa có số dư, nên số bù trừ được có thể khác."
+                   if thieu else ""),
+                code=k[0].code, product=k[0].label(), money_impact=tien,
             ))
-        elif thu < -_TIEN_TOL:
-            ra.append(finding(
-                "partner_both_roles", "cao",
-                "Đối tác vừa mua vừa bán, số dư phải thu đang ÂM",
-                bang_chung,
-                "Số dư phải thu âm ở một đối tác cũng là nhà cung cấp thường là do "
-                "nghiệp vụ mua hàng bị ghi vào tài khoản phải thu. Tách lại theo đúng "
-                "vai trò rồi mới đối chiếu số dư.",
-                code=k.code, product=k.label(), money_impact=abs(thu),
-            ))
-        else:
-            ra.append(finding(
-                "partner_both_roles", "thấp",
-                "Đối tác vừa là khách vừa là nhà cung cấp",
-                bang_chung,
-                "Theo dõi cả hai chiều để không bỏ sót cơ hội bù trừ khi cả hai "
-                "số dư cùng phát sinh.",
-                code=k.code, product=k.label(),
-            ))
+            continue
+        if any(_so_du(p) < -_TIEN_TOL for p in k + n) or (thu <= _TIEN_TOL and tra <= _TIEN_TOL):
+            continue
+        ra.append(finding(
+            "partner_both_roles", "thấp",
+            "Đối tác vừa là khách vừa là nhà cung cấp",
+            bang_chung,
+            f"Mã {_cac_ma(thieu)} chưa biết số dư nên chưa nói được hai bên có đang nợ lẫn nhau hay "
+            "không. Hỏi kế toán số dư của mã này, rồi mới xét chuyện bù trừ."
+            if thieu else
+            "Không phải lỗi, chỉ để biết. Khi hai bên cùng nợ nhau thì có thể bù trừ, nếu hợp "
+            "đồng có điều khoản bù trừ và hai bên ký biên bản đối chiếu.",
+            code=k[0].code, product=k[0].label(),
+        ))
     return ra
 
 
@@ -213,14 +317,13 @@ def _kiem_ma_so_thue(ds: list[Partner], nhan: str) -> list[dict[str, Any]]:
             ra.append(finding(
                 "invalid_tax_id", "cao",
                 f"Mã số thuế {nhan} không hợp lệ",
-                {"mã_số_thuế": p.tax_id, "lý_do": kq.ly_do, "số_dư": _so_du(p)},
-                "Hoá đơn xuất với mã số thuế sai có thể bị bên mua từ chối và bị loại "
-                "khấu trừ. Kiểm tra lại trên tra cứu của Tổng cục Thuế rồi sửa trong "
-                "danh mục đối tác.",
+                {"mã_số_thuế": p.tax_id, "lý_do": kq.ly_do, "số_dư": p.balance},
+                "Có thể gõ nhầm chữ số khi tạo đối tác, hoặc mã công ty đưa cho kế toán đã sai "
+                "sẵn. " + _SUA_MST[nhan],
                 code=p.code, product=p.label(),
             ))
         elif kq.la_dinh_danh_ca_nhan:
-            # Đúng khuôn theo Thông tư 86/2024/TT-BTC — không phải lỗi, chỉ là
+            # Số định danh 12 số dùng thay mã số thuế của cá nhân: không phải lỗi, chỉ là
             # không có số kiểm tra để đối chiếu. Báo ở đây là buộc tội nhầm.
             pass
         elif kq.hop_le is None and p.tax_id.strip():
@@ -228,17 +331,18 @@ def _kiem_ma_so_thue(ds: list[Partner], nhan: str) -> list[dict[str, Any]]:
                 "invalid_tax_id", "trung bình",
                 f"Mã số thuế {nhan} không đúng khuôn",
                 {"mã_số_thuế": p.tax_id, "lý_do": kq.ly_do},
-                "Mã số thuế phải là 10 chữ số, 13 chữ số cho đơn vị phụ thuộc, hoặc "
-                "12 chữ số nếu là số định danh cá nhân.",
+                "Mã số thuế trong nước có 10 chữ số, 13 chữ số cho đơn vị phụ thuộc, hoặc 12 chữ "
+                "số nếu là số định danh cá nhân. Đối tác nước ngoài có thể dùng mã của nước họ, "
+                "khi đó không phải lỗi. " + _SUA_MST[nhan],
                 code=p.code, product=p.label(),
             ))
         elif kq.hop_le is None and p.la_phap_nhan():
             ra.append(finding(
                 "missing_tax_id", "trung bình",
                 f"Tổ chức nhưng chưa có mã số thuế trong danh mục {nhan}",
-                {"tên": p.name, "số_dư": _so_du(p)},
-                "Tên có dạng tổ chức thì bắt buộc phải có mã số thuế để xuất hoá đơn. "
-                "Bổ sung trước lần xuất hoá đơn tiếp theo.",
+                {"tên": p.name, "số_dư": p.balance},
+                "Tên có dạng tổ chức. Tổ chức trong nước thường có mã số thuế, tổ chức nước ngoài "
+                "thì có thể không. Có thể công ty chưa đưa mã cho kế toán. " + _BO_SUNG_MST[nhan],
                 code=p.code, product=p.label(),
             ))
 
@@ -248,38 +352,67 @@ def _kiem_ma_so_thue(ds: list[Partner], nhan: str) -> list[dict[str, Any]]:
     for mst, nhom in sorted(theo_mst.items()):
         if len(nhom) < 2:
             continue
+        tong = _tong_da_biet(nhom)
+        bang_chung: dict[str, Any] = {
+            "mã_số_thuế": mst,
+            "các_mã": [p.code for p in nhom],
+            "tên": [p.name for p in nhom],
+            "số_dư_từng_mã": [p.balance for p in nhom],
+            "tổng_số_dư": None if tong is None else round(tong),
+        } | _dem_chua_biet(nhom)
+        # Chỉ mã 10 số mới có thể thiếu 3 số cuối của chi nhánh. Mọi mã cùng một tên thì tên không
+        # cho biết mã nào là chi nhánh.
+        khac_ten = len({bo_dau(p.name) for p in nhom}) > 1
+        nhanh = [p.code for p in nhom
+                 if len(mst) == 10 and khac_ten and _TEN_CHI_NHANH_RE.search(bo_dau(p.name))]
+        if nhanh:
+            bang_chung["mã_có_tên_giống_chi_nhánh"] = nhanh
+            goi_y = (
+                f"Tên của {', '.join(nhanh)} giống chi nhánh hoặc cửa hàng. Nếu là chi nhánh có mã "
+                "số thuế 13 số thì ghi đúng mã 13 số cho mã đó, không gộp. Nếu cố ý tách mã theo "
+                "nơi giao hàng thì giữ, chỉ cộng nợ khi đối chiếu. Cũng có thể là tạo trùng. Hỏi "
+                "kế toán trước khi đổi gì."
+            )
+        else:
+            goi_y = (
+                "Có thể công ty cố ý tách mã (theo nơi giao hàng, theo hợp đồng), cũng có thể là "
+                "tạo trùng. Tạo trùng thì công nợ đang bị chia nhỏ, nhìn từng mã sẽ tưởng nợ ít "
+                "hơn thật. Hỏi kế toán các mã này tách có chủ ý không; nếu giữ thì cộng nợ lại khi "
+                "đối chiếu."
+            )
         ra.append(finding(
-            "duplicate_partner", "cao",
+            "duplicate_partner", "trung bình",
             f"Một mã số thuế dùng cho {len(nhom)} mã {nhan} khác nhau",
-            {"mã_số_thuế": mst,
-             "các_mã": [p.code for p in nhom],
-             "tên": [p.name for p in nhom],
-             "số_dư_từng_mã": [_so_du(p) for p in nhom],
-             "tổng_số_dư": round(sum(_so_du(p) for p in nhom))},
-            "Cùng một pháp nhân bị nhập thành nhiều đối tác — công nợ bị chia nhỏ nên "
-            "nhìn nhầm là ai cũng nợ ít. Gộp về một mã rồi đối chiếu lại.",
-            code=nhom[0].code, money_impact=sum(abs(_so_du(p)) for p in nhom),
+            bang_chung, goi_y, code=nhom[0].code,
+            money_impact=None if tong is None else sum(abs(_so_du(p)) for p in nhom),
         ))
     return ra
 
 
 def _kiem_von_bi_chiem_dung(
-    khach: list[Partner], gia_von_ngay: Optional[float]
+    khach: list[Partner], doanh_thu_ngay: Optional[float], gia_von_ngay: Optional[float]
 ) -> list[dict[str, Any]]:
-    """Phải thu quy ra bao nhiêu ngày giá vốn — cách duy nhất nói 'nhiều' bằng số."""
-    if not gia_von_ngay or gia_von_ngay <= 0:
+    """
+    Phải thu bằng bao nhiêu ngày doanh thu (đã gồm thuế). Không có doanh thu thì không tính.
+
+    KHÔNG chia cho giá vốn: phải thu gồm thuế GTGT và phần lãi, giá vốn thì không, nên số ngày ra
+    cao hơn thật.
+    """
+    if not doanh_thu_ngay or doanh_thu_ngay <= 0:
         return []
     tong = sum(_so_du(p) for p in khach if _so_du(p) > 0)
-    ngay = tong / gia_von_ngay
+    ngay = tong / doanh_thu_ngay
     if ngay < _NGAY_PHAI_THU_CAO:
         return []
     return [finding(
-        "receivable_days_high", "cao",
-        f"Phải thu tương đương {ngay:.0f} ngày giá vốn bán ra",
-        {"tổng_phải_thu": round(tong), "giá_vốn_mỗi_ngày": round(gia_von_ngay),
+        "receivable_days_high", "thấp",
+        f"Phải thu bằng khoảng {ngay:.0f} ngày doanh thu (đã gồm thuế)",
+        {"tổng_phải_thu": round(tong), "doanh_thu_mỗi_ngày": round(doanh_thu_ngay),
+         "giá_vốn_mỗi_ngày": round(gia_von_ngay) if gia_von_ngay and gia_von_ngay > 0 else None,
          "số_ngày": round(ngay, 1), "ngưỡng": _NGAY_PHAI_THU_CAO},
-        "Bán được hàng nhưng tiền chưa về: mỗi ngày bán ra đang phải chờ chừng ấy "
-        "ngày mới thu được. Rút ngắn hạn thanh toán hoặc đặt hạn mức cho khách lớn.",
+        "Đây không phải lỗi sổ. Số ngày này là trung bình cả kỳ, không phải hạn nợ của khách nào. "
+        "Có thể do cho nợ dài, do bán nhiều vào cuối kỳ, hoặc do tiền đã về mà chưa ghi sổ. Muốn "
+        "biết khoản nào quá hạn thì cần sổ chi tiết công nợ.",
         money_impact=tong,
     )]
 
@@ -288,25 +421,36 @@ def _kiem_von_bi_chiem_dung(
 # Điểm vào
 # ---------------------------------------------------------------------------
 
+_THIEU_DOANH_THU = (
+    "Phải thu bằng bao nhiêu ngày bán hàng: chưa tính được, cần doanh thu cùng kỳ (đã gồm thuế). "
+    "Chia cho giá vốn thì ra số ngày cao hơn thật, vì phải thu gồm cả thuế và phần lãi."
+)
+_THIEU_GIA_VON = (
+    "Tồn kho và phải trả bằng bao nhiêu ngày, và chu kỳ tiền mặt: chưa tính được, cần giá vốn cùng kỳ."
+)
+
+
 def audit_partners(
     khach_hang: list[Partner],
     nha_cung_cap: Optional[list[Partner]] = None,
     *,
     gia_von_moi_ngay: Optional[float] = None,
+    doanh_thu_moi_ngay: Optional[float] = None,
 ) -> dict[str, Any]:
     """
-    Soi toàn bộ công nợ. `gia_von_moi_ngay` lấy từ tổng giá trị xuất kho chia
-    số ngày của kỳ — không có thì bỏ qua phép kiểm số ngày, không đoán bừa.
+    Soi toàn bộ công nợ. `doanh_thu_moi_ngay` là doanh thu ĐÃ GỒM THUẾ của kỳ chia số ngày của
+    kỳ; không có thì bỏ qua phép kiểm số ngày, không đoán bừa. `gia_von_moi_ngay` chỉ để ghi kèm:
+    có giá vốn mà không có doanh thu thì kết quả nói rõ là chưa tính được số ngày.
     """
     ncc = list(nha_cung_cap or [])
     fs: list[dict[str, Any]] = []
-    fs += _kiem_so_du_nguoc_dau(khach_hang, la_khach=True)
-    fs += _kiem_so_du_nguoc_dau(ncc, la_khach=False)
+    fs += _kiem_so_du_nguoc_dau(khach_hang, la_khach=True, ben_kia=ncc)
+    fs += _kiem_so_du_nguoc_dau(ncc, la_khach=False, ben_kia=khach_hang)
     fs += _kiem_tap_trung(khach_hang)
     fs += _kiem_vua_mua_vua_ban(khach_hang, ncc)
-    fs += _kiem_ma_so_thue(khach_hang, "khách hàng")
-    fs += _kiem_ma_so_thue(ncc, "nhà cung cấp")
-    fs += _kiem_von_bi_chiem_dung(khach_hang, gia_von_moi_ngay)
+    fs += _kiem_ma_so_thue(khach_hang, KHACH_HANG)
+    fs += _kiem_ma_so_thue(ncc, NHA_CUNG_CAP)
+    fs += _kiem_von_bi_chiem_dung(khach_hang, doanh_thu_moi_ngay, gia_von_moi_ngay)
 
     phai_thu = sum(_so_du(p) for p in khach_hang if _so_du(p) > 0)
     phai_tra = sum(_so_du(p) for p in ncc if _so_du(p) > 0)
@@ -333,8 +477,10 @@ def audit_partners(
             "(chưa biết, không phải bằng 0) — tổng phải thu, phải trả và các tỷ lệ "
             "tập trung chỉ tính trên những dòng còn lại."
         )
-    if gia_von_moi_ngay and gia_von_moi_ngay > 0:
-        tom_tat["phải_thu_quy_ra_ngày"] = round(phai_thu / gia_von_moi_ngay, 1)
+    if doanh_thu_moi_ngay and doanh_thu_moi_ngay > 0:
+        tom_tat["phải_thu_quy_ra_ngày"] = round(phai_thu / doanh_thu_moi_ngay, 1)
+    elif gia_von_moi_ngay and gia_von_moi_ngay > 0:
+        tom_tat["không_phân_tích_được"].append(_THIEU_DOANH_THU)
     return {"findings": sap_xep(fs), "summary": tom_tat}
 
 
@@ -344,6 +490,7 @@ def suc_khoe_von_luu_dong(
     phai_tra: float,
     ton_kho: float,
     gia_von_moi_ngay: Optional[float] = None,
+    doanh_thu_moi_ngay: Optional[float] = None,
 ) -> dict[str, Any]:
     """
     Ba con số kế toán quy về một câu hỏi: bao nhiêu tiền của mình đang không nằm
@@ -351,6 +498,11 @@ def suc_khoe_von_luu_dong(
 
     Phải thu và tồn kho là tiền mình đã bỏ ra chưa thu về; phải trả là tiền
     người khác cho mình dùng tạm. Hiệu số là vốn thực sự bị kẹt.
+
+    Phải thu quy ra ngày theo DOANH THU ĐÃ GỒM THUẾ, tồn kho và phải trả theo GIÁ VỐN. Thiếu doanh
+    thu hoặc giá vốn thì không có số ngày tương ứng và chu kỳ tiền mặt, và nói ra là thiếu gì. Phải trả cũng gồm
+    thuế mà giá vốn thì không, nên số ngày phải trả vẫn hơi cao hơn thật: muốn đúng thì cần giá trị
+    mua vào đã gồm thuế.
     """
     ket = phai_thu + ton_kho - phai_tra
     ra: dict[str, Any] = {
@@ -359,14 +511,20 @@ def suc_khoe_von_luu_dong(
         "phải_trả": round(phai_tra),
         "vốn_lưu_động_kẹt": round(ket),
     }
+    ngay_thu = phai_thu / doanh_thu_moi_ngay if doanh_thu_moi_ngay and doanh_thu_moi_ngay > 0 else None
+    if ngay_thu is not None:
+        ra["phải_thu_ngày"] = round(ngay_thu, 1)
     if gia_von_moi_ngay and gia_von_moi_ngay > 0:
-        ra["phải_thu_ngày"] = round(phai_thu / gia_von_moi_ngay, 1)
-        ra["tồn_kho_ngày"] = round(ton_kho / gia_von_moi_ngay, 1)
-        ra["phải_trả_ngày"] = round(phai_tra / gia_von_moi_ngay, 1)
-        # Vòng quay tiền mặt: mua hàng → bán → thu tiền, trừ đi phần được nợ lại.
-        ra["chu_kỳ_tiền_mặt_ngày"] = round(
-            (phai_thu + ton_kho - phai_tra) / gia_von_moi_ngay, 1
-        )
+        ngay_ton, ngay_tra = ton_kho / gia_von_moi_ngay, phai_tra / gia_von_moi_ngay
+        ra["tồn_kho_ngày"] = round(ngay_ton, 1)
+        ra["phải_trả_ngày"] = round(ngay_tra, 1)
+        if ngay_thu is None:
+            ra["chưa_tính_được"] = [_THIEU_DOANH_THU]
+        else:
+            # Vòng quay tiền mặt: mua hàng → bán → thu tiền, trừ đi phần được nợ lại.
+            ra["chu_kỳ_tiền_mặt_ngày"] = round(ngay_ton + ngay_thu - ngay_tra, 1)
+    elif ngay_thu is not None:
+        ra["chưa_tính_được"] = [_THIEU_GIA_VON]
     return ra
 
 

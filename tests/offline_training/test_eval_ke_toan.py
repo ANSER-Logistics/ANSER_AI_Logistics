@@ -127,7 +127,7 @@ def test_moi_ca_gieo_deu_nham_mot_phep_kiem_co_that():
     # Những kind chỉ xuất hiện KHI có lỗi nên không nằm trong bộ dữ liệu sạch.
     chi_khi_co_loi = {"balance_mismatch", "value_sign_conflict", "invalid_tax_id",
                       "duplicate_partner", "missing_tax_id", "vat_rate_review",
-                      "opening_changed"}
+                      "opening_changed", "unit_price_outlier"}
     for c in CAC_CA:
         assert c.mong_doi_kind in (co_that | chi_khi_co_loi), (
             f"ca '{c.ma}' nhắm vào kind '{c.mong_doi_kind}' không phép kiểm nào sinh ra"

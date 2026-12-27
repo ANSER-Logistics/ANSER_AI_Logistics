@@ -21,8 +21,8 @@ HAI CÁCH ĐO CHO HAI LOẠI CÂU HỎI
   Ở đây chấm bắt được / báo oan, kèm khoảng tin cậy.
 
 Gieo lỗi vào chính dữ liệu thật chứ không dựng bảng bịa: một bảng bịa đẹp đẽ
-không có kho khuyến mại giá trị 0, không có hai phương pháp giá vốn chạy song
-song, và không có mã hàng bị sửa hồi tố.
+không có kho khuyến mại giá trị 0, và không có mã hàng mà số cũ đã đổi giữa hai
+lần xuất.
 
 MỘT ĐIỀU PHẢI NÓI THẲNG
 -----------------------
@@ -84,10 +84,10 @@ def chay_ton_kho(luoi: Luoi) -> list[dict[str, Any]]:
                            period_end=r.period_end)["findings"]
 
 
-def chay_doi_tac(kh: Luoi, ncc: Luoi, gia_von_ngay: float | None = None) -> list[dict[str, Any]]:
+def chay_doi_tac(kh: Luoi, ncc: Luoi, doanh_thu_ngay: float | None = None) -> list[dict[str, Any]]:
     return audit_partners(parse_partner_table(kh).partners,
                           parse_partner_table(ncc).partners,
-                          gia_von_moi_ngay=gia_von_ngay)["findings"]
+                          doanh_thu_moi_ngay=doanh_thu_ngay)["findings"]
 
 
 def chay_thue(luoi: Luoi) -> list[dict[str, Any]]:
@@ -99,7 +99,7 @@ def chay_hai_ky(cu: Luoi, moi: Luoi) -> list[dict[str, Any]]:
                                   parse_inventory_table(moi))["findings"]
 
 
-GIA_VON_NGAY = 7_833_688_922 / 223      # từ chính bộ dữ liệu, không đặt bừa
+DOANH_THU_NGAY = 40_000_000             # số ĐẶT RA để phép quy phải thu ra số ngày có chạy; bộ dữ liệu không có doanh thu
 
 
 def chay_tat_ca() -> dict[str, list[dict[str, Any]]]:
@@ -107,7 +107,7 @@ def chay_tat_ca() -> dict[str, list[dict[str, Any]]]:
     return {
         "ton_kho": chay_ton_kho(nap("ton_kho_11_08")),
         "ton_kho_km": chay_ton_kho(nap("ton_kho_km_24_07")),
-        "doi_tac": chay_doi_tac(nap("khach_hang"), nap("nha_cung_cap"), GIA_VON_NGAY),
+        "doi_tac": chay_doi_tac(nap("khach_hang"), nap("nha_cung_cap"), DOANH_THU_NGAY),
         "thue": chay_thue(nap("hang_hoa")),
         "hai_ky": chay_hai_ky(nap("ton_kho_24_07"), nap("ton_kho_11_08")),
     }
@@ -160,17 +160,20 @@ def _gieo_lech_can_doi(d):
 def _gieo_gia_tri_am_sl_duong(d):
     r = _o(d["ton_kho_11_08"], "VT00003")
     r[14] = -abs(float(r[14])) - 1_000
+    r[11] = float(r[5]) + float(r[8]) - r[14]       # dòng vẫn tự cân: phần mềm kế toán luôn tự cân, và dòng không cân thì máy dừng soát
 
 
 def _gieo_het_hang_con_gia_tri(d):
     r = _o(d["ton_kho_11_08"], "VT00004")
-    r[13] = 0
-    r[14] = 5_000_000
+    r[13], r[10] = 0, float(r[4]) + float(r[7])
+    r[14], r[11] = 5_000_000, float(r[5]) + float(r[8]) - 5_000_000
 
 
 def _gieo_gia_nhap_vot(d):
     r = _o(d["ton_kho_11_08"], "VT00005")
-    r[8] = float(r[8]) * 3              # giá trị nhập gấp ba, số lượng giữ nguyên
+    them = float(r[8]) * 2
+    r[8] = float(r[8]) + them           # giá trị nhập gấp ba, số lượng giữ nguyên
+    r[14] = float(r[14]) + them
 
 
 def _gieo_mst_sai(d):
@@ -227,22 +230,17 @@ CAC_CA: tuple[CaGieo, ...] = (
     CaGieo("ton_am", "ton_kho", "Xuất vượt xa số có -> tồn cuối âm",
            _gieo_ton_am, "negative_stock", "VT00001",
            keo_theo=("value_sign_conflict", "cost_drift", "rising_cost_basis",
-                     "falling_cost_basis", "slow_moving", "dead_stock",
-                     "costing_method_mixed")),
+                     "falling_cost_basis", "slow_moving", "dead_stock")),
     CaGieo("lech_can_doi", "ton_kho", "ĐK + Nhập − Xuất ≠ CK",
-           _gieo_lech_can_doi, "balance_mismatch", "VT00002",
-           keo_theo=("costing_method_mixed", "rising_cost_basis")),
+           _gieo_lech_can_doi, "balance_mismatch", "VT00002"),
     CaGieo("gia_tri_am", "ton_kho", "Còn hàng nhưng giá trị âm",
            _gieo_gia_tri_am_sl_duong, "value_sign_conflict", "VT00003",
-           keo_theo=("balance_mismatch", "costing_method_mixed",
-                     "rising_cost_basis", "falling_cost_basis")),
+           keo_theo=("rising_cost_basis", "falling_cost_basis")),
     CaGieo("het_hang_con_tien", "ton_kho", "Hết hàng mà vẫn treo giá trị",
-           _gieo_het_hang_con_gia_tri, "value_sign_conflict", "VT00004",
-           keo_theo=("balance_mismatch", "costing_method_mixed")),
+           _gieo_het_hang_con_gia_tri, "value_sign_conflict", "VT00004"),
     CaGieo("gia_nhap_vot", "ton_kho", "Giá nhập gấp ba",
-           _gieo_gia_nhap_vot, "price_jump", "VT00005",
-           keo_theo=("balance_mismatch", "costing_method_mixed",
-                     "rising_cost_basis", "falling_cost_basis")),
+           _gieo_gia_nhap_vot, "unit_price_outlier", "VT00005",
+           keo_theo=("rising_cost_basis", "falling_cost_basis")),
     CaGieo("mst_sai", "doi_tac", "Mã số thuế sai số kiểm tra",
            _gieo_mst_sai, "invalid_tax_id", "KH00002"),
     CaGieo("mst_trung", "doi_tac", "Hai khách dùng chung một mã số thuế",
@@ -269,7 +267,7 @@ def _chay_lop(lop: str, d: dict[str, Luoi]) -> list[dict[str, Any]]:
     if lop == "ton_kho":
         return chay_ton_kho(d["ton_kho_11_08"])
     if lop == "doi_tac":
-        return chay_doi_tac(d["khach_hang"], d["nha_cung_cap"], GIA_VON_NGAY)
+        return chay_doi_tac(d["khach_hang"], d["nha_cung_cap"], DOANH_THU_NGAY)
     if lop == "thue":
         return chay_thue(d["hang_hoa"])
     if lop == "hai_ky":

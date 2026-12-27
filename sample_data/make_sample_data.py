@@ -223,9 +223,9 @@ _NCC = [
 ]
 
 DOI_TAC = {"khách hàng": _KHACH, "nhà cung cấp": _NCC}
-# Đáp án: vai trò -> [(loại phát hiện, mã)], đối chiếu ở tests/contracts/test_sample_data.py. Phép "ba khách lớn nhất" không gắn mã nào.
+# Đáp án: vai trò -> [(loại phát hiện, mã)], đối chiếu ở tests/contracts/test_sample_data.py. Khách đầu và ba khách đầu nằm chung một phát hiện, gắn mã khách đầu.
 LOI_DOI_TAC: dict[str, list[tuple[str, str]]] = {
-    "khách hàng": [("customer_concentration", ""), ("customer_concentration", "KH001"), ("duplicate_partner", "KH008"),
+    "khách hàng": [("customer_concentration", "KH001"), ("duplicate_partner", "KH008"),
                    ("invalid_tax_id", "KH006"), ("missing_tax_id", "KH007"), ("negative_receivable", "KH005")],
     "nhà cung cấp": [("negative_payable", "NCC004")],
 }
