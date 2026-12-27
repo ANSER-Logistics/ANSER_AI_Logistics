@@ -9,6 +9,8 @@ lệch để chắc rằng parser BÁO chứ không nuốt.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from src.core.inventory import audit_inventory
@@ -394,6 +396,26 @@ _COT4 = ["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn c
     ("Từ ngày 31/06/2026 đến ngày 31/07/2026", (None, None)),
     ("Tháng 6/2026. Hà Nội, ngày 5 tháng 7 năm 2026", ("2026-06-01", "2026-06-30")),
     ("Thông tư số 99/2025/TT-BTC ngày 27/10/2025. Tháng 6 năm 2026", ("2026-06-01", "2026-06-30")),
+    ("Từ 01.06.2026 đến 30.06.2026", ("2026-06-01", "2026-06-30")),
+    ("Từ ngày 01-06-2026 đến ngày 30-06-2026", ("2026-06-01", "2026-06-30")),
+    ("Quý II/2026", ("2026-04-01", "2026-06-30")),
+    ("Từ quý I đến quý IV năm 2026", ("2026-01-01", "2026-12-31")),
+    ("Quý I và quý II năm 2026", (None, None)),
+    ("Từ 01/06/26 đến 30/06/26", (None, None)),
+    ("Từ 1.1 đến 30.6.2026", ("2026-01-01", "2026-06-30")),
+    ("Từ 01-01 đến 30-06-2026", ("2026-01-01", "2026-06-30")),
+    ("Từ 1.6 đến 30.6.2026", ("2026-06-01", "2026-06-30")),
+    ("Từ 1.1 đến 30/6/2026", ("2026-01-01", "2026-06-30")),
+    ("Từ 1 - 30/6/2026", ("2026-06-01", "2026-06-30")),
+    ("Kho số 1 - Ngày 30/06/2026", (None, None)),
+    ("Kho 2.1 - 30/06/2026", (None, None)),
+    ("Tháng 5/2026 - 05/06/2026", (None, None)),
+    ("Đến ngày 31/05/2026 - 05/06/2026", (None, None)),
+    ("Kỳ 01/06/2026 - 30/06/2026", ("2026-06-01", "2026-06-30")),
+    ("Từ ngày 01/06/2026 - 30/06/2026", ("2026-06-01", "2026-06-30")),
+    ("Từ 15 tháng 3 đến 20 tháng 3 năm 2026", ("2026-03-15", "2026-03-20")),
+    ("15 tháng 3 - 20 tháng 3 năm 2026", (None, None)),
+    ("Kho 2 tháng 6/2026", (None, None)),
     ("Tồn kho vật tư, kho dầu - Tháng 6/2026", ("2026-06-01", "2026-06-30")),
 ])
 def test_ky_nhieu_thang_khong_bi_doc_thanh_mot_thang(dong_ky, ky):
@@ -502,3 +524,16 @@ def test_cot_tien_khong_hieu_thi_de_trong_va_noi_ra(tieu_de, dong, cot):
 def test_bang_chi_co_so_luong_thi_khong_nhac_cot_tien():
     r = parse_inventory_table([_KY, ["TT", *_COT4], [1, "A1", "Ống", 10, 5, 3, 12]])
     assert r.ok and not r.warnings
+
+
+@pytest.mark.parametrize("chu", ["6/2026 ", "tháng 6 ", "tháng 6/2026 đến ", "từ ngày ", "1/6/2026 - ", "ngày 5 tháng 7 ", "quý ", "99/2025/tt-", "1-", "- "])
+def test_o_dai_day_moc_thoi_gian_khong_giu_may_lau(chu):
+    """Tệp 5 KB có một ô lặp "6/2026" từng giữ một luồng của Brain 15 giây."""
+    dau = time.process_time()
+    parse_inventory_table([[chu * (32_000 // len(chu))] * 4, _COT4, ["A1", "Ống", 10, 5, 3, 12]])
+    assert time.process_time() - dau < 5
+
+
+def test_ngay_thong_tu_o_dong_tren_khong_thanh_ngay_dau_ky():
+    r = parse_inventory_table([["Mẫu theo Thông tư số 99/2025/TT-BTC ngày 27/10/2025"], ["Đến ngày 30/06/2026"], _COT4, ["A1", "Ống", 10, 5, 3, 12]])
+    assert r.period_start is None and any("khoảng thời gian" in w for w in r.warnings)
