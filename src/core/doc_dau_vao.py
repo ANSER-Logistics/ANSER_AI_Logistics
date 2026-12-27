@@ -599,10 +599,11 @@ def bien_khong_co_trong_cau(cau: str, args: dict) -> float | None:
 #        "10" thành "100" hay quên đặt cờ thì `vat` vẫn tính đúng trên đầu vào sai.
 #     3. Người dùng KHÔNG nói, và có dòng bảng tra nói "được giảm" -> HỎI LẠI ("áp 8% hay 10%?"),
 #        không chạy `vat`. Câu hỏi nói rõ căn cứ và cái giá của hai chiều sai.
-#     4. Người dùng không nói, bảng tra không có dòng nào "được giảm" (kể cả "chưa xác định") ->
+#     4. Người dùng không nói, bảng tra không có dòng nào "được giảm" hay có lý do cần xác nhận ->
 #        gỡ giá trị model điền, tool dùng mặc định 10%. Mức đã dùng luôn hiện ở `tax_rate` từng dòng.
-#     5. Người dùng nói 8% mà bảng tra CHƯA kết luận và có lý do cụ thể (cho vay, vận tải quốc tế...) -> nêu
-#        lý do và hỏi lại MỘT lần. Người dùng đã thấy lý do mà vẫn chọn thì tính theo lời họ (luật 2).
+#     5. Người dùng nói 8% hoặc không nói mức, mà bảng tra CHƯA kết luận và có lý do cụ thể (cho vay, vận tải quốc tế...) ->
+#        nêu lý do và hỏi lại MỘT lần. Người dùng đã thấy lý do mà vẫn chọn thì tính theo lời họ (luật 2).
+#   Lời trả lời cho câu Brain vừa hỏi thắng mức ghi trong hoá đơn gốc, rồi mới tới mức đã chọn ở các lượt trước.
 #   Trả lời câu hỏi ở luật 3 và 5 ở lượt sau được ghép với hoá đơn (`noi_tra_loi_hoi_thue`), như câu hỏi
 #   "đã gồm VAT chưa". CHƯA làm, cần Body: mặc định theo từng cửa hàng ("cửa hàng này luôn 8%"), vì
 #   Brain không lưu thiết lập; Body gửi kèm một trường là đủ, xem đề xuất ở docs/de-xuat-body/.
@@ -672,6 +673,22 @@ def hang_duoc_giam(args: dict) -> list[tuple[str, str]]:
     return ra
 
 
+def _ke_ly_do(ds: list[tuple[str, str]]) -> str:
+    """'"Tên A", "Tên B": lý do.' gom các dòng cùng lý do."""
+    theo_ly_do: dict[str, list[str]] = {}
+    for ten, ly_do in ds:
+        theo_ly_do.setdefault(ly_do, []).append(f"\"{ten}\"")
+    return " ".join(f"{', '.join(ten[:3])}{'…' if len(ten) > 3 else ''}: {ly_do}." for ly_do, ten in theo_ly_do.items())
+
+
+_KHONG_TINH_MUC_0 = "Dòng nào không chịu thuế hoặc chịu mức 0% thì bạn gửi lại hoá đơn không có dòng đó, vì công cụ này chỉ tính mức 8% và 10%."
+
+
+def _nhac_dong_chua_ket_luan(ds: list[tuple[str, str]]) -> str:
+    """Đoạn nối sau một câu hỏi khác khi hoá đơn còn dòng bảng tra chưa kết luận. Rỗng khi không có dòng nào."""
+    return f" Bảng tra chưa kết luận được cho các dòng sau. {_ke_ly_do(ds)} {_KHONG_TINH_MUC_0}" if ds else ""
+
+
 def cau_hoi_thue_suat(duoc_giam: list[tuple[str, str]]) -> str:
     ten = ", ".join(f"\"{t}\"" for t, _ in duoc_giam[:3]) + ("…" if len(duoc_giam) > 3 else "")
     return (
@@ -694,16 +711,16 @@ def hang_can_xac_nhan(args: dict) -> list[tuple[str, str]]:
     return ra
 
 
-def cau_hoi_can_xac_nhan(ds: list[tuple[str, str]]) -> str:
-    theo_ly_do: dict[str, list[str]] = {}
-    for ten, ly_do in ds:
-        theo_ly_do.setdefault(ly_do, []).append(f"\"{ten}\"")
-    ke = " ".join(f"{', '.join(ten[:3])}{'…' if len(ten) > 3 else ''}: {ly_do}." for ly_do, ten in theo_ly_do.items())
+def cau_hoi_can_xac_nhan(ds: list[tuple[str, str]], da_chon_8: bool = True) -> str:
+    """`da_chon_8` = False: người dùng chưa nói mức nào, nên không mở đầu bằng "Bạn chọn mức 8%"."""
+    if da_chon_8:
+        mo, hoi = "Bạn chọn mức 8%, nhưng bảng tra", "bạn vẫn muốn"
+    else:
+        mo, hoi = "Bạn chưa cho biết mức thuế, và bảng tra", "bạn muốn"
     return (
-        f"Bạn chọn mức 8%, nhưng bảng tra của hệ thống chưa kết luận được cho các dòng sau. {ke} "
-        f"Sau khi xem lý do trên, bạn vẫn muốn {MOC_HOI_THUE_SUAT}? Bạn trả lời \"8%\" hoặc \"10%\" là tôi tính tiếp. "
-        "Mức bạn chọn áp cho mọi dòng, trừ dòng thuộc nhóm giữ 10%. "
-        "Dòng nào không chịu thuế hoặc chịu mức 0% thì bạn gửi lại hoá đơn không có dòng đó, vì công cụ này chỉ tính mức 8% và 10%."
+        f"{mo} của hệ thống chưa kết luận được cho các dòng sau. {_ke_ly_do(ds)} "
+        f"Sau khi xem lý do trên, {hoi} {MOC_HOI_THUE_SUAT}? Bạn trả lời \"8%\" hoặc \"10%\" là tôi tính tiếp. "
+        f"Mức bạn chọn áp cho mọi dòng, trừ dòng thuộc nhóm giữ 10%. {_KHONG_TINH_MUC_0}"
     )
 
 
@@ -755,7 +772,7 @@ def thue_suat_nguoi_dung_da_noi(history: list[dict] | None) -> str | None:
     Thuế suất người dùng đã nói ở một lượt TRƯỚC trong cùng cuộc hội thoại (lần gần nhất, trong 12 tin).
 
     Hỏi "8% hay 10%?" ở mọi hoá đơn là làm phiền: đã chọn một lần thì giữ trong hội thoại. Lượt hiện
-    tại nói khác thì lời ở lượt hiện tại thắng (`noi_thue_suat(cau) or ...`). Chỉ đọc tin của NGƯỜI DÙNG.
+    tại nói khác thì lời ở lượt hiện tại thắng (xem `chot_dau_vao`). Chỉ đọc tin của NGƯỜI DÙNG.
     """
     ds = [m for m in (history or []) if isinstance(m, dict)][-12:]
     for i in range(len(ds) - 1, -1, -1):
@@ -776,11 +793,13 @@ def ap_thue_suat_tu_bang_tra(
     """
     Áp luật 1, 2 và 4 ở khối chú thích trên cho từng dòng của `vat` (luật 3 và 5, hỏi lại, nằm ở
     `chot_dau_vao` vì nó trả câu hỏi). Trả (args mới, mô tả các thay đổi).
+
+    `muc_da_chon`: mức `chot_dau_vao` đã chốt từ câu và lịch sử. Câu ghép còn giữ chữ "thuế 8%" của hoá đơn gốc, nên không đọc lại câu để đè lên nó.
     """
     items = args.get("items")
     if not isinstance(items, list):
         return args, []
-    muc = noi_thue_suat(cau) or muc_da_chon
+    muc = muc_da_chon or noi_thue_suat(cau)
     doi: list[str] = []
     moi: list[Any] = []
     for it in items:
@@ -862,8 +881,8 @@ def chot_dau_vao(
       "bo_sot"         có số tiền trong câu mà tham số thiếu
       "bia"            tham số có số tiền không có trong câu
       "so_luong"       vat: `qty` model điền không có trong câu
-      "thue_suat"      vat: bảng tra nói "được giảm" mà câu không nói 8% hay 10%, hoặc câu nói 8% mà bảng tra
-                       chưa kết luận và có lý do cụ thể -> hỏi người dùng
+      "thue_suat"      vat: câu không nói 8% hay 10% mà bảng tra nói "được giảm" hoặc chưa kết luận và có lý do cụ thể,
+                       hoặc câu nói 8% mà bảng tra chưa kết luận và có lý do cụ thể -> hỏi người dùng
       "bang_het_han"   vat: hoá đơn ngoài hạn của bảng tra (ngày lập, hoặc hôm nay khi câu không ghi) -> hỏi ngày lập hay 10%
       "thue"           vat: câu không nói giá đã gồm VAT hay chưa
     """
@@ -894,8 +913,8 @@ def chot_dau_vao(
         dong = tach_hoa_don(cau)
         if dong:
             args, ma_dien = {**args, "items": dong}, ("items",)
-        muc_da_chon = _muc_vua_tra_loi(cau, history) or thue_suat_nguoi_dung_da_noi(history)
-        args, doi_thue = ap_thue_suat_tu_bang_tra(cau, args, muc_da_chon)
+        muc = _muc_vua_tra_loi(cau, history) or noi_thue_suat(cau) or thue_suat_nguoi_dung_da_noi(history)
+        args, doi_thue = ap_thue_suat_tu_bang_tra(cau, args, muc)
         if doi_thue:
             logger.info("vat: thuế suất chỉnh theo luật bảng tra/câu, không theo model: %s", "; ".join(doi_thue))
         sai_sl = so_luong_khong_co_trong_cau(cau, args, bo_qua=ma_dien)
@@ -946,19 +965,20 @@ def chot_dau_vao(
         if co_so is None:
             return args, CAU_HOI_THUE, "thue"
         args = {**args, "prices_include_vat": co_so == "da_gom"}
-        duoc_giam = hang_duoc_giam(args)
-        muc = noi_thue_suat(cau) or muc_da_chon
-        if duoc_giam:
+        duoc_giam, chua_ro = hang_duoc_giam(args), hang_can_xac_nhan(args)
+        chua_noi = chua_ro if muc is None else []      # người dùng chưa nói mức thì dòng chưa rõ cũng phải hỏi, không lặng lẽ lấy 10%
+        if duoc_giam or chua_noi:
             co_ngay_lap = bool(args.get("invoice_date"))
             ngay = date.fromisoformat(args["invoice_date"]) if co_ngay_lap else (hom_nay or hom_nay_vn())
             # Chọn "10%" thì không còn gì để hỏi. Chọn "8%" kèm ngày lập ngoài hạn thì để `/tools/vat` từ chối, nó nêu căn cứ.
             if not bang_tra_con_hieu_luc(ngay) and muc != "10" and not (muc == "8" and co_ngay_lap):
-                return args, cau_hoi_bang_het_han(ngay, co_ngay_lap), "bang_het_han"
+                return args, cau_hoi_bang_het_han(ngay, co_ngay_lap) + _nhac_dong_chua_ket_luan(chua_noi), "bang_het_han"
             if muc is None:
-                return args, cau_hoi_thue_suat(duoc_giam), "thue_suat"
+                hoi = cau_hoi_thue_suat(duoc_giam) + _nhac_dong_chua_ket_luan(chua_noi) if duoc_giam else cau_hoi_can_xac_nhan(chua_noi, da_chon_8=False)
+                return args, hoi, "thue_suat"
         # Ngày lập ngoài hạn thì không hỏi: `/tools/vat` từ chối mức 8% và nêu căn cứ.
         ngoai_han = bool(args.get("invoice_date")) and not bang_tra_con_hieu_luc(date.fromisoformat(args["invoice_date"]))
-        if muc == "8" and not ngoai_han and (can_hoi := _chua_nghe_ly_do(hang_can_xac_nhan(args), cau, history)):
+        if muc == "8" and not ngoai_han and (can_hoi := _chua_nghe_ly_do(chua_ro, cau, history)):
             return args, cau_hoi_can_xac_nhan(can_hoi), "thue_suat"
     return args, None, "ok"
 

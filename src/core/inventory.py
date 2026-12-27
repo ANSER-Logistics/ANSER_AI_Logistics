@@ -443,6 +443,9 @@ def _check_price_jump(line: InventoryLine) -> list[dict[str, Any]]:
     )]
 
 
+_KIND_CHUA_RO_GIA = ("zero_valued_stock", "stock_cost_used_up", "purchase_zero_value")
+
+
 def _check_purchase_without_price(line: InventoryLine) -> list[dict[str, Any]]:
     """
     Mã đang có giá vốn mà kỳ này nhập thêm với giá trị 0 đồng: hàng tặng, hoặc phiếu nhập thiếu đơn giá. Thiếu đơn giá thì giá vốn bình quân bị kéo thấp hơn thật.
@@ -644,6 +647,8 @@ def audit_inventory(
             ly_do = f"Kỳ kiểm kê dùng không được: kỳ dài 0 ngày (bắt đầu và kết thúc cùng là {period_start})"
         warnings.append(f"{ly_do} — bỏ qua phép kiểm hàng chết và bán chậm.")
     high = [f for f in findings if f["severity"] == "cao"]
+    # Hàng 0 đồng có thể là hàng cho tặng nên không phải mức cao, nhưng chưa ai xác nhận thì giá trị kho và giá vốn vẫn chưa chắc.
+    thieu_gia = any(f["kind"] in _KIND_CHUA_RO_GIA for f in findings)
     if high:
         warnings.append(
             f"{len(high)} phát hiện mức CAO: cần kế toán xem trên sổ chi tiết trước khi dùng báo cáo này để quyết định."
@@ -655,7 +660,7 @@ def audit_inventory(
         "summary": summary,
         "findings": findings,
         "explain": {
-            "confidence": "cao" if not high else "trung bình",
+            "confidence": "cao" if not high and not thieu_gia else "trung bình",
             "checks_run": [
                 "cân đối số lượng & giá trị", "tồn kho âm",
                 "số lượng và giá trị ngược dấu", "trôi giá vốn tồn so với đã bán",
