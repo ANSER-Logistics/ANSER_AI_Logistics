@@ -437,6 +437,18 @@ def test_tong_hop_va_vong_quay():
     assert s["days_on_hand"] == pytest.approx(101, abs=3)
 
 
+@pytest.mark.parametrize("dong, kind", [
+    (InventoryLine(code="Q", in_qty=30, in_value=0, closing_qty=30, closing_value=0), "zero_valued_stock"),
+    (InventoryLine(code="N", opening_qty=10, opening_value=600_000, in_qty=10, in_value=0,
+                   out_qty=5, out_value=150_000, closing_qty=15, closing_value=450_000), "purchase_zero_value"),
+])
+def test_hang_0_dong_chua_xac_nhan_thi_khong_ghi_do_tin_cay_cao(dong, kind):
+    """Không có mức cao nào, nhưng giá vốn còn chờ người xác nhận."""
+    r = audit_inventory([dong, CLEAN], **PERIOD)
+    assert kind in [f["kind"] for f in r["findings"]] and all(f["severity"] != "cao" for f in r["findings"])
+    assert r["explain"]["confidence"] == "trung bình"
+
+
 def test_nhan_dien_mua_dut_ban_doan():
     cd = InventoryLine(code="CD", in_qty=100, in_value=6_000_000,
                        out_qty=100, out_value=6_000_000,

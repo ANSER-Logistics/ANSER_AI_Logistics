@@ -624,3 +624,65 @@ def test_khong_chac_la_dan_lai_thi_giu_ca_hai(goc, tra_loi):
     lich_su = [{"role": "user", "content": goc}, {"role": "assistant", "content": CAU_HOI_THUE}]
     ghep = noi_tra_loi_hoi_thue(tra_loi, lich_su)
     assert ghep is None or ghep == f"{goc}\n{tra_loi}"
+
+
+# ---------------------------------------------------------------------------
+# Mức vừa trả lời thắng mức ghi trong hoá đơn gốc; dòng cần xác nhận thì hỏi cả khi người dùng chưa nói mức (duyệt lại PR 403)
+# ---------------------------------------------------------------------------
+
+DAU_CAT = "Dầu cắt gọt kim loại"          # bảng tra: chưa kết luận, có lý do
+CUOC_NHAT = "Cước vận chuyển quốc tế đi Nhật Bản"
+
+
+def _hoi_roi_tra_loi(ten, cau, tra_loi, **kw):
+    """Lượt 1 bị hỏi lại, lượt 2 trả lời: chạy đúng đường `chat.py` đi (ghép câu rồi chốt đầu vào)."""
+    items = [{"name": ten, "price": 10_000_000, "qty": 1}]
+    _, hoi, ly_do = chot_dau_vao("vat", {"items": items}, cau, **kw)
+    assert hoi
+    ls = [{"role": "user", "content": cau}, {"role": "assistant", "content": hoi}]
+    gop = noi_tra_loi_hoi_thue(tra_loi, ls)
+    assert gop, tra_loi
+    return hoi, ly_do, ls, chot_dau_vao("vat", {"items": items}, gop, history=ls, **kw)
+
+
+@pytest.mark.parametrize("muc_dau, tra_loi, giam", [
+    ("8%", "lấy 10 nhé", False), ("8%", "10 nhé", False), ("8%", "em lấy 10", False), ("8%", "dạ 10 ạ", False),
+    ("8%", "10", False), ("8%", "10%", False), ("8%", "8 nhé", True), ("8%", "vẫn muốn 8%", True),
+])
+def test_muc_vua_tra_loi_thang_muc_ghi_o_hoa_don_goc(muc_dau, tra_loi, giam):
+    cau = f"Tính VAT giúp em: {DAU_CAT} 10.000.000 đ, chưa gồm VAT, thuế {muc_dau}"
+    _, ly_do, _, (args, hoi, kq) = _hoi_roi_tra_loi(DAU_CAT, cau, tra_loi, hom_nay=date(2026, 12, 27))
+    assert ly_do == "thue_suat"
+    assert (hoi, kq) == (None, "ok") and args["items"][0]["is_reduced_vat"] is giam
+
+
+@pytest.mark.parametrize("tra_loi, giam", [("8%", True), ("lấy 10 nhé", False)])
+def test_dong_can_xac_nhan_thi_hoi_ca_khi_nguoi_dung_chua_noi_muc(tra_loi, giam):
+    cau = f"Tính VAT giúp em: {CUOC_NHAT} 10.000.000 đ, chưa gồm VAT"
+    cau_hoi, ly_do, _, (args, hoi, kq) = _hoi_roi_tra_loi(CUOC_NHAT, cau, tra_loi, hom_nay=date(2026, 12, 27))
+    assert ly_do == "thue_suat" and "mức 0%" in cau_hoi and MOC_HOI_THUE_SUAT in cau_hoi
+    assert "Bạn chọn mức 8%" not in cau_hoi          # người dùng chưa chọn gì
+    assert (hoi, kq) == (None, "ok") and args["items"][0]["is_reduced_vat"] is giam
+
+
+def test_co_ca_dong_duoc_giam_lan_dong_can_xac_nhan_thi_hoi_mot_lan_neu_ca_hai():
+    items = [{"name": HANG_DUOC_GIAM, "price": 1_000_000, "qty": 1}, {"name": CUOC_NHAT, "price": 2_000_000, "qty": 1}]
+    cau = f"{HANG_DUOC_GIAM}: 1.000.000\n{CUOC_NHAT}: 2.000.000\nchưa gồm VAT"
+    _, hoi, ly_do = chot_dau_vao("vat", {"items": items}, cau, hom_nay=date(2026, 12, 27))
+    assert ly_do == "thue_suat" and HANG_DUOC_GIAM in hoi and "mức 0%" in hoi and hoi.count(MOC_HOI_THUE_SUAT) == 1
+    ls = [{"role": "user", "content": cau}, {"role": "assistant", "content": hoi}]
+    _, hoi_nua, kq = chot_dau_vao("vat", {"items": items}, noi_tra_loi_hoi_thue("8%", ls), history=ls, hom_nay=date(2026, 12, 27))
+    assert (hoi_nua, kq) == (None, "ok")
+
+
+@pytest.mark.parametrize("them_ngay", ["", ", lập ngày 05/01/2027"])
+def test_het_han_dong_can_xac_nhan_thi_hoi_theo_cau_het_han_khong_moi_chon_8(them_ngay):
+    cau = f"Tính VAT giúp em: {CUOC_NHAT} 10.000.000 đ, chưa gồm VAT{them_ngay}"
+    cau_hoi, ly_do, _, (args, hoi, kq) = _hoi_roi_tra_loi(CUOC_NHAT, cau, "10%", hom_nay=date(2027, 1, 10))
+    assert ly_do == "bang_het_han" and "mức 0%" in cau_hoi and MOC_HOI_THUE_SUAT not in cau_hoi
+    assert (hoi, kq) == (None, "ok") and args["items"][0]["is_reduced_vat"] is False
+
+
+def test_ten_la_khong_co_ly_do_ma_khong_noi_muc_thi_khong_hoi():
+    _, hoi, kq = _vat([{"name": HANG_MAU, "price": 500_000, "qty": 1}], "Hàng mẫu 500.000, chưa gồm VAT")
+    assert (hoi, kq) == (None, "ok")
