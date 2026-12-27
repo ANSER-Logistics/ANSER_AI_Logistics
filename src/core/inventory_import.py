@@ -29,7 +29,7 @@ import re
 from calendar import monthrange
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from src.core.doc_xlsx import TRAN_DONG_BANG_DANH_MUC, doc_dong_xlsx, doc_dong_xlsx_bytes
 from src.core.inventory import InventoryLine
@@ -51,18 +51,25 @@ _THOUSAND_GROUPS_RE = re.compile(r"[+-]?\d{1,3}(?:\.\d{3})+")
 _WAREHOUSE_RE = re.compile(r"(?<!tồn )\bkho\s*:\s*([^,;\n]+)", re.IGNORECASE)
 # Dòng cộng: "Tổng cộng", "Tổng", "Cộng", "Tổng số", "Cộng nhóm hàng..."
 _DONG_CONG_RE = re.compile(r"(tong|cong)(\s+(cong|so)\b.*|\s*:.*)?")
-# Tên cột ngoài đời, tiêu đề một hay hai tầng: "Số lượng đầu kỳ", "SL tồn cuối kỳ", "Giá trị đầu kì", "Tồn đầu", "Dư cuối", "Tiền nhập", "Nhập trong kỳ", "Còn lại".
-# Tên phải ghép TRỌN từ các mảnh dưới đây. "Ngày nhập gần nhất", "Nhập trả hàng", "Xuất huỷ" có chữ lạ thì không nhận: thà báo thiếu cột còn hơn lấy một phần
-# số nhập làm cả số nhập.
+# Tên cột ngoài đời, tiêu đề một hay nhiều tầng: "Số lượng đầu kỳ", "SL tồn cuối kỳ", "Giá trị đầu kì", "Tồn đầu", "Dư cuối", "Tiền nhập", "Nhập trong kỳ", "Còn lại".
+# Tên phải ghép TRỌN từ các mảnh dưới đây. "Ngày nhập gần nhất", "Nhập trả hàng", "Xuất huỷ", "Giá trị bán" có chữ lạ thì không nhận: thà báo thiếu cột còn hơn
+# lấy một phần số nhập làm cả số nhập, hay lấy tiền bán làm giá trị tồn.
 _GIAI_DOAN = (("opening", r"(?:ton |so du |du )?(?:kho )?dau(?: ky| ki| thang| nam)?"), ("closing", r"(?:ton |so du |du )?(?:kho )?cuoi(?: ky| ki| thang| nam)?|con lai"),
-              ("in", r"nhap(?: kho)?"), ("out", r"xuat(?: kho)?"))
-_LOAI_SO = (("unit", r"don gia(?: bq| binh quan)?|gia (?:bq|binh quan)"), ("value", r"gia tri|gt|tri gia|thanh tien|tien"), ("qty", r"so luong|sl|tong(?: so)?"))
+              ("in", r"nhap(?: kho)?"), ("out", r"xuat(?: kho)?"), ("ton", r"ton(?: kho)?"))
+_LOAI_SO = (("unit", r"don gia(?: bq| binh quan(?: .*)?)?|gia (?:bq|binh quan)"), ("value", r"(?:tong )?(?:gia tri|gt|tri gia|thanh tien|tien)"), ("qty", r"so luong|sl|tong(?: so)?"))
 _TRONG_KY = r"(?: trong (?:ky|ki|thang|nam))?"
-_THANG_RE = re.compile(r"(thang|quy)\s*(\d{1,2})\s*(?:/|-|nam)?\s*(20\d{2})")
+# Đơn vị tiền và số thứ tự cột trong ngoặc không đổi nghĩa tên cột. "(nghìn đồng)" thì đổi, nên không bỏ.
+_NGOAC_BO_QUA = re.compile(r"\s*\((?:vnd|d|dong|[\d+\-=x* ]+)\)")
+# Tên cột có vẻ là một phần của số nhập hay số xuất mà máy không hiểu trọn. "Xuất xứ" không phải.
+_NHAP_XUAT_LA = re.compile(r"(?:(?:so luong|sl|gia tri|gt|thanh tien|tien|tong(?: so)?) )?(nhap|xuat)\b(?! xu\b)")
+_TEN_TIEN = re.compile(r"(?:tong )?(?:gia tri|gt|tri gia|thanh tien|tien)\b")
 
-# (nhóm cột, cột con) -> tên trường trong InventoryLine
-_GROUPS = {"dau ky": "opening", "nhap": "in", "xuat": "out", "cuoi ky": "closing"}
-_SUBS = {"so luong": "qty", "gia tri": "value", "don gia": "unit"}
+# Kỳ của bảng, đọc trên chữ đã bỏ dấu. "Đến", "tới" hay gạch nối giữa hai mốc mới là một khoảng.
+_DEN = r"\s*(?:den|toi|-|–|—)\s*(?:het\s*)?(?:ngay)?\s*:?\s*"
+_KHOANG_NGAY_RE = re.compile(rf"(\d{{1,2}})/(\d{{1,2}})/(\d{{4}}){_DEN}(\d{{1,2}})/(\d{{1,2}})/(\d{{4}})")
+_THANG_RE = re.compile(r"\b(thang|quy)\s*(\d{1,2})(?!\d)(?:\s*(?:/|-|nam)?\s*(20\d{2})(?!\d))?|(?<![\d/.\-])(\d{1,2})\s*[/-]\s*(20\d{2})(?!\d)")
+
+_GIAI_DOAN_BANG = ("opening", "in", "out", "closing")
 
 
 def _norm(value: Any) -> str:
@@ -70,8 +77,16 @@ def _norm(value: Any) -> str:
     return bo_dau(value)
 
 
+def _ten_cot(value: Any) -> str:
+    return _NGOAC_BO_QUA.sub("", _norm(value)).strip()
+
+
 def _doc_ten_cot(text: str) -> tuple[str, str]:
-    """Tên cột đã bỏ dấu → (giai đoạn, loại số); thiếu phần nào thì để trống phần đó. "ton dau ky" → ("opening", ""), "tien nhap" → ("in", "value"), "sl" → ("", "qty")."""
+    """
+    Tên cột đã bỏ dấu → (giai đoạn, loại số); thiếu phần nào thì để trống phần đó, chữ lạ thì trống cả hai.
+
+    "ton dau ky" → ("opening", ""), "tien nhap" → ("in", "value"), "sl" → ("", "qty"). "ton" trơ trọi → ("ton", ""): cuối kỳ hay không còn tuỳ các cột kia.
+    """
     for loai, mau in (*_LOAI_SO, ("", "")):
         truoc = rf"(?:{mau}) (?:ton )?" if mau else ""
         for giai_doan, mau_gd in _GIAI_DOAN:
@@ -83,12 +98,9 @@ def _doc_ten_cot(text: str) -> tuple[str, str]:
     return "", ""
 
 
-def _la_nhom(text: str) -> bool:
-    return any(text.startswith(n) for n in _GROUPS) or bool(_doc_ten_cot(text)[0])
-
-
-def _la_cot_con(text: str) -> bool:
-    return any(text.startswith(n) for n in _SUBS) or (not _doc_ten_cot(text)[0] and bool(_doc_ten_cot(text)[1]))
+def _la_tong(text: str) -> bool:
+    """Tên tự nói là số của cả kỳ ("Nhập trong kỳ", "Tổng nhập"), nên cột "Nhập trả" đứng cạnh chỉ là phần con."""
+    return text.startswith("tong ") or " trong " in text
 
 
 def parse_vn_number(value: Any) -> Optional[float]:
@@ -172,8 +184,11 @@ class ParseResult:
         )
 
 
+_MA_DAY_DU = ("ma hang", "ma vat tu", "ma san pham", "ma vthh")
+
+
 def _is_code_label(text: str) -> bool:
-    return text.startswith(("ma hang", "ma vat tu", "ma san pham", "ma vthh")) or text in {"ma", "ma vt", "ma sp", "ma hh", "ma sku", "sku", "ma noi bo"}
+    return text.startswith(_MA_DAY_DU) or text in {"ma", "ma vt", "ma sp", "ma hh", "ma sku", "sku", "ma noi bo"}
 
 
 def _is_name_label(text: str) -> bool:
@@ -181,124 +196,184 @@ def _is_name_label(text: str) -> bool:
             or text in {"ten", "ten vt", "ten sp", "ten hh", "san pham", "mat hang", "hang hoa"})
 
 
-@dataclass
-class _Header:
-    label_i: int      # dòng chứa "Mã hàng" / "Tên hàng" / "ĐVT"
-    group_i: int      # dòng chứa "Đầu kỳ" / "Nhập kho" / "Xuất kho" / "Cuối kỳ"
-    sub_i: int        # dòng chứa "Số lượng" / "Giá trị" / "Đơn giá BQ"
-
-    @property
-    def data_start(self) -> int:
-        return max(self.label_i, self.group_i, self.sub_i) + 1
-
-
-def _find_header(rows: list[list[Any]]) -> Optional[_Header]:
+def _find_header(rows: list[list[Any]]) -> list[int]:
     """
-    Định vị header, chấp nhận cả hai cách bố trí đã gặp ngoài đời.
+    Các dòng tiêu đề, từ trên xuống; rỗng khi không có dòng nào ghi "Mã hàng".
 
     MISA xuất kiểu A — nhóm nằm CÙNG dòng với "Mã hàng", cột con ở dòng KẾ TIẾP:
 
         [7] Tên kho | Mã hàng | Tên hàng | ĐVT | Đầu kỳ  |         |
         [8]         |         |          |     | Số lượng| Giá trị | Đơn giá BQ
 
-    Kiểu B — nhóm ở dòng TRÊN, cột con cùng dòng với "Mã hàng":
+    Kiểu B — nhóm ở dòng TRÊN, cột con cùng dòng với "Mã hàng". Hai tầng cũng có thể đảo: "Số lượng", "Giá trị" ở trên, "Tồn đầu", "Nhập" ở dưới.
 
-        [5]         |         |          |     | Đầu kỳ  |         |
-        [6] Tên kho | Mã hàng | Tên hàng | ĐVT | Số lượng| Giá trị | Đơn giá BQ
-
-    Đoán sai một dòng là mất sạch cột số mà vẫn đọc được mã hàng — tức là ra
-    một bảng trông bình thường với mọi con số bằng 0.
+    Bỏ sót một dòng là mất nghĩa của cột mà vẫn đọc được mã hàng, tức là ra một bảng trông bình thường với con số sai. Nên lấy mọi dòng kề có tên cột số.
     """
-    def co(row: list[Any], la: Callable[[str], bool]) -> bool:
-        return any(la(_norm(c)) for c in row)
+    def dem(i: int) -> int:
+        return sum(1 for c in rows[i] if _doc_ten_cot(_ten_cot(c)) not in (("", ""), ("ton", ""))) if 0 <= i < len(rows) else 0
 
     for i, row in enumerate(rows):
         if not any(_is_code_label(_norm(c)) for c in row):
             continue
-        below = rows[i + 1] if i + 1 < len(rows) else []
-        above = rows[i - 1] if i > 0 else []
+        dau = cuoi = i
+        while i - dau < 2 and dem(dau - 1) >= 1:
+            dau -= 1
+        while cuoi - i < 2 and dem(cuoi + 1) >= 2:      # dòng dưới có thể là dòng hàng, nên đòi hai ô
+            cuoi += 1
+        return list(range(dau, cuoi + 1))
+    return []
 
-        sub_i = i if co(row, _la_cot_con) else (i + 1 if co(below, _la_cot_con) else i)
-        group_i = i if co(row, _la_nhom) else (i - 1 if co(above, _la_nhom) else i)
-        return _Header(label_i=i, group_i=group_i, sub_i=sub_i)
-    return None
+
+@dataclass
+class _Cot:
+    i: int
+    ten: str                    # tên trên tệp, để nói lại cho người đọc
+    chu: str                    # tên đã bỏ dấu của tầng nói rõ nhất
+    gd: str = ""
+    loai: str = ""
 
 
-def _build_columns(rows: list[list[Any]], hdr: _Header) -> dict[str, int]:
+@dataclass
+class _BangCot:
+    cols: dict[str, int] = field(default_factory=dict)      # tên trường -> chỉ số cột
+    trung: list[tuple[str, _Cot, _Cot]] = field(default_factory=list)       # hai cột cùng nhận một trường: phải bằng nhau
+    la: list[_Cot] = field(default_factory=list)            # cột có tên mà máy không hiểu
+    co_tong: set[str] = field(default_factory=set)          # giai đoạn đã có cột tổng của cả kỳ
+
+
+def _doc_mot_cot(i: int, tho: list[str], tren: list[str], gd_trai: str) -> _Cot:
     """
-    Ánh xạ tên trường -> chỉ số cột.
+    Nghĩa của một cột, ghép từ các tầng tiêu đề. `tho`: chữ của chính ô ở từng tầng; `tren`: chữ các tầng trên sau khi kéo ô gộp sang phải; `gd_trai`: giai
+    đoạn của cột bên trái, cho kiểu một tầng "Tồn đầu | Giá trị | Nhập | Giá trị".
 
-    Ô gộp (merge) để lại ô trống ở các cột sau, nên tên nhóm phải được kéo sang
-    phải (forward-fill) cho tới khi gặp nhóm mới.
+    `gd` trống nghĩa là không hiểu.
     """
-    label_row = rows[hdr.label_i]
-    group_row = rows[hdr.group_i]
-    sub_row = rows[hdr.sub_i]
-    width = max(len(label_row), len(group_row), len(sub_row))
+    duoi = tho[-1]
+    tang = [*tren, duoi] if duoi else [t for t in tho if t]
+    cot = _Cot(i, "", duoi or tang[-1])
+    for t in tang:
+        gd, loai = _doc_ten_cot(t)
+        if t == duoi and not gd and not loai:
+            return _Cot(i, "", duoi)                        # tầng dưới cùng có chữ lạ: tầng trên không cứu được
+        if gd and cot.gd and gd != cot.gd and "ton" not in (gd, cot.gd):
+            return _Cot(i, "", duoi)
+        if loai and cot.loai and loai != cot.loai:
+            return _Cot(i, "", duoi)
+        cot.gd = cot.gd if gd in ("", "ton") and cot.gd else gd
+        cot.loai = loai or cot.loai
+    if not cot.gd and cot.loai and not any(tren):
+        cot.gd = gd_trai
+    return cot
 
-    cols: dict[str, int] = {}
-    mot_tang: list[tuple[str, str, int]] = []               # (giai đoạn, loại số, cột) của tên cột tự nó đã nói đủ
-    con_ton = -1                                            # cột chỉ ghi "Tồn": là cuối kỳ khi ba cột kia đã có
-    current = ""
-    for idx in range(width):
-        raw_group = _norm(group_row[idx]) if idx < len(group_row) else ""
-        for key, short in _GROUPS.items():
-            if raw_group.startswith(key):
-                current = short
-                break
-        else:
-            # Ô có chữ nhưng không phải tên nhóm. Nếu là tên cột con thì vẫn
-            # thuộc nhóm đang mở (header một tầng); ngược lại đã ra khỏi vùng
-            # nhóm nên đóng lại, đừng kéo nhầm sang cột kế bên.
-            if (gd := _doc_ten_cot(raw_group)[0]):
-                current = gd
-            elif raw_group and not _la_cot_con(raw_group):
-                current = ""
 
-        # Nhãn cột lấy từ dòng nhãn; một số bản xuất để nhãn ở dòng cột con.
-        for candidate in (label_row, sub_row):
-            label = _norm(candidate[idx]) if idx < len(candidate) else ""
-            if _is_code_label(label):
-                cols.setdefault("code", idx)
-            elif _is_name_label(label):
-                cols.setdefault("name", idx)
-            elif label in {"dvt", "don vi tinh", "don vi", "dv tinh", "dv"}:
-                cols.setdefault("unit", idx)
-            elif label.startswith("ten kho"):
-                cols.setdefault("warehouse", idx)
-            elif label in {"ton", "ton kho", "tong ton"}:
-                con_ton = idx
-            elif (doc := _doc_ten_cot(label))[0]:
-                mot_tang.append((*doc, idx))
+def _build_columns(rows: list[list[Any]], dong: list[int]) -> _BangCot:
+    """
+    Ánh xạ tên trường -> chỉ số cột, kèm những chỗ phải so với số liệu mới biết đúng sai (`trung`, `la`).
 
-        sub = _norm(sub_row[idx]) if idx < len(sub_row) else ""
-        if current:
-            for key, short in _SUBS.items():
-                if sub.startswith(key):
-                    cols.setdefault(f"{current}_{short}", idx)
-                    break
+    Ô gộp (merge) để lại ô trống ở các cột sau, nên chữ của tầng trên phải được kéo sang phải (forward-fill) cho tới khi gặp ô có chữ.
+    """
+    bang = _BangCot()
+    cot_so: list[_Cot] = []
+    ma: list[tuple[bool, int]] = []
+    tren = [""] * (len(dong) - 1)
+    ten_tren = [""] * (len(dong) - 1)
+    gd_trai = ""
+    for idx in range(max(len(rows[d]) for d in dong)):
+        goc = ["" if (v := _cell(rows[d], idx)) is None else " ".join(str(v).split()) for d in dong]
+        tho = [_ten_cot(v) for v in goc]
+        for k, t in enumerate(tho[:-1]):
+            if t:
+                tren[k], ten_tren[k] = t, goc[k]
+                tren[k + 1:] = [""] * (len(tren) - k - 1)            # sang nhóm mới thì chữ của tầng dưới không kéo theo
+                ten_tren[k + 1:] = [""] * (len(tren) - k - 1)
+        if not any(tho):
+            continue
+        nhan = True
+        for t in tho:
+            if _is_code_label(t):
+                ma.append((not t.startswith(_MA_DAY_DU), idx))
+            elif _is_name_label(t):
+                bang.cols.setdefault("name", idx)
+            elif t in {"dvt", "don vi tinh", "don vi", "dv tinh", "dv"}:
+                bang.cols.setdefault("unit", idx)
+            elif t.startswith("ten kho"):
+                bang.cols.setdefault("warehouse", idx)
             else:
-                gd, loai = _doc_ten_cot(sub)
-                if loai and not gd:
-                    cols.setdefault(f"{current}_{loai}", idx)
-
-    # Tên nói rõ loại số thì nhận trước. Tên trần ("Nhập", "Tồn đầu") là số lượng, trừ khi cột số lượng của giai đoạn đó đã có. Ô gộp của tiêu đề hai tầng
-    # ("Tồn đầu kỳ" trên "SL" và "Thành tiền") cũng là tên trần, nhưng cột số lượng đã nhận ở vòng trên nên không đè lên được.
-    for gd, loai, idx in sorted(dict.fromkeys(mot_tang), key=lambda x: x[1] in ("", "du")):
-        if loai == "du":
-            co_ton = any(g == gd and lo == "" for g, lo, _ in mot_tang) or f"{gd}_qty" in cols
-            cols.setdefault(f"{gd}_{'value' if co_ton else 'qty'}", idx)
+                continue
+            break
         else:
-            cols.setdefault(f"{gd}_{loai or 'qty'}", idx)
-    if con_ton >= 0 and all(f"{gd}_qty" in cols for gd in ("opening", "in", "out")):
-        cols.setdefault("closing_qty", con_ton)
-    return cols
+            nhan = False
+        if nhan:
+            gd_trai = ""
+            continue
+        cot = _doc_mot_cot(idx, tho, tren, gd_trai)
+        cot.ten = " / ".join(dict.fromkeys(t for t in ([*ten_tren, goc[-1]] if goc[-1] else goc) if t))
+        gd_trai = cot.gd
+        (cot_so if cot.gd else bang.la).append(cot)
+    if ma:
+        bang.cols["code"] = min(ma)[1]                      # "Mã hàng" thắng "Mã" đứng trước nó, vì "Mã" có thể là mã nhóm
+
+    # Cột chỉ ghi "Tồn" là cuối kỳ khi ba giai đoạn kia đã có.
+    co = {c.gd for c in cot_so}
+    for c in cot_so:
+        if c.gd == "ton" and "closing" not in co and {"opening", "in", "out"} <= co:
+            c.gd = "closing"
+    for gd in _GIAI_DOAN_BANG:
+        cung = [c for c in cot_so if c.gd == gd]
+        co_ton = any(c.loai in ("", "qty") for c in cung)
+        nhom: dict[str, list[_Cot]] = {}
+        for c in cung:
+            loai = ("value" if co_ton else "qty") if c.loai == "du" else c.loai or "qty"      # tên trần ("Nhập", "Tồn đầu") là số lượng
+            nhom.setdefault(loai, []).append(c)
+        for loai, ds in nhom.items():
+            tong = [c for c in ds if _la_tong(c.chu)] if gd in ("in", "out") else []
+            if tong and loai == "qty":
+                bang.co_tong.add(gd)
+            chon, *khac = sorted(tong or ds, key=lambda c: (c.loai in ("", "du"), c.i))
+            bang.cols[f"{gd}_{loai}"] = chon.i
+            bang.trung += [(f"{gd}_{loai}", chon, c) for c in khac]
+    return bang
 
 
 def _cell(row: list[Any], idx: Optional[int]) -> Any:
     if idx is None or idx >= len(row):
         return None
     return row[idx]
+
+
+def _doc_ky(text: str) -> tuple[str, str] | None:
+    """
+    Kỳ của bảng từ phần đầu tệp (đã bỏ dấu) → (ngày đầu, ngày cuối), hoặc None khi không chắc.
+
+    Nhiều tháng hay nhiều quý mà không nối bằng "đến" thì trả None: lấy một tháng làm cả kỳ thì số ngày sai, và phép soát hàng bán chậm sai theo.
+    """
+    if (m := _KHOANG_NGAY_RE.search(text)):
+        d0, m0, y0, d1, m1, y1 = map(int, m.groups())
+        return f"{y0}-{m0:02d}-{d0:02d}", f"{y1}-{m1:02d}-{d1:02d}"
+
+    moc = list(_THANG_RE.finditer(text))
+    doc: list[tuple[int, int, Optional[int]]] = []          # (số tháng của một mốc, số thứ tự, năm)
+    for m in moc:
+        dai = 3 if m[1] == "quy" else 1
+        doc.append((dai, int(m[2] or m[4]), int(nam) if (nam := m[3] or m[5]) else None))
+    if len(doc) == 2 and re.fullmatch(_DEN, text[moc[0].end():moc[1].start()]) and doc[0][0] == doc[1][0]:
+        dau, cuoi = doc
+    elif doc and all(d[:2] == doc[0][:2] for d in doc) and len({d[2] for d in doc if d[2]}) == 1:
+        dau = cuoi = (*doc[0][:2], next(d[2] for d in doc if d[2]))
+    else:
+        dau = cuoi = (1, 0, None)
+    nam_cuoi, nam_dau = cuoi[2], dau[2] or cuoi[2]
+    if nam_dau and nam_cuoi and all(1 <= x[1] <= 12 // x[0] for x in (dau, cuoi)) and (nam_dau, dau[1]) <= (nam_cuoi, cuoi[1]):
+        thang_dau, thang_cuoi = (dau[1] - 1) * dau[0] + 1, cuoi[1] * cuoi[0]
+        return f"{nam_dau}-{thang_dau:02d}-01", f"{nam_cuoi}-{thang_cuoi:02d}-{monthrange(nam_cuoi, thang_cuoi)[1]:02d}"
+    if doc:
+        return None
+
+    dates = _DATE_RE.findall(text)
+    if len(dates) >= 2:
+        (a0, b0, c0), (a1, b1, c1) = dates[0], dates[1]
+        return f"{c0}-{int(b0):02d}-{int(a0):02d}", f"{c1}-{int(b1):02d}-{int(a1):02d}"
+    return None
 
 
 def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
@@ -315,30 +390,26 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
     blob = "\n".join(" ".join("" if c is None else str(c) for c in r) for r in rows[:12])
     if (m := _WAREHOUSE_RE.search(blob)):
         res.warehouse = m.group(1).strip()
-    dates = _DATE_RE.findall(blob)
-    if len(dates) >= 2:
-        (d0, m0, y0), (d1, m1, y1) = dates[0], dates[1]
-        res.period_start = f"{y0}-{int(m0):02d}-{int(d0):02d}"
-        res.period_end = f"{y1}-{int(m1):02d}-{int(d1):02d}"
-    elif (m := _THANG_RE.search(_norm(blob))) and 1 <= int(m[2]) <= (12 if m[1] == "thang" else 4):
-        dau, cuoi = (int(m[2]), int(m[2])) if m[1] == "thang" else (int(m[2]) * 3 - 2, int(m[2]) * 3)
-        res.period_start = f"{m[3]}-{dau:02d}-01"
-        res.period_end = f"{m[3]}-{cuoi:02d}-{monthrange(int(m[3]), cuoi)[1]:02d}"
+    hdr = _find_header(rows)
+    # Chỉ đọc kỳ ở phần trên tiêu đề: tên hàng ghi "HSD 12/2026" không phải kỳ của bảng.
+    dau_tep = rows[:min(12, hdr[0]) if hdr else 12]
+    if (ky := _doc_ky(_norm(" ".join("" if c is None else str(c) for r in dau_tep for c in r)))):
+        res.period_start, res.period_end = ky
     else:
         res.warnings.append(
             "Không đọc được khoảng thời gian của kỳ — các kiểm tra phụ thuộc số "
             "ngày (hàng chết, hàng bán chậm) sẽ bị bỏ qua."
         )
 
-    hdr = _find_header(rows)
-    if hdr is None:
-        co_ten = any(any(_is_name_label(_norm(c)) for c in r) and any(_la_nhom(_norm(c)) for c in r) for r in rows[:30])
+    if not hdr:
+        co_ten = any(any(_is_name_label(_norm(c)) for c in r) and any(_doc_ten_cot(_ten_cot(c))[0] for c in r) for r in rows[:30])
         res.warnings.append("Bảng có tên hàng mà không có cột mã hàng: thêm một cột 'Mã', đánh số 1, 2, 3 cũng được, và dùng đúng mã đó trong phiếu đếm." if co_ten
                             else "Không tìm thấy dòng tiêu đề có cột 'Mã hàng'. Bảng sai định dạng?")
         res.checks = {"missing_columns": ["header"], "mismatches": []}
         return res
 
-    cols = _build_columns(rows, hdr)
+    bang_cot = _build_columns(rows, hdr)
+    cols = bang_cot.cols
     if "code" not in cols:
         res.warnings.append("Không xác định được cột 'Mã hàng'.")
         res.checks = {"missing_columns": ["code"], "mismatches": []}
@@ -360,7 +431,8 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
     cong_nhom: list[tuple[list[Any], int]] = []             # dòng "Cộng" và số dòng hàng đã đọc trước nó
     dong_nhom = 0
 
-    for row in rows[hdr.data_start:]:
+    dong_tho: list[list[Any]] = []                          # dòng gốc của từng dòng hàng, để so các cột chưa hiểu
+    for row in rows[hdr[-1] + 1:]:
         code = _cell(row, cols.get("code"))
         code_text = "" if code is None else str(code).strip()
         first = _norm(row[0] if row else "")
@@ -406,6 +478,7 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
                         "đơn_giá_tính_lại": round(computed, 2),
                     })
         res.lines.append(line)
+        dong_tho.append(row)
 
     if not res.lines:
         res.warnings.append("Không đọc được dòng hàng nào sau tiêu đề.")
@@ -425,11 +498,14 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
 
     res.checks = _verify(res, totals_row, cong_nhom, cols, unit_mismatches)
     res.checks["missing_columns"] = missing
+    nghi_cot = _kiem_cot(bang_cot, res.lines, dong_tho)
+    res.checks["mismatches"] += nghi_cot
     if res.checks["mismatches"]:
         res.warnings.append(
             f"{len(res.checks['mismatches'])} điểm không khớp khi tự kiểm — nhiều "
             "khả năng bảng bị LỆCH CỘT lúc đọc. Đối chiếu lại trước khi dùng số."
         )
+        res.warnings += [m["cách_sửa"] for m in nghi_cot]
         res.warnings += _noi_lech_tong(res)
         res.warnings += [f"{m['số_dòng']} trên {m['trên']} dòng có đầu kỳ cộng nhập trừ xuất khác cuối kỳ: xem cột nào bị lấy nhầm." for m in res.checks["mismatches"] if m["loại"] == "không_cân"]
     return res
@@ -437,6 +513,49 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
 
 _TEN_COT = {"opening_qty": "số lượng đầu kỳ", "opening_value": "giá trị đầu kỳ", "in_qty": "số lượng nhập", "in_value": "giá trị nhập",
             "out_qty": "số lượng xuất", "out_value": "giá trị xuất", "closing_qty": "số lượng cuối kỳ", "closing_value": "giá trị cuối kỳ"}
+
+
+def _khong_can(d: InventoryLine, loai: str, dung_sai: float) -> bool:
+    dau = {"opening": 1, "in": 1, "out": -1, "closing": -1}
+    return abs(sum(s * (getattr(d, f"{gd}_{loai}") or 0.0) for gd, s in dau.items())) > dung_sai
+
+
+def _kiem_cot(bang: _BangCot, lines: list[InventoryLine], dong_tho: list[list[Any]]) -> list[dict[str, Any]]:
+    """
+    Hai kiểu lấy nhầm cột mà tên cột không tự nói ra, phải so với số liệu:
+
+    * hai cột cùng nhận một trường mà số khác nhau (hai kho đặt cạnh nhau, tiền và lượng cùng ghi "Nhập");
+    * cột "Nhập trả hàng", "Xuất huỷ", "Chuyển kho" máy không hiểu, có số ở đúng những dòng không cân: cột nhập hay xuất đã lấy mới là một phần. Dòng có số ở cột đó mà vẫn
+      cân thì cột đó là phần con đã gộp sẵn, không báo.
+    """
+    ra: list[dict[str, Any]] = []
+    for truong, chon, khac in bang.trung:
+        if any((parse_vn_number(_cell(r, chon.i)) or 0.0) != (parse_vn_number(_cell(r, khac.i)) or 0.0) for r in dong_tho):
+            ra.append({"loại": "cột_trùng", "cột": truong, "tên_cột": [chon.ten, khac.ten],
+                       "cách_sửa": f"Cột '{chon.ten}' và cột '{khac.ten}' đều có thể là {_TEN_COT.get(truong, truong)} mà số khác nhau: ghi rõ số lượng hay giá trị ở tên cột, "
+                                   "mỗi kho để một bảng riêng, rồi gửi lại."})
+    cols = bang.cols
+    du = {loai: all(f"{gd}_{loai}" in cols for gd in _GIAI_DOAN_BANG) for loai in ("qty", "value")}
+    trong = [i for k, i in cols.items() if k.startswith(("opening_", "closing_"))]
+    for c in bang.la:
+        m = _NHAP_XUAT_LA.match(c.chu)
+        gd = {"nhap": "in", "xuat": "out"}[m[1]] if m else ""
+        if not gd and not (trong and min(trong) < c.i < max(trong)):
+            continue
+        if {gd} <= bang.co_tong or bang.co_tong == {"in", "out"}:
+            continue
+        loai = "value" if _TEN_TIEN.match(c.chu) else "qty"
+        co_so = [d for d, r in zip(lines, dong_tho) if parse_vn_number(_cell(r, c.i))]
+        if du[loai]:
+            lech = sum(_khong_can(d, loai, _QTY_TOL if loai == "qty" else 1000.0) for d in co_so)
+            sai = lech > 0 and lech * 2 >= len(co_so)
+        else:                                               # thiếu cột số lượng thì đã báo riêng; thiếu cột tiền thì không có gì để so
+            lech, sai = len(co_so), loai == "value" and bool(co_so) and f"{gd}_value" in cols
+        if sai:
+            ra.append({"loại": "cột_chưa_hiểu", "cột": c.ten, "số_dòng": lech,
+                       "cách_sửa": f"Cột '{c.ten}' có số mà máy chưa biết cộng vào đâu, và {lech} dòng có số ở cột này không cân khi bỏ nó ra: cộng nó vào cột nhập hoặc cột xuất rồi gửi lại."
+                       if du[loai] else f"Cột '{c.ten}' có số mà máy chưa biết cộng vào đâu, và bảng không đủ cột tiền để kiểm: cộng nó vào cột giá trị nhập hoặc xuất rồi gửi lại."})
+    return ra
 
 
 def _noi_lech_tong(res: ParseResult) -> list[str]:
@@ -456,12 +575,7 @@ def _noi_lech_tong(res: ParseResult) -> list[str]:
     lap = {d.code for d in res.lines if dem[d.code] > 1 and all(bang(getattr(d, c), c) for c in lech)}
     if lap:
         return [f"{cau} Phần thừa đúng bằng một dòng của mã {', '.join(sorted(lap)[:3])}, mã này nằm ở nhiều dòng: xem có bị chép lặp không."]
-    dau = {"opening": 1, "in": 1, "out": -1, "closing": -1}
-
-    def khong_can(d: InventoryLine, loai: str) -> bool:
-        return abs(sum(s * (getattr(d, f"{t}_{loai}") or 0.0) for t, s in dau.items())) > (_QTY_TOL if loai == "qty" else _VALUE_TOL)
-
-    nghi = [d.code for d in res.lines if any(khong_can(d, loai) for loai in {c.rsplit("_", 1)[1] for c in lech})]
+    nghi = [d.code for d in res.lines if any(_khong_can(d, loai, _QTY_TOL if loai == "qty" else _VALUE_TOL) for loai in {c.rsplit("_", 1)[1] for c in lech})]
     return [cau + (f" Dòng của mã {', '.join(nghi)} tự nó cũng không cân: xem trước." if 0 < len(nghi) <= 5 else "")]
 
 
@@ -511,7 +625,7 @@ def _verify(
     mismatches += [{"loại": "đơn_giá", **m} for m in unit_mismatches]
     # Đủ bốn cột mà quá nửa số dòng không cân thì gần như chắc là lấy nhầm cột (nhập chia nhiều cột, cột bị xê). Vài dòng không cân là việc của audit_inventory.
     if all(f"{gd}_qty" in cols for gd in ("opening", "in", "out", "closing")):
-        lech = sum(abs(d.opening_qty + d.in_qty - d.out_qty - d.closing_qty) > _QTY_TOL for d in res.lines)
+        lech = sum(_khong_can(d, "qty", _QTY_TOL) for d in res.lines)
         if lech >= 3 and lech * 2 > len(res.lines):
             mismatches.append({"loại": "không_cân", "số_dòng": lech, "trên": len(res.lines)})
 
