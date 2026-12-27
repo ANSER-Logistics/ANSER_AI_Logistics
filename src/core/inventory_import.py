@@ -70,6 +70,8 @@ _DEN = r"\s*;?\s*(?:den|toi|-|–|—)\s*(?:het\s*)?(?:ngay)?\s*:?\s*"
 # "Thông tư số 99/2025/TT-BTC" in sẵn trên mẫu sổ không phải tháng 99 năm 2025.
 _SO_VAN_BAN_RE = re.compile(r"\b\d{1,4}/20\d{2}/[a-z][\w\-]*|\b(?:thong tu|tt|nghi dinh|nd|quyet dinh|qd)\s*(?:so)?\s*:?\s*\d{1,4}/20\d{2}(?!\d)")
 _NGAY_ISO_RE = re.compile(r"(?<!\d)(20\d{2})-(\d{2})-(\d{2})(?: 00:00:00)?(?!\d)")
+_NGAY_CHAM_RE = re.compile(r"(?<![\d.\-/])(\d{1,2})([.\-])(\d{1,2})\2(20\d{2})(?!\d)")
+_QUY_LA_MA_RE = re.compile(r"\bquy (iv|i{1,3})\b")
 _NGAY_CHU_RE = re.compile(r"(?<!\d)(\d{1,2})\s*thang\s*(\d{1,2})(?!\d)(?:\s*(?:/|-|,|nam)?\s*(20\d{2})(?!\d))?")
 _NGAY_THIEU_RE = re.compile(rf"(?<![\d/])(\d{{1,2}})(?:/(\d{{1,2}}))?(?={_DEN}\d{{1,2}}/(\d{{1,2}})/(20\d{{2}})(?!\d))")
 _MOC_RE = re.compile(r"(?<![\d/])(?P<d>\d{1,2})/(?P<m>\d{1,2})/(?P<y>\d{4})(?!\d)|\b(?P<loai>thang|quy)\s*(?P<so>\d{1,2})(?!\d)(?:\s*(?:/|-|nam)?\s*(?P<nam>20\d{2})(?!\d))?"
@@ -365,6 +367,11 @@ def _moc(m: re.Match[str], nam_muon: Optional[int] = None) -> Optional[tuple[dt.
         return None
 
 
+def _ngay_truoc(text: str, m: re.Match[str]) -> str:
+    """Vài chữ sát trước một mốc. Cắt ngắn vì tìm lại từ đầu ô cho từng mốc thì một ô dài đầy chữ "tháng 6" mất cả phút."""
+    return text[max(0, m.start() - 40):m.start()]
+
+
 def _doc_ky(text: str) -> tuple[str, str] | None:
     """
     Kỳ của bảng từ phần đầu tệp (đã bỏ dấu) → (ngày đầu, ngày cuối), hoặc None khi không chắc.
@@ -373,6 +380,7 @@ def _doc_ky(text: str) -> tuple[str, str] | None:
     lấy một tháng làm cả kỳ thì số ngày sai, và phép soát hàng bán chậm mất phát hiện mà không ai biết. Ngày ký, ngày in đứng một mình không phải kỳ.
     """
     text = _NGAY_ISO_RE.sub(r"\3/\2/\1", _SO_VAN_BAN_RE.sub(" ", text))
+    text = _QUY_LA_MA_RE.sub(lambda m: f"quy {('i', 'ii', 'iii', 'iv').index(m[1]) + 1}", _NGAY_CHAM_RE.sub(r"\1/\3/\4", text))
     text = _NGAY_CHU_RE.sub(lambda m: "/".join(x for x in m.groups() if x), text)
     text = _NGAY_THIEU_RE.sub(lambda m: f"{m[1]}/{m[2] or m[3]}/{m[4]}", text)          # "từ 15/3 đến 20/3/2026"
     text = re.sub(r"(20\d{2})\s*[-–—]\s*(?=\d)", r"\1 - ", text)
@@ -383,12 +391,12 @@ def _doc_ky(text: str) -> tuple[str, str] | None:
         if re.fullmatch(_DEN, text[a.end():b.start()]):
             cuoi = _moc(b)
             dau = _moc(a, cuoi[1].year) if cuoi else None
-            giua_chung = re.search(r"\b(?:cuoi|giua)\s*$", text[:a.start()])
+            giua_chung = re.search(r"\b(?:cuoi|giua)\s*$", _ngay_truoc(text, a))
             khoang.add((dau[0], cuoi[1]) if dau and cuoi and dau[0] <= cuoi[1] and not giua_chung else None)
     if not khoang:
         thang = [m for m in moc if not m["d"]]
         nam = {int(n) for m in thang if (n := m["nam"] or m["nam2"])}
-        do_dang = any((_NGAY_DO_DANG if m["d"] else _NUA_KHOANG_TRUOC).search(text[:m.start()]) or _NUA_KHOANG_SAU.match(text, m.end()) for m in moc)
+        do_dang = any((_NGAY_DO_DANG if m["d"] else _NUA_KHOANG_TRUOC).search(_ngay_truoc(text, m)) or _NUA_KHOANG_SAU.match(text, m.end()) for m in moc)
         if len(nam) != 1 or do_dang or re.search(r"\bluy ke\b|\bdau nam\b", text):
             return None
         khoang = {_moc(m, min(nam)) for m in thang}
