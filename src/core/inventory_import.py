@@ -25,6 +25,7 @@ Không lớp nào tự sửa dữ liệu. Lệch thì báo, để người quy�
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from calendar import monthrange
 from collections import Counter
@@ -44,7 +45,6 @@ _QTY_TOL = 0.01
 # vượt xa mức này gần như chắc chắn là nhầm sang bảng kê chi tiết.
 _MAX_ROWS = TRAN_DONG_BANG_DANH_MUC
 
-_DATE_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 # '25.000', '1.500.000' — mọi nhóm sau dấu chấm đều đúng 3 chữ số.
 _THOUSAND_GROUPS_RE = re.compile(r"[+-]?\d{1,3}(?:\.\d{3})+")
 # "Tổng hợp tồn kho: tháng 6" không phải tên kho.
@@ -62,12 +62,22 @@ _TRONG_KY = r"(?: trong (?:ky|ki|thang|nam))?"
 _NGOAC_BO_QUA = re.compile(r"\s*\((?:vnd|d|dong|[\d+\-=x* ]+)\)")
 # Tên cột có vẻ là một phần của số nhập hay số xuất mà máy không hiểu trọn. "Xuất xứ" không phải.
 _NHAP_XUAT_LA = re.compile(r"(?:(?:so luong|sl|gia tri|gt|thanh tien|tien|tong(?: so)?) )?(nhap|xuat)\b(?! xu\b)")
+_TEN_TIEN_LA = re.compile(r"(?:tong )?(?:gia tri|gt|tri gia|thanh tien|tien|gia von|tt)\b")
 _TEN_TIEN = re.compile(r"(?:tong )?(?:gia tri|gt|tri gia|thanh tien|tien)\b")
 
-# Kỳ của bảng, đọc trên chữ đã bỏ dấu. "Đến", "tới" hay gạch nối giữa hai mốc mới là một khoảng.
-_DEN = r"\s*(?:den|toi|-|–|—)\s*(?:het\s*)?(?:ngay)?\s*:?\s*"
-_KHOANG_NGAY_RE = re.compile(rf"(\d{{1,2}})/(\d{{1,2}})/(\d{{4}}){_DEN}(\d{{1,2}})/(\d{{1,2}})/(\d{{4}})")
-_THANG_RE = re.compile(r"\b(thang|quy)\s*(\d{1,2})(?!\d)(?:\s*(?:/|-|nam)?\s*(20\d{2})(?!\d))?|(?<![\d/.\-])(\d{1,2})\s*[/-]\s*(20\d{2})(?!\d)")
+# Kỳ của bảng, đọc trên chữ đã bỏ dấu, các dòng cách nhau bằng ";". "Đến", "tới" hay gạch nối giữa hai mốc mới là một khoảng.
+_DEN = r"\s*;?\s*(?:den|toi|-|–|—)\s*(?:het\s*)?(?:ngay)?\s*:?\s*"
+# "Thông tư số 99/2025/TT-BTC" in sẵn trên mẫu sổ không phải tháng 99 năm 2025.
+_SO_VAN_BAN_RE = re.compile(r"\b\d{1,4}/20\d{2}/[a-z][\w\-]*|\b(?:thong tu|tt|nghi dinh|nd|quyet dinh|qd)\s*(?:so)?\s*:?\s*\d{1,4}/20\d{2}(?!\d)")
+_NGAY_ISO_RE = re.compile(r"(?<!\d)(20\d{2})-(\d{2})-(\d{2})(?: 00:00:00)?(?!\d)")
+_NGAY_CHU_RE = re.compile(r"(?<!\d)(\d{1,2})\s*thang\s*(\d{1,2})(?!\d)(?:\s*(?:/|-|,|nam)?\s*(20\d{2})(?!\d))?")
+_NGAY_THIEU_RE = re.compile(rf"(?<![\d/])(\d{{1,2}})(?:/(\d{{1,2}}))?(?={_DEN}\d{{1,2}}/(\d{{1,2}})/(20\d{{2}})(?!\d))")
+_MOC_RE = re.compile(r"(?<![\d/])(?P<d>\d{1,2})/(?P<m>\d{1,2})/(?P<y>\d{4})(?!\d)|\b(?P<loai>thang|quy)\s*(?P<so>\d{1,2})(?!\d)(?:\s*(?:/|-|nam)?\s*(?P<nam>20\d{2})(?!\d))?"
+                     r"|(?<![\d/.\-])(?P<so2>\d{1,2})\s*[/-]\s*(?P<nam2>20\d{2})(?!\d)")
+# Mốc đứng một mình mà có các chữ này sát bên là một đầu của khoảng dài hơn, hoặc là ngày in. "Vật tư", "đầu tư" bỏ dấu cũng ra "tu".
+_NUA_KHOANG_TRUOC = re.compile(r"(?:(?<!vat )(?<!dau )\btu|\bden|\btoi|\bhet|\bcuoi|\bgiua|\btruoc|\bsau|\bngay in|\bin ngay)\s*(?:het|cuoi|dau|giua)?\s*(?:ngay)?\s*:?\s*$")
+_NGAY_DO_DANG = re.compile(r"\b(?:tu|den|toi)\s*(?:ngay)?\s*:?\s*$")
+_NUA_KHOANG_SAU = re.compile(r"\s*;?\s*(?:(?:den|toi|tro)\b|[-–—]\s*nay\b)")
 
 _GIAI_DOAN_BANG = ("opening", "in", "out", "closing")
 
@@ -341,39 +351,50 @@ def _cell(row: list[Any], idx: Optional[int]) -> Any:
     return row[idx]
 
 
+def _moc(m: re.Match[str], nam_muon: Optional[int] = None) -> Optional[tuple[dt.date, dt.date]]:
+    """Một mốc trong tệp (ngày, tháng, quý) → ngày đầu, ngày cuối của mốc đó. None khi thiếu năm hay số không có thật."""
+    try:
+        if m["d"]:
+            ngay = dt.date(int(m["y"]), int(m["m"]), int(m["d"]))
+            return ngay, ngay
+        nam = int(m["nam"] or m["nam2"] or nam_muon or 0)
+        dai, so = (3 if m["loai"] == "quy" else 1), int(m["so"] or m["so2"])
+        cuoi = so * dai
+        return dt.date(nam, cuoi - dai + 1, 1), dt.date(nam, cuoi, monthrange(nam, cuoi)[1])
+    except ValueError:
+        return None
+
+
 def _doc_ky(text: str) -> tuple[str, str] | None:
     """
     Kỳ của bảng từ phần đầu tệp (đã bỏ dấu) → (ngày đầu, ngày cuối), hoặc None khi không chắc.
 
-    Nhiều tháng hay nhiều quý mà không nối bằng "đến" thì trả None: lấy một tháng làm cả kỳ thì số ngày sai, và phép soát hàng bán chậm sai theo.
+    Nhận hai kiểu: hai mốc nối bằng "đến", và một tháng hay quý đứng riêng. "Từ đầu năm đến tháng 6", "luỹ kế tháng 6", "từ tháng 6", hai tháng kể cạnh nhau thì trả None:
+    lấy một tháng làm cả kỳ thì số ngày sai, và phép soát hàng bán chậm mất phát hiện mà không ai biết. Ngày ký, ngày in đứng một mình không phải kỳ.
     """
-    if (m := _KHOANG_NGAY_RE.search(text)):
-        d0, m0, y0, d1, m1, y1 = map(int, m.groups())
-        return f"{y0}-{m0:02d}-{d0:02d}", f"{y1}-{m1:02d}-{d1:02d}"
+    text = _NGAY_ISO_RE.sub(r"\3/\2/\1", _SO_VAN_BAN_RE.sub(" ", text))
+    text = _NGAY_CHU_RE.sub(lambda m: "/".join(x for x in m.groups() if x), text)
+    text = _NGAY_THIEU_RE.sub(lambda m: f"{m[1]}/{m[2] or m[3]}/{m[4]}", text)          # "từ 15/3 đến 20/3/2026"
+    text = re.sub(r"(20\d{2})\s*[-–—]\s*(?=\d)", r"\1 - ", text)
+    moc = list(_MOC_RE.finditer(text))
 
-    moc = list(_THANG_RE.finditer(text))
-    doc: list[tuple[int, int, Optional[int]]] = []          # (số tháng của một mốc, số thứ tự, năm)
-    for m in moc:
-        dai = 3 if m[1] == "quy" else 1
-        doc.append((dai, int(m[2] or m[4]), int(nam) if (nam := m[3] or m[5]) else None))
-    if len(doc) == 2 and re.fullmatch(_DEN, text[moc[0].end():moc[1].start()]) and doc[0][0] == doc[1][0]:
-        dau, cuoi = doc
-    elif doc and all(d[:2] == doc[0][:2] for d in doc) and len({d[2] for d in doc if d[2]}) == 1:
-        dau = cuoi = (*doc[0][:2], next(d[2] for d in doc if d[2]))
-    else:
-        dau = cuoi = (1, 0, None)
-    nam_cuoi, nam_dau = cuoi[2], dau[2] or cuoi[2]
-    if nam_dau and nam_cuoi and all(1 <= x[1] <= 12 // x[0] for x in (dau, cuoi)) and (nam_dau, dau[1]) <= (nam_cuoi, cuoi[1]):
-        thang_dau, thang_cuoi = (dau[1] - 1) * dau[0] + 1, cuoi[1] * cuoi[0]
-        return f"{nam_dau}-{thang_dau:02d}-01", f"{nam_cuoi}-{thang_cuoi:02d}-{monthrange(nam_cuoi, thang_cuoi)[1]:02d}"
-    if doc:
+    khoang: set[Optional[tuple[dt.date, dt.date]]] = set()
+    for a, b in zip(moc, moc[1:]):
+        if re.fullmatch(_DEN, text[a.end():b.start()]):
+            cuoi = _moc(b)
+            dau = _moc(a, cuoi[1].year) if cuoi else None
+            giua_chung = re.search(r"\b(?:cuoi|giua)\s*$", text[:a.start()])
+            khoang.add((dau[0], cuoi[1]) if dau and cuoi and dau[0] <= cuoi[1] and not giua_chung else None)
+    if not khoang:
+        thang = [m for m in moc if not m["d"]]
+        nam = {int(n) for m in thang if (n := m["nam"] or m["nam2"])}
+        do_dang = any((_NGAY_DO_DANG if m["d"] else _NUA_KHOANG_TRUOC).search(text[:m.start()]) or _NUA_KHOANG_SAU.match(text, m.end()) for m in moc)
+        if len(nam) != 1 or do_dang or re.search(r"\bluy ke\b|\bdau nam\b", text):
+            return None
+        khoang = {_moc(m, min(nam)) for m in thang}
+    if len(khoang) != 1 or (ky := khoang.pop()) is None:
         return None
-
-    dates = _DATE_RE.findall(text)
-    if len(dates) >= 2:
-        (a0, b0, c0), (a1, b1, c1) = dates[0], dates[1]
-        return f"{c0}-{int(b0):02d}-{int(a0):02d}", f"{c1}-{int(b1):02d}-{int(a1):02d}"
-    return None
+    return ky[0].isoformat(), ky[1].isoformat()
 
 
 def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
@@ -393,7 +414,7 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
     hdr = _find_header(rows)
     # Chỉ đọc kỳ ở phần trên tiêu đề: tên hàng ghi "HSD 12/2026" không phải kỳ của bảng.
     dau_tep = rows[:min(12, hdr[0]) if hdr else 12]
-    if (ky := _doc_ky(_norm(" ".join("" if c is None else str(c) for r in dau_tep for c in r)))):
+    if (ky := _doc_ky(" ; ".join(_norm(" ".join("" if c is None else str(c) for c in r)) for r in dau_tep))):
         res.period_start, res.period_end = ky
     else:
         res.warnings.append(
@@ -496,6 +517,7 @@ def parse_inventory_table(rows: list[list[Any]]) -> ParseResult:
             f"{len(lap)} mã nằm ở nhiều dòng (ví dụ {', '.join(lap[:3])}), có thể vì bảng gồm nhiều kho: mỗi dòng được soát riêng, và các mã này không được ghép cặp."
         )
 
+    res.warnings += _noi_cot_tien_bo_qua(bang_cot, dong_tho)
     res.checks = _verify(res, totals_row, cong_nhom, cols, unit_mismatches)
     res.checks["missing_columns"] = missing
     nghi_cot = _kiem_cot(bang_cot, res.lines, dong_tho)
@@ -556,6 +578,17 @@ def _kiem_cot(bang: _BangCot, lines: list[InventoryLine], dong_tho: list[list[An
                        "cách_sửa": f"Cột '{c.ten}' có số mà máy chưa biết cộng vào đâu, và {lech} dòng có số ở cột này không cân khi bỏ nó ra: cộng nó vào cột nhập hoặc cột xuất rồi gửi lại."
                        if du[loai] else f"Cột '{c.ten}' có số mà máy chưa biết cộng vào đâu, và bảng không đủ cột tiền để kiểm: cộng nó vào cột giá trị nhập hoặc xuất rồi gửi lại."})
     return ra
+
+
+def _noi_cot_tien_bo_qua(bang: _BangCot, dong_tho: list[list[Any]]) -> list[str]:
+    """Bảng có cột tiền mà máy không hiểu tên ("Giá vốn xuất", "TT") thì phần tiền đó để trống, không sai, nhưng phải nói: người đọc tưởng đã soát cả tiền."""
+    thieu = [k for gd in _GIAI_DOAN_BANG if f"{gd}_qty" in bang.cols and (k := f"{gd}_value") not in bang.cols]
+    trai = min((i for k, i in bang.cols.items() if k.endswith("_qty")), default=0)          # "TT" ở đầu bảng là số thứ tự
+    la = [c.ten for c in bang.la if c.i > trai and _TEN_TIEN_LA.match(c.chu) and any(parse_vn_number(_cell(r, c.i)) for r in dong_tho)]
+    if not thieu or not la:
+        return []
+    return [f"Chưa đọc được {', '.join(_TEN_COT[k] for k in thieu)}, nên các phép soát cần số tiền đó bị bỏ. Cột máy chưa hiểu: {', '.join(repr(t) for t in dict.fromkeys(la))}. "
+            "Đổi tên cột thành 'Giá trị nhập', 'Giá trị xuất'... rồi gửi lại nếu đó là số tiền này."]
 
 
 def _noi_lech_tong(res: ParseResult) -> list[str]:
