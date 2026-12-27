@@ -535,5 +535,5 @@ def test_o_dai_day_moc_thoi_gian_khong_giu_may_lau(chu):
 
 
 def test_ngay_thong_tu_o_dong_tren_khong_thanh_ngay_dau_ky():
-    r = parse_inventory_table([["(Ban hành theo Thông tư số 99/2025/TT-BTC ngày 27/10/2025)"], ["Đến ngày 30/06/2026"], _COT4, ["A1", "Ống", 10, 5, 3, 12]])
+    r = parse_inventory_table([["Mẫu theo Thông tư số 99/2025/TT-BTC ngày 27/10/2025"], ["Đến ngày 30/06/2026"], _COT4, ["A1", "Ống", 10, 5, 3, 12]])
     assert r.period_start is None and any("khoảng thời gian" in w for w in r.warnings)
