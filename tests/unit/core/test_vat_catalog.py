@@ -187,6 +187,24 @@ def test_phu_tung_bang_kim_loai_van_theo_nhom_loai_tru():
     assert phan_loai_thue_suat("Ống thép dẫn dầu").ket_luan == KHONG_GIAM
 
 
+@pytest.mark.parametrize("ten", [
+    "Tư vấn tài chính", "Dịch vụ tư vấn tài chính doanh nghiệp", "tu van tai chinh", "Tư vấn tài chính quốc tế",
+    "Dịch vụ quảng cáo", "quang cao Facebook", "Bìa hồ sơ", "Bìa carton",
+])
+def test_chu_bo_dau_trung_tu_khoa_nhom_khac_thi_khong_ket_luan(ten):
+    """'vấn tài' trùng 'vận tải' nên từng ra 8%; 'quảng' trùng 'quặng', 'bìa' trùng 'bia' nên từng ra 10% với căn cứ sai."""
+    kq = phan_loai_thue_suat(ten)
+    assert kq.ket_luan == CHUA_XAC_DINH and "quốc tế" not in kq.can_cu
+
+
+@pytest.mark.parametrize("ten, ket_luan", [
+    ("Khí dầu mỏ hoá lỏng", DUOC_GIAM), ("khi dau mo", DUOC_GIAM), ("Vận tải hàng hoá", DUOC_GIAM), ("Thu hộ phí vận tải", DUOC_GIAM),
+    ("Quặng sắt", KHONG_GIAM), ("quang bauxite", KHONG_GIAM), ("Bia lon", KHONG_GIAM), ("BIA HƠI", KHONG_GIAM),
+])
+def test_tu_khoa_go_dung_dau_hoac_khong_dau_van_nhan(ten, ket_luan):
+    assert phan_loai_thue_suat(ten).ket_luan == ket_luan
+
+
 # ---------------------------------------------------------------------------
 # Từ khoá dễ dẫn sang nhầm nhóm: trả lại cho kế toán kèm lý do
 # ---------------------------------------------------------------------------

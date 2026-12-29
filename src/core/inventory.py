@@ -592,6 +592,7 @@ def audit_inventory(
     period_days = _period_days(period_start, period_end)
     findings: list[dict[str, Any]] = []
     methods: dict[str, list[str]] = {}
+    can_doi: list[InventoryLine] = []
 
     for line in lines:
         lech = _check_balance(line)
@@ -599,6 +600,7 @@ def audit_inventory(
         findings += lech + _check_negative(line) + _check_value_sign(line)
         if any(f["severity"] == "cao" for f in lech):
             continue
+        can_doi.append(line)
         findings += _check_qty_rounded_zero(line)
         findings += _check_cost_drift(line)
         findings += _check_dead_and_slow(line, period_days)
@@ -628,7 +630,7 @@ def audit_inventory(
                 "Hỏi một lần cho cả kho: đây là kho hàng nhà cung cấp cho, hàng gửi, hay phiếu nhập chưa có đơn giá? Hàng công ty tự mua thì chi phí có thể đang nằm ngoài sổ.",
             ))
 
-    findings += _check_issue_cost_outlier(lines)
+    findings += _check_issue_cost_outlier(can_doi)
 
     findings.sort(key=lambda f: (_SEVERITY_ORDER.get(f["severity"], 9),
                                  -(f["money_impact"] or 0)))
