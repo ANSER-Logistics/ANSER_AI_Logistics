@@ -417,6 +417,10 @@ _COT4 = ["Mã hàng", "Tên hàng", "Tồn đầu", "Nhập", "Xuất", "Tồn c
     ("15 tháng 3 - 20 tháng 3 năm 2026", (None, None)),
     ("Kho 2 tháng 6/2026", (None, None)),
     ("Tồn kho vật tư, kho dầu - Tháng 6/2026", ("2026-06-01", "2026-06-30")),
+    ("Số: 12/2026. Kỳ: 14/04 – 04/06/2026", (None, None)),          # số văn bản không phải tháng 12
+    ("Số: 12/2026. Tháng 6/2026", ("2026-06-01", "2026-06-30")),
+    ("Từ ngày 02-01-2026-01-11-2026", (None, None)),                # hai ngày viết liền, không phải ngày 2026-01-11
+    ("Từ ngày 2026-06-01-2026-06-30", ("2026-06-01", "2026-06-30")),
 ])
 def test_ky_nhieu_thang_khong_bi_doc_thanh_mot_thang(dong_ky, ky):
     r = parse_inventory_table([[dong_ky], _COT4, ["A1", "Ống", 10, 5, 3, 12]])
