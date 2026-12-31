@@ -168,7 +168,9 @@ class KetLuanThue:
 # loại trừ, phụ tùng, cuối cùng mới tới được giảm.
 # ---------------------------------------------------------------------------
 
-_VAN_TAI = r"\b(van chuyen|(?<!\btu )van tai|logistics|duong (bien|bo|sat|hang khong)|cuoc (tau|bien|xe|hang khong|may bay))\b"
+# 'Cố vấn tài chính', 'tư vấn tài liệu' bỏ dấu cũng có 'van tai': chữ đứng SAU mới phân biệt được, vì 'đầu tư vận tải' là vận tải thật.
+_CHU_VAN_TAI = r"van tai(?! (?:lieu|chinh(?! (?:ngach|tuyen)))\b)"
+_VAN_TAI = rf"\b(van chuyen|{_CHU_VAN_TAI}|logistics|duong (bien|bo|sat|hang khong)|cuoc (tau|bien|xe|hang khong|may bay))\b"
 
 # Tên MỞ ĐẦU bằng dịch vụ vận tải, bốc xếp, lưu kho: thuế suất theo dịch vụ, không theo loại hàng được chở. Bảo hiểm và cước viễn thông đứng ngoài.
 _DICH_VU_VAN_TAI = re.compile(
@@ -237,7 +239,7 @@ _LOAI_TRU: tuple[tuple[str, str], ...] = (
     # 'Mũ bảo hiểm', 'nón bảo hiểm' là hàng hoá, không phải dịch vụ bảo hiểm.
     (r"\b((?<!\bmu )(?<!\bnon )bao hiem|chung khoan|ngan hang)\b",
      "Tài chính, ngân hàng, chứng khoán, bảo hiểm — không thuộc diện giảm"),
-    (r"\b(bat dong san|cho thue van phong|chuyen nhuong quyen su dung dat)\b",
+    (r"\b(bat dong san|cho thue van_? phong|chuyen nhuong quyen su dung dat)\b",
      "Kinh doanh bất động sản — không thuộc diện giảm"),
 )
 
@@ -266,8 +268,7 @@ _DUOC_GIAM: tuple[tuple[str, str], ...] = (
      "Xăng và sản phẩm dầu mỏ tinh chế — thuộc diện được giảm từ 01/7/2025"),
     (r"\b(than (cam|da|to ong|cui)|than$)\b",
      "Than — thuộc diện được giảm"),
-    # 'Tư vấn tài chính' bỏ dấu có 'van tai'.
-    (r"\b(cuoc van chuyen|van chuyen|(?<!\btu )van tai|boc xep|luu kho|logistics)\b", _CAN_CU_VAN_TAI),
+    (rf"\b(cuoc van chuyen|van chuyen|{_CHU_VAN_TAI}|boc xep|luu kho|logistics)\b", _CAN_CU_VAN_TAI),
     (r"\b(dung dich (lam mat|lam sach|ve sinh|tay rua)|nuoc lam mat|dung moi|"
      r"hoa chat|phu gia|nuoc rua)\b",
      "Sản phẩm hoá chất — Nghị định 174/2025 đã bỏ khỏi danh mục loại trừ"),
@@ -300,13 +301,14 @@ _DUOC_GIAM_C = tuple((re.compile(p), c) for p, c in _DUOC_GIAM)
 
 
 # Chữ chỉ được nhận khi gõ đúng dấu này, hoặc gõ không dấu.
-_CHU_DAU_MO = {"dau": "dầu", "mo": "mỡ", "bia": "bia", "quang": "quặng"}
+_CHU_DAU_MO = {"dau": "dầu", "mo": "mỡ", "bia": "bia", "quang": "quặng", "van": "vận", "than": "than", "ma": "mã"}
 
 
 def _bo_dau_giu_dau_mo(chuoi: str) -> str:
     """
     Bỏ dấu, nhưng chữ gõ CÓ dấu mà không phải 'dầu', 'mỡ' thì đánh dấu lại để luật dầu mỡ không nhận: 'Đầu kéo', 'Đậu nành', 'Mô-tơ', 'Mỏ lết'
-    bỏ dấu đều trùng 'dau', 'mo'. 'Bìa', 'Quảng cáo' cũng vậy với 'bia', 'quặng'. Tên gõ không dấu thì không phân biệt được, giữ nguyên.
+    bỏ dấu đều trùng 'dau', 'mo'. 'Bìa', 'Quảng cáo', 'Cố vấn', 'Toàn thân', 'Mạ kẽm'
+    cũng vậy với 'bia', 'quặng', 'vận', 'than', 'mã'. Tên gõ không dấu thì không phân biệt được, giữ nguyên.
     """
     def _mot_tu(m: re.Match[str]) -> str:
         tu, tron = m.group(0), bo_dau(m.group(0))

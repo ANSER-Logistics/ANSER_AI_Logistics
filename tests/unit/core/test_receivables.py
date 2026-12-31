@@ -201,6 +201,17 @@ def test_khong_co_mst_thi_gop_theo_ma_doi_tac():
     assert len(lay(audit_partners([a], [b]), "partner_both_roles")) == 1
 
 
+def test_khong_co_mst_ma_ten_viet_khac_hoa_thuong_khoang_trang_van_la_mot():
+    assert len(lay(audit_partners([kh("x1", "ÔNG  A", 10_000, "")], [ncc("X1", "Ông A ", 4_000, "")]), "partner_both_roles")) == 1
+
+
+@pytest.mark.parametrize("no", [30_000_000, -5_000_000])
+def test_trung_ma_ma_khac_ten_thi_khong_phai_mot_doi_tac(no):
+    kq = audit_partners([kh("001", "Anh Tư", no, "")], [ncc("001", "Chị Năm", 18_000_000, "")])
+    assert not lay(kq, "partner_both_roles")
+    assert not any("cũng là" in f["title"] for f in kq["findings"])
+
+
 def _khach_no_50(so_du=50_000_000):
     return kh("K1", "CÔNG TY MẪU HAI", so_du, "9906000069")
 

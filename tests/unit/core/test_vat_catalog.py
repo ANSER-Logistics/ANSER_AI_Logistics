@@ -189,7 +189,9 @@ def test_phu_tung_bang_kim_loai_van_theo_nhom_loai_tru():
 
 @pytest.mark.parametrize("ten", [
     "Tư vấn tài chính", "Dịch vụ tư vấn tài chính doanh nghiệp", "tu van tai chinh", "Tư vấn tài chính quốc tế",
+    "Cố vấn tài chính", "co van tai chinh", "Tham vấn tài chính", "Tư-vấn tài chính", "Tư vấn tài liệu", "Tư vấn tài sản",
     "Dịch vụ quảng cáo", "quang cao Facebook", "Bìa hồ sơ", "Bìa carton",
+    "Dây an toàn toàn thân", "Gương soi toàn thân", "Hàng mạ kẽm", "Hàng má phanh",
 ])
 def test_chu_bo_dau_trung_tu_khoa_nhom_khac_thi_khong_ket_luan(ten):
     """'vấn tài' trùng 'vận tải' nên từng ra 8%; 'quảng' trùng 'quặng', 'bìa' trùng 'bia' nên từng ra 10% với căn cứ sai."""
@@ -199,10 +201,17 @@ def test_chu_bo_dau_trung_tu_khoa_nhom_khac_thi_khong_ket_luan(ten):
 
 @pytest.mark.parametrize("ten, ket_luan", [
     ("Khí dầu mỏ hoá lỏng", DUOC_GIAM), ("khi dau mo", DUOC_GIAM), ("Vận tải hàng hoá", DUOC_GIAM), ("Thu hộ phí vận tải", DUOC_GIAM),
-    ("Quặng sắt", KHONG_GIAM), ("quang bauxite", KHONG_GIAM), ("Bia lon", KHONG_GIAM), ("BIA HƠI", KHONG_GIAM),
+    ("Đầu tư vận tải", DUOC_GIAM), ("Vật tư vận tải", DUOC_GIAM), ("dau tu van tai", DUOC_GIAM), ("Vận tải chính ngạch", DUOC_GIAM),
+    ("Thu hộ vận tải chính tuyến", DUOC_GIAM), ("Than", DUOC_GIAM), ("Bao than", DUOC_GIAM), ("Hàng mã", KHONG_GIAM), ("Vàng mã", KHONG_GIAM),
+    ("Cho thuê văn phòng", KHONG_GIAM), ("cho thue van phong", KHONG_GIAM), ("Quặng sắt", KHONG_GIAM), ("quang bauxite", KHONG_GIAM), ("Bia lon", KHONG_GIAM), ("BIA HƠI", KHONG_GIAM),
 ])
 def test_tu_khoa_go_dung_dau_hoac_khong_dau_van_nhan(ten, ket_luan):
     assert phan_loai_thue_suat(ten).ket_luan == ket_luan
+
+
+def test_vat_tu_van_tai_quoc_te_van_giu_ly_do_quoc_te():
+    kq = phan_loai_thue_suat("Vật tư vận tải quốc tế")
+    assert kq.ket_luan == CHUA_XAC_DINH and "quốc tế" in kq.can_cu
 
 
 # ---------------------------------------------------------------------------
