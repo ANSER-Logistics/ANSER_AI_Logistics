@@ -77,7 +77,12 @@ from src.core.schemas import RetailChatResponse
 from src.core.serving import DemSinh
 from src.core.tool_planner import plan_tools, vao_vong_agentic
 from src.core.utils import extract_json_block, loai_loi
-from src.core.workflow_schema import sua_lien_ket_noop, validate_workflow
+from src.core.workflow_schema import (
+    sua_lich_ngay,
+    sua_lien_ket_noop,
+    thieu_so_da_neu,
+    validate_workflow,
+)
 
 logger = logging.getLogger("projecta.api.chat")
 
@@ -128,6 +133,15 @@ _WORKFLOW_FAILED_MSG = (
     "Bạn mô tả rõ hơn giúp tôi 3 điểm: chạy vào lúc nào, "
     "lấy dữ liệu từ đâu, và gửi kết quả đi đâu."
 )
+
+
+def _workflow_thieu_msg(thieu: list[str]) -> str:
+    """Workflow hợp lệ nhưng thiếu điều người dùng nêu (#415): nói thiếu gì, không đưa bản sai."""
+    return (
+        f"Tôi dựng được quy trình nhưng nó chưa có điều bạn nêu: {'; '.join(thieu)}. "
+        "Tôi không đưa bản đó ra vì nó sẽ chạy sai ý bạn. "
+        "Bạn thử viết lại yêu cầu, mỗi điều kiện một câu ngắn, hoặc nhờ người phụ trách đặt điều kiện này trong n8n."
+    )
 
 
 def _get_saas():
@@ -245,13 +259,28 @@ _validate_workflow = validate_workflow
 
 def _sua_noop(obj, request_id: str):
     """
-    Bỏ liên kết tới node `noOp` không tồn tại (xem `workflow_schema.sua_lien_ket_noop`) TRƯỚC khi kiểm. Ghi nhật ký số liên kết đã bỏ;
-    KHÔNG ghi tên node hay nội dung (có thể là chữ của người dùng).
+    Hai phép sửa bằng mã TRƯỚC khi kiểm: bỏ liên kết tới node `noOp` không tồn tại (`workflow_schema.sua_lien_ket_noop`) và đổi lịch
+    "24 giờ một lần vào H giờ" sang kiểu `days` (`sua_lich_ngay`). Ghi nhật ký số chỗ đã sửa; KHÔNG ghi tên node hay nội dung (có thể
+    là chữ của người dùng).
     """
     moi, da_bo = sua_lien_ket_noop(obj)
     if da_bo:
         logger.info("Workflow: bỏ %d liên kết tới node noOp không tồn tại", len(da_bo), extra={"request_id": request_id})
+    moi, so_lich = sua_lich_ngay(moi)
+    if so_lich:
+        logger.info("Workflow: đổi %d lịch 24 giờ có giờ cố định sang lịch ngày", so_lich, extra={"request_id": request_id})
     return moi
+
+
+def _kiem_du_dieu_kien(obj, cau: str, request_id: str) -> tuple[bool, str, list[str]]:
+    """(đạt, lý do cho lần thử lại, những điều người dùng nêu mà workflow không có). Nhật ký chỉ ghi số lượng."""
+    ok, err = _validate_workflow(obj)
+    thieu = thieu_so_da_neu(cau, obj) if ok else []
+    if thieu:
+        logger.warning("Workflow hợp lệ nhưng thiếu %d điều người dùng nêu", len(thieu), extra={"request_id": request_id})
+        err = (f"workflow thiếu điều người dùng nêu: {'; '.join(thieu)}. Giờ chạy đặt ở node lịch; ngưỡng đặt ở node if "
+               "hoặc trong câu SELECT, đúng con số đó")
+    return ok and not thieu, err, thieu
 
 
 async def _fetch_report_lines(store_id, request_id: str):
@@ -1104,23 +1133,25 @@ async def chat_endpoint(
                 obj, err = _extract_json_block(raw)
                 obj = _sua_noop(obj, request_id)
 
-                ok = False
+                ok, thieu = False, []
                 if obj is not None:
-                    ok, err = _validate_workflow(obj)
+                    ok, err, thieu = _kiem_du_dieu_kien(obj, user_msg, request_id)
 
                 metric.workflow_retried = not ok
                 if not ok:
                     # Retry đúng 1 lần, đưa lỗi cụ thể làm feedback
-                    logger.warning(
-                        "Workflow JSON không hợp lệ (%s) — thử lại",
-                        err, extra={"request_id": request_id},
-                    )
+                    if not thieu:
+                        logger.warning(
+                            "Workflow JSON không hợp lệ (%s) — thử lại",
+                            err, extra={"request_id": request_id},
+                        )
                     raw = dem.cong(await runtime.coder.write_code(
                         user_msg, ke_hoach_wf, feedback=loi_lan_truoc(err)))
                     obj, err = _extract_json_block(raw)
                     obj = _sua_noop(obj, request_id)
+                    thieu = []
                     if obj is not None:
-                        ok, err = _validate_workflow(obj)
+                        ok, err, thieu = _kiem_du_dieu_kien(obj, user_msg, request_id)
 
                 metric.workflow_valid = ok
                 if ok:
@@ -1131,6 +1162,8 @@ async def chat_endpoint(
                         len(obj["payload"]["nodes"]),
                         extra={"request_id": request_id},
                     )
+                elif thieu:
+                    resp = _workflow_thieu_msg(thieu)
                 else:
                     logger.error(
                         "Workflow vẫn hỏng sau retry: %s",
@@ -1345,7 +1378,7 @@ async def chat_endpoint(
         timer.__exit__(None, None, None)
         metric.latency_ms = timer.ms
         metric.answer_chars = len(cleaned)
-        metric.ok = cleaned != _WORKFLOW_FAILED_MSG
+        metric.ok = metric.workflow_valid is not False
         # Số token và thời gian gọi model của CẢ lượt (#16). None = không biết
         # (mock, hoặc có lần gọi server không trả `usage`) — không bao giờ 0.
         metric.completion_tokens = dem.completion_tokens

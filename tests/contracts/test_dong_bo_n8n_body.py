@@ -82,5 +82,5 @@ def test_catalog_du_phong_tu_nhat_quan():
     assert "number" in node_if["example"]["conditions"]
     assert node_if["typeVersion"] == 1
     # Ví dụ few-shot mặc định dùng đúng version của catalog
-    for n in ws._default_example()["payload"]["nodes"]:
+    for n in [n for vd in ws.vi_du_viet_tay(ws.DEFAULT_NODE_CATALOG) for n in vd["payload"]["nodes"]]:
         assert n["typeVersion"] == ws.DEFAULT_NODE_CATALOG[n["type"]]["typeVersion"], n["name"]

@@ -461,7 +461,7 @@ def test_convert_v2_keeps_raw_n8n_export_shape(staged_catalog):
     module_c lưu workflow ở dạng export gốc {name, nodes, connections} chứ
     không phải envelope {action, payload} — 170/190 mẫu. Converter phải nhận.
     """
-    workflow = json.loads(Path("workflows/logistics/logistics_debt_reminder.json")
+    workflow = json.loads(Path("workflows/logistics/logistics_fuel_price_sync.json")
                           .read_text(encoding="utf-8"))
     obj = {"messages": [
         {"role": "system", "content": "Bạn là ANSER Brain — sinh workflow n8n."},
@@ -477,6 +477,25 @@ def test_convert_v2_keeps_raw_n8n_export_shape(staged_catalog):
     assert answer["payload"]["nodes"]
     # system prompt phải là bản CODER runtime, không phải prompt v2 cũ
     assert "connections" in entry["messages"][0]["content"]
+
+
+def test_mau_mat_buoc_tao_noi_dung_khong_vao_tap_huan_luyen(staged_catalog):
+    """Node `code` dựng `discord_body` bị thay bằng noOp: dạy mẫu đó là dạy gửi tin rỗng (#415), nên bị loại."""
+    from offline_training.make_n8n_pairs import build_pair_from_template
+
+    p = Path("workflows/logistics/logistics_debt_reminder.json")
+    pair, ly_do = build_pair_from_template(p, json.loads(p.read_text(encoding="utf-8")))
+    assert pair is None and "discord_body" in ly_do
+
+
+def test_mau_lich_24_gio_kem_gio_co_dinh_duoc_doi_sang_lich_ngay(staged_catalog):
+    from offline_training.make_n8n_pairs import build_pair_from_template
+
+    p = Path("data/n8n_templates/retail_einvoice_backup.json")
+    pair, ly_do = build_pair_from_template(p, json.loads(p.read_text(encoding="utf-8")))
+    assert pair, ly_do
+    lich = next(n for n in pair["answer"]["payload"]["nodes"] if n["type"].endswith("scheduleTrigger"))
+    assert lich["parameters"]["rule"]["interval"] == [{"field": "days", "daysInterval": 1, "triggerAtHour": 23}]
 
 
 def test_convert_v2_prose_mentioning_nodes_is_not_treated_as_json():
