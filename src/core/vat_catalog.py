@@ -168,7 +168,9 @@ class KetLuanThue:
 # loại trừ, phụ tùng, cuối cùng mới tới được giảm.
 # ---------------------------------------------------------------------------
 
-_VAN_TAI = r"\b(van chuyen|van tai|logistics|duong (bien|bo|sat|hang khong)|cuoc (tau|bien|xe|hang khong|may bay))\b"
+# 'Cố vấn tài chính', 'tư vấn tài liệu' bỏ dấu cũng có 'van tai': chữ đứng SAU mới phân biệt được, vì 'đầu tư vận tải' là vận tải thật.
+_CHU_VAN_TAI = r"van tai(?! (?:lieu|chinh(?! (?:ngach|tuyen)))\b)"
+_VAN_TAI = rf"\b(van chuyen|{_CHU_VAN_TAI}|logistics|duong (bien|bo|sat|hang khong)|cuoc (tau|bien|xe|hang khong|may bay))\b"
 
 # Tên MỞ ĐẦU bằng dịch vụ vận tải, bốc xếp, lưu kho: thuế suất theo dịch vụ, không theo loại hàng được chở. Bảo hiểm và cước viễn thông đứng ngoài.
 _DICH_VU_VAN_TAI = re.compile(
@@ -228,7 +230,7 @@ _CAN_XAC_NHAN: tuple[tuple[str, str], ...] = (
 _LOAI_TRU: tuple[tuple[str, str], ...] = (
     (r"\b(sat thep|thep|inox|nhom thoi|kim loai|ton (lanh|mau)|phoi thep|gang duc)\b",
      "Sản phẩm kim loại — không thuộc diện giảm"),
-    (r"\b(quang|da xay dung|cat xay dung|soi xay dung|khai khoang)\b",
+    (r"\b(quang(?! cao\b)|da xay dung|cat xay dung|soi xay dung|khai khoang)\b",
      "Sản phẩm khai khoáng (trừ than) — không thuộc diện giảm"),
     (r"\b(ruou|bia|thuoc la|xi ga|bai la|vang ma|hang ma)\b",
      "Hàng chịu thuế tiêu thụ đặc biệt — không thuộc diện giảm"),
@@ -237,7 +239,7 @@ _LOAI_TRU: tuple[tuple[str, str], ...] = (
     # 'Mũ bảo hiểm', 'nón bảo hiểm' là hàng hoá, không phải dịch vụ bảo hiểm.
     (r"\b((?<!\bmu )(?<!\bnon )bao hiem|chung khoan|ngan hang)\b",
      "Tài chính, ngân hàng, chứng khoán, bảo hiểm — không thuộc diện giảm"),
-    (r"\b(bat dong san|cho thue van phong|chuyen nhuong quyen su dung dat)\b",
+    (r"\b(bat dong san|cho thue van_? phong|chuyen nhuong quyen su dung dat)\b",
      "Kinh doanh bất động sản — không thuộc diện giảm"),
 )
 
@@ -261,11 +263,12 @@ _DUOC_GIAM: tuple[tuple[str, str], ...] = (
      "(Nghị định 174/2025 bỏ khỏi danh mục loại trừ)"),
     (r"^mo\b(?!\s+(?:heo|lon|ga|ca|dong vat|thuc pham)\b)",
      "Mỡ bôi trơn — thuộc nhóm dầu mỡ bôi trơn được giảm từ 01/7/2025"),
-    (r"\b(xang|nhien lieu dau|dau diesel|dau do|khi dau mo|gas cong nghiep)\b",
+    # 'mỏ' gõ có dấu được `_bo_dau_giu_dau_mo` đánh dấu thành 'mo_'.
+    (r"\b(xang|nhien lieu dau|dau diesel|dau do|khi dau mo_?|gas cong nghiep)\b",
      "Xăng và sản phẩm dầu mỏ tinh chế — thuộc diện được giảm từ 01/7/2025"),
     (r"\b(than (cam|da|to ong|cui)|than$)\b",
      "Than — thuộc diện được giảm"),
-    (r"\b(cuoc van chuyen|van chuyen|van tai|boc xep|luu kho|logistics)\b", _CAN_CU_VAN_TAI),
+    (rf"\b(cuoc van chuyen|van chuyen|{_CHU_VAN_TAI}|boc xep|luu kho|logistics)\b", _CAN_CU_VAN_TAI),
     (r"\b(dung dich (lam mat|lam sach|ve sinh|tay rua)|nuoc lam mat|dung moi|"
      r"hoa chat|phu gia|nuoc rua)\b",
      "Sản phẩm hoá chất — Nghị định 174/2025 đã bỏ khỏi danh mục loại trừ"),
@@ -297,13 +300,15 @@ _LOAI_TRU_C = tuple((re.compile(p), c) for p, c in _LOAI_TRU)
 _DUOC_GIAM_C = tuple((re.compile(p), c) for p, c in _DUOC_GIAM)
 
 
-_CHU_DAU_MO = {"dau": "dầu", "mo": "mỡ"}
+# Chữ chỉ được nhận khi gõ đúng dấu này, hoặc gõ không dấu.
+_CHU_DAU_MO = {"dau": "dầu", "mo": "mỡ", "bia": "bia", "quang": "quặng", "van": "vận", "than": "than", "ma": "mã"}
 
 
 def _bo_dau_giu_dau_mo(chuoi: str) -> str:
     """
     Bỏ dấu, nhưng chữ gõ CÓ dấu mà không phải 'dầu', 'mỡ' thì đánh dấu lại để luật dầu mỡ không nhận: 'Đầu kéo', 'Đậu nành', 'Mô-tơ', 'Mỏ lết'
-    bỏ dấu đều trùng 'dau', 'mo'. Tên gõ không dấu thì không phân biệt được, giữ nguyên.
+    bỏ dấu đều trùng 'dau', 'mo'. 'Bìa', 'Quảng cáo', 'Cố vấn', 'Toàn thân', 'Mạ kẽm'
+    cũng vậy với 'bia', 'quặng', 'vận', 'than', 'mã'. Tên gõ không dấu thì không phân biệt được, giữ nguyên.
     """
     def _mot_tu(m: re.Match[str]) -> str:
         tu, tron = m.group(0), bo_dau(m.group(0))
@@ -382,7 +387,7 @@ def phan_loai_thue_suat(ten: str, nhom: str = "") -> KetLuanThue:
     if (kl := _xet_dieu_hoa(text)) is not None:
         return kl
     for rx, can_cu in _LOAI_TRU_C:
-        if (m := rx.search(text)):
+        if (m := rx.search(ro_dau_mo)):
             return KetLuanThue(KHONG_GIAM, f"{can_cu} ({CAN_CU_CHUNG})", m.group(0))
     if (m := _PHU_KIEN.search(text)):
         return KetLuanThue(CHUA_XAC_DINH, _CAN_CU_PHU_KIEN, m.group(0))

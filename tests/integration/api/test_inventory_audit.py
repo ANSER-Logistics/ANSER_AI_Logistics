@@ -229,6 +229,14 @@ def test_ca_so_theo_binh_quan_ma_mot_ma_lac_thi_hoi():
     assert "issue_cost_outlier" not in kinds(audit_inventory(so, **PERIOD))
 
 
+def test_ma_khong_can_doi_thi_khong_hoi_them_ve_gia_xuat():
+    so = [_bq(f"M{i}", 60_000 + i * 1_000) for i in range(9)]
+    lech = InventoryLine(code="LECH", opening_qty=100, opening_value=5_000_000, in_qty=100, in_value=7_000_000,
+                         out_qty=100, out_value=5_000_000, closing_qty=50, closing_value=7_000_000)
+    ks = {f["kind"] for f in audit_inventory([*so, lech], **PERIOD)["findings"] if f["code"] == "LECH"}
+    assert "balance_mismatch" in ks and "issue_cost_outlier" not in ks
+
+
 # --- D2. đơn giá phi lý, xuất chưa có giá vốn, dòng hỏng ---------------------
 
 def _mua(gia_nhap: float) -> InventoryLine:

@@ -92,9 +92,12 @@ def _tong(ds: Iterable[Partner]) -> float:
 
 
 def _khoa(p: Partner) -> str:
-    """Khoá gộp đối tác giữa hai danh sách: ưu tiên mã số thuế, không có thì mã."""
+    """
+    Khoá gộp đối tác giữa hai danh sách: ưu tiên mã số thuế, không có thì mã KÈM tên. Hai danh sách hay cùng đánh số từ 001, nên chỉ trùng mã
+    chưa nói được là cùng một người.
+    """
     mst = chuan_hoa(p.tax_id)
-    return f"mst:{mst}" if mst else f"ma:{p.code.strip().upper()}"
+    return f"mst:{mst}" if mst else f"ma:{p.code.strip().upper()}|{' '.join(bo_dau(p.name).split())}"
 
 
 def _gom(ds: Iterable[Partner]) -> dict[str, list[Partner]]:
