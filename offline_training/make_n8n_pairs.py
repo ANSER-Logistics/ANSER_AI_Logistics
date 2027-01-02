@@ -75,7 +75,7 @@ def wrap_as_answer(data: dict, fallback_name: str):
 
     Trả (answer | None, lý_do_bỏ_qua).
     """
-    from src.core.workflow_schema import BLOCKED_NODE_TYPES, _sanitize_example_node
+    from src.core.workflow_schema import BLOCKED_NODE_TYPES, _sanitize_example_node, sua_lich_ngay
 
     nodes = data.get("nodes")
     if not isinstance(nodes, list) or not nodes:
@@ -94,11 +94,12 @@ def wrap_as_answer(data: dict, fallback_name: str):
             node["parameters"] = {}
         cleaned.append(node)
 
-    return {
+    # Mẫu cũ viết "mỗi ngày 20h" bằng `hours`/24 kèm giờ: dạy nguyên văn là dạy lịch chạy sai (#415).
+    return sua_lich_ngay({
         "action": "create_workflow",
         "name": data.get("name") or fallback_name,
         "payload": {"nodes": cleaned, "connections": data.get("connections", {})},
-    }, None
+    })[0], None
 
 
 def build_pair_from_template(path: Path, data: dict):

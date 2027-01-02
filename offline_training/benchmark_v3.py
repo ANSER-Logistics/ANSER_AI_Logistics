@@ -230,8 +230,12 @@ def score_n8n(rows: list[dict], outputs: list[str],
     trước khi kiểm (`workflow_schema.sua_lien_ket_noop`; phép đo và lúc chạy là MỘT). Số câu được sửa nằm ở `n_sua_noop`/`sua_noop`.
     Bảng cũ (v3, v4, v5 chấm trước ngày đó) KHÔNG sửa: muốn so công bằng thì chấm lại đầu ra thô bằng `cham_lai_n8n.py`, hoặc chạy
     với `--khong-sua-noop` để tái tạo cách chấm cũ.
+
+    Từ 02/01/2027 (#415) bước sửa gồm cả `sua_lich_ngay`, và `validate_workflow` chặn thêm lịch chạy sai giờ và nội dung không ai tạo:
+    điểm đo từ ngày đó KHÔNG so thẳng được với bảng cũ, phải chấm lại đầu ra thô bằng `cham_lai_n8n.py`. Điểm này vẫn chưa nói workflow
+    có đúng ngưỡng và giờ người dùng nêu hay không; phần đó đo ở T1, T3 của `benchmark_integration.py`.
     """
-    from src.core.workflow_schema import sua_lien_ket_noop, validate_workflow
+    from src.core.workflow_schema import sua_lich_ngay, sua_lien_ket_noop, validate_workflow
 
     finishes = finishes or [""] * len(outputs)
     per_row: list[bool] = []
@@ -246,7 +250,8 @@ def score_n8n(rows: list[dict], outputs: list[str],
             obj = json.loads(raw)
             if sua_noop:
                 obj, bo = sua_lien_ket_noop(obj)
-                if bo:
+                obj, lich = sua_lich_ngay(obj)
+                if bo or lich:
                     da_sua.append(str(row.get("_id", "?")))
             ok, why = validate_workflow(obj)
         except Exception as exc:
@@ -1300,7 +1305,7 @@ def main() -> None:
             in_token("n8n", tt)
             ghi_tho("n8n", rows, outputs, finishes, result.get("failures", ()))
             if result.get("n_sua_noop"):
-                print(f"    (đã sửa liên kết noOp ở {result['n_sua_noop']} câu: {', '.join(result['sua_noop'])})")
+                print(f"    (đã sửa liên kết noOp hoặc lịch ở {result['n_sua_noop']} câu: {', '.join(result['sua_noop'])})")
             print(f"\n[n8n] hợp lệ {result['n_valid']}/{result['n']}"
                   f" ({result['valid_rate'] * 100:.0f}%)  (lần thử đầu — số của cổng)")
             if result["n_cat_cut"]:

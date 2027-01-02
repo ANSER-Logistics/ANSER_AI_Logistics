@@ -46,6 +46,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -102,7 +103,7 @@ DEFAULT_NODE_CATALOG: dict[str, dict[str, Any]] = {
         "desc": "Truy vấn CSDL. CHỈ SELECT — mọi lệnh ghi đều bị từ chối",
         "example": {
             "operation": "executeQuery",
-            "query": "SELECT name, stock_quantity FROM products WHERE stock_quantity < 15",
+            "query": "SELECT name, stock_quantity FROM products WHERE stock_quantity < 20",
         },
     },
     "n8n-nodes-base.googleSheets": {
@@ -141,7 +142,7 @@ DEFAULT_NODE_CATALOG: dict[str, dict[str, Any]] = {
         "example": {
             "conditions": {
                 "number": [
-                    {"value1": "={{$json.stock_quantity}}", "operation": "smaller", "value2": 15}
+                    {"value1": "={{$json.stock_quantity}}", "operation": "smaller", "value2": 20}
                 ]
             }
         },
@@ -208,12 +209,17 @@ def load_catalog_from_templates(template_dir: str | Path) -> dict[str, dict[str,
 
     Chỉ giữ typeVersion CAO NHẤT gặp được cho mỗi type — template cũ có thể còn
     typeVersion lỗi thời, sinh theo bản cũ thì n8n cảnh báo deprecated.
+
+    Tham số mẫu mà chính `validate_workflow` chặn thì KHÔNG đưa vào prompt (#415): mẫu thật của Body gọi
+    `http://host.docker.internal:3000`, model chép theo rồi bị chặn, 10-11 trên 34 câu mỗi lượt ở buổi GPU 27/12/2026.
+    Lúc đó giữ typeVersion của template, còn tham số lấy từ template khác cùng version hoặc từ danh mục dự phòng.
     """
     template_dir = Path(template_dir)
     if not template_dir.is_dir():
         return {}
 
     catalog: dict[str, dict[str, Any]] = {}
+    thieu_mau: set[str] = set()    # type mà mọi template gặp tới giờ đều có tham số bị chặn
 
     for path, data in _iter_template_files(template_dir):
         nodes = data.get("nodes")
@@ -231,17 +237,22 @@ def load_catalog_from_templates(template_dir: str | Path) -> dict[str, dict[str,
             if not isinstance(tversion, (int, float)):
                 continue
 
+            params = node.get("parameters")
+            params = params if isinstance(params, dict) else {}
+            dung_duoc = not (_duyet_bieu_thuc(params) or _loi_tham_so_nguy_hiem(ntype, params))
+
             existing = catalog.get(ntype)
-            if existing and existing["typeVersion"] >= tversion:
+            if existing and (existing["typeVersion"] > tversion
+                             or (existing["typeVersion"] == tversion and (ntype not in thieu_mau or not dung_duoc))):
                 continue
 
-            params = node.get("parameters")
             catalog[ntype] = {
                 "trigger": bool(_TRIGGER_HINT.search(ntype)),
                 "typeVersion": tversion,
                 "desc": f"Dùng trong template thật: {path.stem}",
-                "example": params if isinstance(params, dict) else {},
+                "example": params if dung_duoc else copy.deepcopy(DEFAULT_NODE_CATALOG.get(ntype, {}).get("example", {})),
             }
+            (thieu_mau.discard if dung_duoc else thieu_mau.add)(ntype)
 
     if catalog:
         logger.info(
@@ -270,15 +281,14 @@ def _sanitize_example_node(node: dict) -> dict:
     }
 
 
-def load_examples_from_templates(template_dir: str | Path, limit: int = 2) -> list[dict]:
+def load_examples_from_templates(template_dir: str | Path, catalog: dict[str, dict[str, Any]], limit: int = 2) -> list[dict]:
     """
     Lấy vài workflow thật làm few-shot, ưu tiên workflow nhỏ.
 
-    Thực tế đo trên 32 template của Body: 69/262 node là `code` (bị chặn khi
-    SINH) — lọc bỏ cả workflow chứa code thì gần như không còn ứng viên. Vì vậy
-    thay vì bỏ cả workflow, ta THAY node code bằng noOp giữ nguyên tên/vị trí:
-    cấu trúc luồng (trigger -> gọi API -> rẽ nhánh -> gửi đi) vẫn là của thật,
-    còn ví dụ chỉ chứa node mà model được phép sinh.
+    CHỈ nhận workflow tự nó qua được `validate_workflow` (#415, 02/01/2027). Bản trước thay node `code` bằng `noOp` rỗng để
+    giữ cấu trúc luồng, nên ví dụ dạy model đúng hai lỗi đã đo ở #272: địa chỉ nội bộ bị chặn, và node gửi đọc
+    `$json.email_html` mà không bước nào tạo ra nó (email rỗng). Mẫu của Body hiện đều có node `code`, nên hàm trả []
+    và `_active` dùng ví dụ viết tay; mẫu nào sau này sạch thì tự được dùng.
     """
     template_dir = Path(template_dir)
     if not template_dir.is_dir():
@@ -287,40 +297,21 @@ def load_examples_from_templates(template_dir: str | Path, limit: int = 2) -> li
     candidates = []
     for path, data in _iter_template_files(template_dir):
         nodes = data.get("nodes")
-        if not isinstance(nodes, list) or not (3 <= len(nodes) <= 7):
+        if not isinstance(nodes, list) or not (3 <= len(nodes) <= 7) or not all(isinstance(n, dict) for n in nodes):
             continue
-
-        cleaned = []
-        for n in nodes:
-            if not isinstance(n, dict):
-                break
-            node = _sanitize_example_node(n)
-            if node["type"] in BLOCKED_NODE_TYPES:
-                # Giữ chỗ trong luồng, đổi sang node trung tính được phép sinh
-                node["type"] = "n8n-nodes-base.noOp"
-                node["typeVersion"] = 1
-                node["parameters"] = {}
-            cleaned.append(node)
-        else:
-            # Ưu tiên workflow vốn KHÔNG có node bị chặn (ít bị "vá" nhất)
-            n_patched = sum(
-                1 for orig in nodes
-                if isinstance(orig, dict) and orig.get("type") in BLOCKED_NODE_TYPES
-            )
-            candidates.append((n_patched, len(cleaned), path.stem, data, cleaned))
-
-    candidates.sort(key=lambda c: (c[0], c[1]))
-    return [
-        {
+        vi_du = {
             "action": "create_workflow",
-            "name": data.get("name") or stem,
+            "name": data.get("name") or path.stem,
             "payload": {
-                "nodes": cleaned,
+                "nodes": [_sanitize_example_node(n) for n in nodes],
                 "connections": data.get("connections", {}),
             },
         }
-        for _, _, stem, data, cleaned in candidates[:limit]
-    ]
+        if _kiem_workflow(vi_du, catalog)[0]:
+            candidates.append((len(nodes), path.stem, vi_du))
+
+    candidates.sort(key=lambda c: c[:2])
+    return [vi_du for _, _, vi_du in candidates[:limit]]
 
 
 @lru_cache(maxsize=1)
@@ -346,9 +337,7 @@ def _active() -> tuple[dict[str, dict[str, Any]], list[dict], bool]:
             # trên n8n instance của Body (httpRequest 4.4, if 1 — khác hẳn số
             # tôi đoán), còn số trong DEFAULT chỉ là ước đoán.
             catalog = {**DEFAULT_NODE_CATALOG, **from_templates}
-            examples = load_examples_from_templates(template_dir)
-            if not examples:
-                examples = [_default_example()]
+            examples = load_examples_from_templates(template_dir, catalog) or vi_du_viet_tay(catalog)
             return catalog, examples, True
         logger.warning(
             "N8N_TEMPLATES_DIR=%s không có workflow n8n hợp lệ — dùng catalog dự phòng",
@@ -362,7 +351,7 @@ def _active() -> tuple[dict[str, dict[str, Any]], list[dict], bool]:
             "này vào deploy/n8n-body/ (bên Body: frontend/n8n-workflows/)."
         )
 
-    return DEFAULT_NODE_CATALOG, [_default_example()], False
+    return DEFAULT_NODE_CATALOG, vi_du_viet_tay(DEFAULT_NODE_CATALOG), False
 
 
 def reload_catalog() -> None:
@@ -406,56 +395,76 @@ def trigger_types() -> set[str]:
     return {t for t, meta in get_node_catalog().items() if meta.get("trigger")}
 
 
-def _default_example() -> dict:
+def _vi_du(catalog: dict[str, dict[str, Any]], ten: str, buoc: list[tuple[str, str, dict]]) -> dict:
+    """Workflow thẳng một hàng từ [(tên node, loại, tham số)]; typeVersion lấy từ danh mục đang dùng."""
     return {
         "action": "create_workflow",
-        "name": "Cảnh báo tồn kho thấp",
+        "name": ten,
         "payload": {
             "nodes": [
-                {
-                    "name": "Mỗi 4 tiếng",
-                    "type": "n8n-nodes-base.scheduleTrigger",
-                    "typeVersion": 1.2,
-                    "position": [0, 0],
-                    "parameters": {
-                        "rule": {"interval": [{"field": "hours", "hoursInterval": 4}]}
-                    },
-                },
-                {
-                    "name": "Lấy hàng sắp hết",
-                    "type": "n8n-nodes-base.httpRequest",
-                    "typeVersion": 4.4,
-                    "position": [220, 0],
-                    "parameters": {
-                        "url": "={{$env.ANSER_API}}/api/n8n/internal/low-stock",
-                        "method": "GET",
-                    },
-                },
-                {
-                    "name": "Báo Discord",
-                    "type": "n8n-nodes-base.httpRequest",
-                    "typeVersion": 4.4,
-                    "position": [440, 0],
-                    "parameters": {
-                        "url": "={{$env.DISCORD_WEBHOOK_URL}}",
-                        "method": "POST",
-                        "sendBody": True,
-                        "bodyParameters": {
-                            "parameters": [{"name": "content", "value": "={{$json.message}}"}]
-                        },
-                    },
-                },
+                {"name": t, "type": f"n8n-nodes-base.{loai}", "typeVersion": catalog[f"n8n-nodes-base.{loai}"]["typeVersion"],
+                 "position": [220 * i, 0], "parameters": tham_so}
+                for i, (t, loai, tham_so) in enumerate(buoc)
             ],
             "connections": {
-                "Mỗi 4 tiếng": {
-                    "main": [[{"node": "Lấy hàng sắp hết", "type": "main", "index": 0}]]
-                },
-                "Lấy hàng sắp hết": {
-                    "main": [[{"node": "Báo Discord", "type": "main", "index": 0}]]
-                },
+                truoc[0]: {"main": [[{"node": sau[0], "type": "main", "index": 0}]]} for truoc, sau in zip(buoc, buoc[1:])
             },
         },
     }
+
+
+def vi_du_viet_tay(catalog: dict[str, dict[str, Any]]) -> list[dict]:
+    """
+    Hai ví dụ viết tay theo API nội bộ THẬT của Body (`/api/n8n/internal/*`, đọc ở master 02/01/2027): một lịch lặp có điều
+    kiện gửi Discord, một lịch giờ cố định gửi email. Nội dung gửi đi do node `set` tạo.
+
+    Cố ý KHÁC hai đề T1, T3 của `benchmark_integration.py` (4 tiếng/15 cái, 21 giờ mỗi tối): trùng thì model chép ví dụ là
+    đạt, và bộ đo không còn nói được gì.
+    """
+    def goi_body(duong: str, **them) -> dict:
+        return {
+            "method": "GET",
+            "url": "={{ $env.ANSER_API }}/api/n8n/internal/" + duong,
+            "sendHeaders": True,
+            "headerParameters": {"parameters": [{"name": "x-internal-token", "value": "={{ $env.N8N_INTERNAL_TOKEN }}"}]},
+            **them,
+        }
+
+    def soan(**truong: str) -> dict:
+        return {"assignments": {"assignments": [{"name": k, "value": v, "type": "string"} for k, v in truong.items()]}}
+
+    def lich(**o: Any) -> dict:
+        return {"rule": {"interval": [o]}}
+
+    ton_thap = _vi_du(catalog, "Cảnh báo tồn kho thấp", [
+        ("Mỗi 6 tiếng", "scheduleTrigger", lich(field="hours", hoursInterval=6)),
+        ("Lấy danh sách kho", "httpRequest", goi_body("warehouses")),
+        ("Tách từng kho", "splitOut", {"fieldToSplitOut": "warehouses", "options": {}}),
+        ("Lấy hàng sắp hết", "httpRequest", goi_body("low-stock", sendQuery=True, queryParameters={
+            "parameters": [{"name": "warehouseId", "value": "={{ $json.id }}"}]})),
+        ("Có hàng sắp hết?", "if", {"conditions": {"number": [{"value1": "={{ $json.count }}", "operation": "larger", "value2": 0}]}}),
+        ("Soạn tin", "set", soan(
+            message="={{ $json.warehouseName }} có {{ $json.count }} mặt hàng sắp hết: {{ $json.items.pluck('name').join(', ') }}")),
+        ("Báo Discord", "httpRequest", {
+            "method": "POST", "url": "={{ $env.DISCORD_WEBHOOK_URL }}", "sendBody": True,
+            "bodyParameters": {"parameters": [{"name": "content", "value": "={{ $json.message }}"}]}}),
+    ])
+    doanh_so = _vi_du(catalog, "Doanh số tuần gửi email", [
+        ("Thứ Hai 8h", "scheduleTrigger", lich(field="weeks", weeksInterval=1, triggerAtDay=[1], triggerAtHour=8)),
+        ("Lấy doanh số tuần", "httpRequest", goi_body("daily-sales", sendQuery=True, queryParameters={
+            "parameters": [{"name": "period", "value": "week"}]})),
+        ("Lấy email từng kho", "httpRequest", goi_body("warehouses")),
+        ("Tách từng kho", "splitOut", {"fieldToSplitOut": "warehouses", "options": {}}),
+        ("Soạn email", "set", soan(
+            email_to="={{ $json.notification_email }}",
+            email_subject="Doanh số tuần",
+            email_html="=<p>Số đơn: {{ $('Lấy doanh số tuần').first().json.summary.total_orders }}</p>"
+                       "<p>Doanh thu: {{ $('Lấy doanh số tuần').first().json.summary.total_revenue }} đồng</p>")),
+        ("Gửi email", "emailSend", {
+            "fromEmail": "alerts@anser.local", "toEmail": "={{ $json.email_to }}",
+            "subject": "={{ $json.email_subject }}", "html": "={{ $json.email_html }}", "options": {}}),
+    ])
+    return [ton_thap, doanh_so]
 
 
 # ---------------------------------------------------------------------------
@@ -721,6 +730,11 @@ _ENV_CAM = re.compile(r"^(?:DB_|POSTGRES|PGPASS|N8N_ENCRYPTION|N8N_USER_MANAGEME
 # Chủ dự án chốt 12/12/2026: GIỮ 1 PHÚT (bản 21/11 định 2 phút). Mẫu `retail_sepay_poll` hỏi SePay mỗi phút (minutesInterval=1) và SePay API v2 cho
 # 3 yêu cầu mỗi giây, nên không có lý do chi phí để nâng. Đổi ngưỡng thì đổi hằng này (một chỗ) và `test_lich_toi_thieu_la_hang_so_duy_nhat_va_mau_that_cua_body_qua`.
 LICH_TOI_THIEU_PHUT = 1
+# Khoảng n8n nhận cho từng kiểu lịch, và kiểu nào đọc giờ cố định. Đối chiếu mã nguồn `n8n-nodes-base` 3.7.6
+# (ScheduleTrigger, 02/01/2027): kiểu `hours` và `minutes` BỎ QUA `triggerAtHour`, nên "21 giờ mỗi tối" viết bằng `hours` là
+# chạy sai giờ mà không báo lỗi (#272, #415).
+_KHOANG_LICH = {"minutes": ("minutesInterval", 59), "hours": ("hoursInterval", 23), "days": ("daysInterval", 31),
+                "weeks": ("weeksInterval", None), "months": ("monthsInterval", None)}
 _HEADER_BI_MAT = {"authorization", "cookie", "x-api-key", "x-api-token", "x-auth-token"}
 
 
@@ -796,6 +810,63 @@ def _loi_url(url: str) -> str | None:
     return None
 
 
+def _ngoai_khoang(v: Any, thap: int, cao: int | None) -> bool:
+    """`v` là số và nằm ngoài khoảng; biểu thức hay thiếu thì không phán."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and (v < thap or (cao is not None and v > cao))
+
+
+def _cac_lich(params: Any) -> list[dict]:
+    """Các mục `rule.interval` của một scheduleTrigger; hình dạng lạ thì []."""
+    rule = params.get("rule") if isinstance(params, dict) else None
+    ds = rule.get("interval") if isinstance(rule, dict) else None
+    return [it for it in ds if isinstance(it, dict)] if isinstance(ds, list) else []
+
+
+def _loi_lich(it: dict) -> str | None:
+    """Lịch mà n8n nhận nhưng chạy khác điều nó viết."""
+    kieu = it.get("field", "days")      # n8n mặc định `days` khi thiếu `field`
+    if kieu in ("hours", "minutes") and it.get("triggerAtHour") is not None:
+        return (f'lịch kiểu "{kieu}" bỏ qua "triggerAtHour" nên không chạy đúng giờ đó. Chạy vào giờ cố định mỗi ngày thì dùng '
+                '{"field": "days", "daysInterval": 1, "triggerAtHour": <giờ>}')
+    if kieu in _KHOANG_LICH:
+        khoa, tran = _KHOANG_LICH[kieu]
+        if _ngoai_khoang(it.get(khoa), 1, tran):
+            goi_y = '. Mỗi ngày một lần thì dùng {"field": "days", "daysInterval": 1}' if (kieu, it[khoa]) == ("hours", 24) else ""
+            return f'"{khoa}" phải từ 1' + (f" đến {tran}" if tran else " trở lên") + goi_y
+    for khoa, tran in (("triggerAtHour", 23), ("triggerAtMinute", 59)):
+        if _ngoai_khoang(it.get(khoa), 0, tran):
+            return f'"{khoa}" phải từ 0 đến {tran}'
+    return None
+
+
+def sua_lich_ngay(obj: Any) -> tuple[Any, int]:
+    """
+    (workflow_đã_sửa, số lịch đã sửa). Đổi `hours`/24 KÈM `triggerAtHour` sang `days`/1, giữ giờ và phút.
+
+    Chỉ trường hợp này vì nó có đúng một cách hiểu: 24 giờ một lần, vào giờ đã ghi. Hai mẫu cũ ở `data/n8n_templates` viết
+    như vậy nên model học theo. `hours`/1 kèm giờ cố định thì không đoán được ý, để `validate_workflow` chặn. Không đổi đối tượng gốc.
+    """
+    def can_sua(it: dict) -> bool:
+        return it.get("field") == "hours" and it.get("hoursInterval") == 24 and it.get("triggerAtHour") is not None
+
+    def cac_muc(o: Any) -> list[dict]:
+        try:
+            nodes = o["payload"]["nodes"]
+        except (TypeError, KeyError):
+            return []
+        return [it for n in (nodes if isinstance(nodes, list) else []) if isinstance(n, dict)
+                and n.get("type") == "n8n-nodes-base.scheduleTrigger" for it in _cac_lich(n.get("parameters")) if can_sua(it)]
+
+    if not cac_muc(obj):
+        return obj, 0
+    moi = copy.deepcopy(obj)
+    sua = cac_muc(moi)
+    for it in sua:
+        del it["hoursInterval"]
+        it.update(field="days", daysInterval=1)
+    return moi, len(sua)
+
+
 def _loi_tham_so_nguy_hiem(ntype: str, params: dict) -> str | None:
     if ntype == "n8n-nodes-base.httpRequest":
         url = params.get("url")
@@ -814,11 +885,7 @@ def _loi_tham_so_nguy_hiem(ntype: str, params: dict) -> str | None:
                     and isinstance(h.get("value"), str) and h["value"].strip() and not h["value"].lstrip().startswith("=")):
                 return f'header "{h.get("name")}" mang giá trị viết sẵn; bí mật phải nằm trong credentials của n8n hoặc biến môi trường'
     if ntype == "n8n-nodes-base.scheduleTrigger":
-        rule = params.get("rule") or {}
-        ds = rule.get("interval") if isinstance(rule, dict) else None
-        for it in ds if isinstance(ds, list) else []:
-            if not isinstance(it, dict):
-                continue
+        for it in _cac_lich(params):
             if it.get("field") == "seconds":
                 return f"lịch chạy theo giây không được phép (tối thiểu {LICH_TOI_THIEU_PHUT} phút một lần)"
             mi = it.get("minutesInterval")
@@ -833,6 +900,73 @@ def _loi_tham_so_nguy_hiem(ntype: str, params: dict) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Nội dung gửi đi phải có bước tạo ra (#272, #415)
+# ---------------------------------------------------------------------------
+# Đo 27/12/2026: workflow được chấp nhận nhưng email rỗng, vì node gửi đọc `$json.email_html` còn bước "Tạo báo cáo" là `noOp`.
+# Chỉ xét ba tên trường dưới đây: chúng có trong mẫu của Body, do node `code` tạo, và không API nào của Body trả về. Tên khác
+# (`message`, `name`...) có thể là dữ liệu thật của API nên không đoán.
+_TRUONG_SOAN_SAN = ("email_html", "email_subject", "discord_body")
+_DOC_TRUONG = re.compile(
+    r"""(?:\$\(\s*(?P<q>['"])(?P<ten>.+?)(?P=q)\s*\)[\w.()\s]*?\.json|\$node\[\s*(?P<q2>['"])(?P<ten2>.+?)(?P=q2)\s*\]\.json"""
+    r"""|\$json|\$input\.[\w.()]*?\.json)\s*(?:\.|\[\s*['"])(?P<truong>""" + "|".join(_TRUONG_SOAN_SAN) + r""")\b""")
+_CHUYEN_TIEP = {"n8n-nodes-base.if", "n8n-nodes-base.noOp", "n8n-nodes-base.splitInBatches"}    # cho dữ liệu đi qua nguyên vẹn
+
+
+def _moi_chuoi(obj: Any):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, (dict, list)):
+        for v in obj.values() if isinstance(obj, dict) else obj:
+            yield from _moi_chuoi(v)
+
+
+def _cac_phep_gan(obj: Any):
+    """Mọi object có `name` trong tham số gán của node `set`: `assignments.assignments` (v3.3+), `fields.values` (v3), `values.string` (v1, v2)."""
+    if isinstance(obj, dict) and "name" in obj:
+        yield obj
+    elif isinstance(obj, (dict, list)):
+        for v in obj.values() if isinstance(obj, dict) else obj:
+            yield from _cac_phep_gan(v)
+
+
+def _loi_noi_dung_khong_ai_tao(nodes: list[dict], connections: dict) -> str | None:
+    theo_ten = {n["name"]: n for n in nodes}
+    cha: dict[str, set[str]] = {ten: set() for ten in theo_ten}
+    for src, ra in connections.items():
+        for nhanh in ra["main"]:
+            for lk in nhanh:
+                cha[lk["node"]].add(src)
+
+    def dau_ra_co(ten: str, truong: str, da_qua: set[str]) -> bool:
+        """Dữ liệu ra của node `ten` có `truong` không. Nhiều nhánh vào thì một nhánh có là đủ."""
+        nut = theo_ten.get(ten)
+        if nut is None or ten in da_qua:
+            return False
+        da_qua = da_qua | {ten}
+        ts = nut["parameters"]
+        if nut["type"] == "n8n-nodes-base.set":
+            if any(g.get("name") == truong and any(v not in (None, "", "=") for k, v in g.items() if k not in ("id", "name", "type"))
+                   for g in _cac_phep_gan([ts.get(k) for k in ("assignments", "fields", "values")])):
+                return True
+            if ts.get("mode") == "raw" and truong in str(ts.get("jsonOutput", "")):
+                return True
+            # Từ v3 `set` bỏ các trường không được gán trừ khi bật includeOtherFields; v1, v2 (khoá `values`) thì giữ lại.
+            return bool(ts.get("includeOtherFields") or "values" in ts) and any(dau_ra_co(c, truong, da_qua) for c in cha[ten])
+        return nut["type"] in _CHUYEN_TIEP and any(dau_ra_co(c, truong, da_qua) for c in cha[ten])
+
+    for nut in nodes:
+        for chuoi in _moi_chuoi(nut["parameters"]):
+            if not chuoi.lstrip().startswith("="):
+                continue
+            for m in _DOC_TRUONG.finditer(chuoi):
+                truong, ten = m["truong"], m["ten"] or m["ten2"]
+                if not (dau_ra_co(ten, truong, set()) if ten else any(dau_ra_co(c, truong, set()) for c in cha[nut["name"]])):
+                    return (f'node "{nut["name"]}" dùng "{truong}" nhưng không bước nào ngay trước nó tạo ra trường này, nên nội dung '
+                            f'gửi đi sẽ rỗng. Thêm một node set gán "{truong}" trước node đó; noOp không tạo dữ liệu.')
+    return None
+
+
 def validate_workflow(obj: Any) -> tuple[bool, str]:
     """
     Kiểm tra workflow n8n. Trả (ok, lý_do_lỗi).
@@ -840,8 +974,11 @@ def validate_workflow(obj: Any) -> tuple[bool, str]:
     Lý do lỗi viết tiếng Việt, CỤ THỂ — nó được đưa thẳng vào feedback retry, và
     feedback cụ thể sửa đúng hơn nhiều so với "thử lại đi".
     """
-    catalog = get_node_catalog()
+    return _kiem_workflow(obj, get_node_catalog())
 
+
+def _kiem_workflow(obj: Any, catalog: dict[str, dict[str, Any]]) -> tuple[bool, str]:
+    """Thân của `validate_workflow`, nhận danh mục từ ngoài để `_active` kiểm được ví dụ trong lúc đang dựng danh mục."""
     if not isinstance(obj, dict):
         return False, "output không phải object JSON"
     if obj.get("action") != "create_workflow":
@@ -890,7 +1027,7 @@ def validate_workflow(obj: Any) -> tuple[bool, str]:
         if ntype not in catalog:
             return False, (
                 f'node "{nname}" dùng type không được phép: "{ntype}". '
-                f"Chỉ được dùng: {', '.join(allowed_types())}"
+                f"Chỉ được dùng: {', '.join(sorted(catalog))}"
             )
 
         if not isinstance(node.get("typeVersion"), (int, float)):
@@ -925,6 +1062,12 @@ def validate_workflow(obj: Any) -> tuple[bool, str]:
                 "Chỉ dùng biểu thức đơn giản ({{ $json.truong }}, $('Tên node').item.json.truong, $now) và gọi máy chủ qua biến môi trường."
             )
 
+        if ntype == "n8n-nodes-base.scheduleTrigger":
+            for it in _cac_lich(node["parameters"]):
+                loi = _loi_lich(it)
+                if loi:
+                    return False, f'node "{nname}": {loi}'
+
         if catalog[ntype].get("trigger"):
             trigger_count += 1
 
@@ -944,7 +1087,7 @@ def validate_workflow(obj: Any) -> tuple[bool, str]:
     if trigger_count == 0:
         return False, (
             "workflow không có node trigger. Phải có đúng 1 trong: "
-            + ", ".join(sorted(trigger_types()))
+            + ", ".join(sorted(t for t, meta in catalog.items() if meta.get("trigger")))
         )
     if trigger_count > 1:
         return False, f"workflow có {trigger_count} node trigger, chỉ được đúng 1"
@@ -990,7 +1133,204 @@ def validate_workflow(obj: Any) -> tuple[bool, str]:
                 + ", ".join(f'"{o}"' for o in sorted(orphans))
             )
 
+    loi = _loi_noi_dung_khong_ai_tao(nodes, connections)
+    if loi:
+        return False, loi
+
     return True, ""
+
+
+# ---------------------------------------------------------------------------
+# Điều người dùng nêu bằng SỐ phải có trong workflow (#272, #415)
+# ---------------------------------------------------------------------------
+# Đo 27/12/2026: "dưới 15 cái" biến mất, "21 giờ mỗi tối" thành lịch khác, mà workflow vẫn hợp lệ. Mã đối chiếu, model không tự chấm (R1).
+#
+# shortcut: biểu thức chính quy trên câu tiếng Việt, cố ý chỉ nhận cách nói rõ ràng. Không nhận ra thì coi như không nêu (bỏ sót như
+# trước), vì báo thiếu oan là từ chối một workflow đúng. KHÔNG kiểm: ngưỡng theo thời gian ("quá 30 ngày"), chiều so sánh (dưới hay
+# trên), ngày trong tuần hay trong tháng, khung giờ ("từ 8h đến 17h"), và giờ chạy khi trigger không phải lịch.
+
+_BUOI = r"(?:sáng|trưa|chiều|tối|đêm)(?!\w)(?!\s+(?:đa|thiểu|ưu)(?!\w))"
+_GIO = re.compile(
+    r"(?<![\w.,:/])(?P<h>\d{1,2})(?:\s*(?:giờ|h)(?!\w)(?:\s*(?P<p>[0-5]\d)(?=\s*(?:phút(?!\w)|mỗi|hằng|hàng|[.,;]?\s*$|[.,;]\s|" + _BUOI + r"))|\s*(?P<ruoi>rưỡi)(?!\w))?|[hg:](?P<p2>[0-5]\d)(?!\w))"
+    r"(?:\s*phút(?!\w))?(?:(?:\s+(?:mỗi|hằng|hàng|các|vào|buổi)){0,2}\s+(?P<buoi>" + _BUOI + r"))?")
+_TRUOC_GIO = re.compile(
+    r"(?<!\w)(?:lúc|vào|ngày|tuần|tháng|hôm|thứ\s+\w+|chủ nhật|(?P<buoi>" + _BUOI + r"))[\s,]*(?:(?:vào|lúc|khoảng|đúng)\s+)*$")
+_KHONG_PHAI_GIO_CHAY = re.compile(r"(?<!\w)(?:từ|đến|tới|trước|sau|quá|hơn|trên|dưới|trong|làm|làm việc|hoạt động)\s+(?:lúc\s+)?$")
+_SAU_GIO_LAP = re.compile(r"\s*(?:mỗi|hằng|hàng)\s+(?:ngày|tuần|tháng)(?!\w)")
+_SAU_GIO_LA_KHOANG = re.compile(r"\s*(?:[-–]|(?:đến|tới|một lần|1 lần|làm việc|đồng hồ|sau|trước|nữa|liền|liên tục)(?!\w)|/)")
+_NOI_GIO = re.compile(r"\s*(?:,|và|&)\s*(?:lúc\s+)?$")
+_PHU_DINH = re.compile(r"(?<!\w)(?:không phải|đừng|thay vì|chứ không)(?!\w)[^.,;]{0,20}$")
+_NHIP = re.compile(
+    r"(?<!\w)(?:(?:mỗi|cứ|cách)\s+(?:mỗi\s+|sau\s+)?(?P<n>\d{1,3})\s*(?P<dv>giờ|tiếng|h|phút)(?!\w)(?!\s+" + _BUOI + r")"
+    r"|(?P<n2>\d{1,3})\s*(?P<dv2>giờ|tiếng|h|phút)\s*(?:/\s*lần|(?:một|1)\s+lần)(?!\w))")
+_SO_VIET = r"(?P<so>\d+(?:[.,]\d+)*)(?:\s*(?P<dv>%|(?:phần trăm|triệu|tr|nghìn|ngàn|k|tỷ|tỉ)(?!\w)))?"
+_NGUONG = re.compile(
+    r"(?:(?<!\w)(?P<gom>không quá|ít nhất|tối thiểu)|(?<!\w)(?:dưới|trên|quá|vượt|hơn)|[<>≤≥]=?)"
+    r"\s*(?:(?:mức|ngưỡng|khoảng|là)\s+)?" + _SO_VIET)
+_TRO_LEN = re.compile(r"(?<!\w)từ\s+" + _SO_VIET + r"\w*(?:\s+\w+){0,2}\s+trở\s+(?:lên|xuống)")
+# Sau con số là đơn vị thời gian, số lần, khoảng "5-10", ngày tháng, hay nơi chốn ("đăng trên 3 kênh") thì không phải ngưỡng dữ liệu.
+_SAU_SO_KHONG_PHAI_NGUONG = re.compile(
+    r"\s*(?:[-–/:]\s*\d|(?:rưỡi|giờ|tiếng|phút|giây|h|p|s|ms|ngày|hôm|tuần|tháng|năm|quý|lần|đến|tới|kênh|nhóm|trang|file|tệp|bảng|sheet|sàn|kho|"
+    r"cửa hàng|chi nhánh|hệ thống|nền tảng|thiết bị|máy)(?!\w))")
+# "Cửa hàng tôi có hơn 100 sản phẩm" là lời kể, không phải điều kiện.
+_LOI_KE = re.compile(r"(?<!\w)(?:tôi|mình|em|shop|cửa hàng|công ty)(?:\s+\w+){0,2}\s+có\s+$")
+_HE_SO = {"triệu": 10**6, "tr": 10**6, "nghìn": 10**3, "ngàn": 10**3, "k": 10**3, "tỷ": 10**9, "tỉ": 10**9}
+
+
+def _doc_so(chu: str) -> set[float]:
+    """Giá trị có thể có của một con số viết kiểu Việt; "1.500" là 1500 hoặc 1,5 tuỳ người viết nên trả cả hai."""
+    ra = {float(chu.replace(",", "."))} if len(re.findall(r"[.,]", chu)) <= 1 else set()
+    if re.fullmatch(r"[1-9]\d{0,2}(?:[.,]\d{3})+", chu):
+        ra.add(float(re.sub(r"[.,]", "", chu)))
+    return ra
+
+
+def _gio_da_neu(cau: str) -> list[list[tuple[set[int], int | None, str]]]:
+    """Các NHÓM giờ chạy trong câu; "8h và 17h" là một nhóm. Mỗi giờ: (các giờ chấp nhận, phút hoặc None, cách gọi)."""
+    nhom: list[list[tuple[set[int], int | None, str]]] = []
+    cuoi = -1
+    for m in _GIO.finditer(cau):
+        h, truoc = int(m["h"]), cau[max(0, m.start() - 60):m.start()]
+        noi = cuoi >= 0 and bool(_NOI_GIO.fullmatch(cau[cuoi:m.start()]))
+        boi_canh = _TRUOC_GIO.search(truoc)
+        buoi = m["buoi"] or (boi_canh["buoi"] if boi_canh else None)
+        if (h > 23 or not (m["buoi"] or boi_canh or noi or _SAU_GIO_LAP.match(cau, m.end())) or _KHONG_PHAI_GIO_CHAY.search(truoc) or _PHU_DINH.search(truoc)
+                or _SAU_GIO_LA_KHOANG.match(cau, m.end())):
+            continue
+        if h > 12 or h == 0:
+            gio = {h}
+        elif buoi is None:
+            gio = {h, (h + 12) % 24}        # "lúc 9h" không nói buổi: nhận cả hai
+        elif buoi == "sáng":
+            gio = {h % 12}
+        elif buoi == "trưa":
+            gio = {h if h >= 10 else h + 12}
+        elif buoi == "đêm":
+            gio = {(h + 12) % 24 if h >= 8 else h}
+        else:
+            gio = {0, 12} if h == 12 else {h + 12}
+        phut = 30 if m["ruoi"] else int(m["p"] or m["p2"]) if (m["p"] or m["p2"]) else None
+        goi = f"{h} giờ" + (f" {phut:02d}" if phut else "") + (f" {buoi}" if buoi and h <= 12 else "")
+        if noi:
+            nhom[-1].append((gio, phut, goi))
+        else:
+            nhom.append([(gio, phut, goi)])
+        cuoi = m.end()
+    return nhom
+
+
+def _mo_ta_lich(it: dict) -> tuple[set[int] | None, set[int] | None, int | None] | None:
+    """(các giờ chạy cố định, các phút, nhịp lặp tính bằng phút) của một mục lịch; None là không đọc được (biểu thức)."""
+    def so(khoa: str, mac_dinh: int) -> int:
+        v = it.get(khoa, mac_dinh)
+        return int(mac_dinh if v is None else v)
+
+    def mo(truong: str) -> set[int] | None:
+        """Danh sách và khoảng của một trường cron; có `*` hay bước nhảy thì None."""
+        ra: set[int] = set()
+        for phan in truong.split(","):
+            d, _, c = phan.partition("-")
+            ra.update(range(int(d), int(c or d) + 1))
+        return ra
+
+    kieu = it.get("field", "days")
+    try:
+        if kieu == "minutes":
+            return None, None, so("minutesInterval", 5)
+        if kieu == "hours":
+            return None, None, so("hoursInterval", 1) * 60
+        if kieu in ("days", "weeks", "months"):
+            nhip = so("daysInterval", 1) * 1440 if kieu == "days" else None
+            return {so("triggerAtHour", 0)}, {so("triggerAtMinute", 0)}, nhip
+        if kieu != "cronExpression":
+            return None
+        p, h = str(it.get("expression", "")).split()[:2]
+        if "/" in h:
+            return None, None, int(h.split("/")[1]) * 60
+        if h == "*":
+            return None, None, int(p.split("/")[1]) if "/" in p else 1 if p == "*" else 60
+        gio, phut = mo(h), (None if "*" in p else mo(p))
+        ds = sorted(gio or ())
+        cach = {(b - a) % 24 or 24 for a, b in zip(ds, ds[1:] + ds[:1])}
+        nhip = (int(p.split("/")[1]) if "/" in p else 60 if "-" in h else cach.pop() * 60 if len(cach) == 1 else None)
+        return gio, phut, nhip
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def _so_trong_bieu_thuc(chu: str) -> set[float]:
+    return {float(x) for x in re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?!\w)", chu)}
+
+
+def _so_dieu_kien(obj: Any, khoa: str = "") -> set[float]:
+    """
+    Mọi con số có thể ĐIỀU KHIỂN luồng trong tham số một node: giá trị số, số trong `{{ }}`, trong câu SQL, trong đường dẫn URL.
+    Chữ thường ("Hàng dưới 15 cái" trong nội dung tin) không tính: nhắc lại ngưỡng không phải là lọc theo ngưỡng.
+    """
+    if isinstance(obj, bool) or obj is None:
+        return set()
+    if isinstance(obj, (int, float)):
+        return {abs(float(obj))}
+    if isinstance(obj, dict):
+        return set().union(*(_so_dieu_kien(v, str(k)) for k, v in obj.items() if k != "options"))
+    if isinstance(obj, list):
+        return set().union(*(_so_dieu_kien(v, khoa) for v in obj))
+    chu = str(obj)
+    if re.fullmatch(r"=?\s*-?\d+(?:\.\d+)?\s*", chu):
+        return {abs(float(chu.strip().lstrip("=")))}
+    ra = set().union(*(_so_trong_bieu_thuc(_LITERAL_CHUOI.sub(
+        lambda m: m[0][1:-1] if re.fullmatch(r"-?\d+(?:\.\d+)?", m[0][1:-1]) else "''", seg))
+        for seg in re.findall(r"\{\{(.*?)\}\}", chu, re.S)))
+    if khoa in ("query", "sql", "statement"):
+        ra |= _so_trong_bieu_thuc(re.sub(r"--[^\n]*|\b(?:LIMIT|OFFSET)\s+\d+", " ", chu, flags=re.IGNORECASE))
+    elif khoa == "url":
+        ra |= {float(x) for x in re.findall(r"[=/](\d+(?:\.\d+)?)(?=[&/?#]|$)", re.sub(r"^=?\s*\w+://[^/]*", "", chu))}
+    elif khoa in ("jsonBody", "body"):
+        ra |= {float(x) for x in re.findall(r':\s*"?(\d+(?:\.\d+)?)"?\s*[,}\]]', chu)}
+    return ra
+
+
+def thieu_so_da_neu(cau: str, wf: dict) -> list[str]:
+    """
+    Những điều người dùng nêu bằng số trong `cau` mà `wf` (đã qua `validate_workflow`) không có, viết bằng lời; [] là đủ.
+    Gồm giờ chạy, nhịp lặp và ngưỡng so sánh. Phạm vi và chỗ không kiểm: xem chú thích đầu mục.
+    """
+    cau = unicodedata.normalize("NFC", cau).lower()
+    nodes = wf["payload"]["nodes"]
+    thieu: list[str] = []
+
+    lich = [_mo_ta_lich(it) for n in nodes if n["type"] == "n8n-nodes-base.scheduleTrigger" for it in _cac_lich(n["parameters"])]
+    lich_ro = [x for x in lich if x is not None]
+    if lich and len(lich_ro) == len(lich):
+        def chay_luc(gio: set[int], phut: int | None) -> bool:
+            return any(g and g & gio and (phut is None or p is None or phut in p) for g, p, _ in lich_ro)
+
+        nhom = _gio_da_neu(cau)
+        # Câu có thể nhắc giờ khác không phải giờ chạy ("số liệu cập nhật lúc 23h"): một nhóm khớp trọn là đủ.
+        if nhom and not any(all(chay_luc(g, p) for g, p, _ in nh) for nh in nhom):
+            thieu.append("chạy lúc " + " và ".join(goi for g, p, goi in nhom[0] if not chay_luc(g, p)))
+        nhip = {int(m["n"] or m["n2"]) * (1 if (m["dv"] or m["dv2"]) == "phút" else 60): f"{m['n'] or m['n2']} {m['dv'] or m['dv2']}"
+                for m in _NHIP.finditer(cau) if not _PHU_DINH.search(cau[max(0, m.start() - 60):m.start()])}
+        if nhip and not any(n in nhip for _, _, n in lich_ro):
+            thieu.append("chạy mỗi " + next(iter(nhip.values())))
+
+    co = set().union(*(_so_dieu_kien(n["parameters"]) for n in nodes if not _TRIGGER_HINT.search(n["type"])))
+    for m in sorted([*_NGUONG.finditer(cau), *_TRO_LEN.finditer(cau)], key=lambda m: m.start()):
+        gom = m.re is _TRO_LEN or bool(m["gom"])
+        truoc = cau[max(0, m.start() - 60):m.start()]
+        if _PHU_DINH.search(truoc) or _LOI_KE.search(truoc) or (m.re is _NGUONG and _SAU_SO_KHONG_PHAI_NGUONG.match(cau, m.end())):
+            continue
+        dv = m["dv"] or ""
+        if not dv and m["so"] == ("1" if gom else "0"):
+            continue            # "có ít nhất 1", "lớn hơn 0": chỉ là "có gì đó", viết được bằng nhiều cách không có số
+        nhan = {v * _HE_SO.get(dv, 1) for v in _doc_so(m["so"])}
+        if dv in ("%", "phần trăm"):
+            nhan |= {x for v in nhan for x in (v / 100, 1 + v / 100, abs(1 - v / 100))}
+        elif gom:
+            nhan |= {x for v in nhan for x in (v - 1, v + 1)}       # "ít nhất 5" viết được thành "lớn hơn 4"
+        if not any(abs(a - b) < 1e-6 for a in nhan for b in co):
+            thieu.append(f"ngưỡng {m['so']}{'' if dv in ('', '%', 'k') else ' '}{dv}")
+    return list(dict.fromkeys(thieu))
 
 
 __all__ = [
@@ -1009,4 +1349,7 @@ __all__ = [
     "render_node_catalog",
     "render_examples",
     "validate_workflow",
+    "sua_lien_ket_noop",
+    "sua_lich_ngay",
+    "thieu_so_da_neu",
 ]

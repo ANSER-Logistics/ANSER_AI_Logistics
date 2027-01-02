@@ -108,6 +108,15 @@ def _node(cat: dict, loai: str, ten: str, x: int, y: int, **tham_so) -> dict[str
             "position": [x, y], "parameters": p}
 
 
+def nut_gui(cat: dict, loai: str, ten: str, x: int, y: int, noi_dung: str = "={{ $json.message }}") -> dict[str, Any]:
+    """Node gửi đọc đúng `message` mà bước soạn phía trước tạo; tham số mẫu của danh mục đọc trường không ai tạo (#415)."""
+    if loai == "discord":
+        return _node(cat, "httpRequest", ten, x, y) | {"parameters": {
+            "method": "POST", "url": "={{ $env.DISCORD_WEBHOOK_URL }}", "sendBody": True,
+            "bodyParameters": {"parameters": [{"name": "content", "value": noi_dung}]}}}
+    return _node(cat, "emailSend", ten, x, y, subject=ten, html=noi_dung)
+
+
 def _lien_ket(tu: str, den: list[str]) -> dict:
     return {"main": [[{"node": d, "type": "main", "index": 0} for d in den]]}
 
@@ -142,7 +151,7 @@ def dung_mau(cat: dict, rng: random.Random, co_buoc_khong: bool) -> dict[str, An
         _node(cat, lay[0], dt["lay"], 250, 300, **lay[1]),
         _node(cat, "if", dt["hoi"], 500, 300, **dk),
         _node(cat, "set", dt["dung"], 750, 300, **soan),
-        _node(cat, "httpRequest" if kenh_loai == "discord" else "emailSend", kenh_txt, 1000, 300),
+        nut_gui(cat, kenh_loai, kenh_txt, 1000, 300),
     ]
     con = {
         lich_txt: _lien_ket(lich_txt, [dt["lay"]]),
@@ -154,7 +163,7 @@ def dung_mau(cat: dict, rng: random.Random, co_buoc_khong: bool) -> dict[str, An
         nodes.append(_node(cat, "googleSheets", "Ghi lại lần đã báo", 1250, 300, sheetName="NotificationLog"))
         con[kenh_txt] = _lien_ket(kenh_txt, ["Ghi lại lần đã báo"])
     if co_buoc_khong:
-        nodes.append(_node(cat, "httpRequest" if kenh_loai == "discord" else "emailSend", dt["khong"], 750, 500))
+        nodes.append(nut_gui(cat, kenh_loai, dt["khong"], 750, 500, dt["khong"]))
         con[dt["hoi"]]["main"][1] = [{"node": dt["khong"], "type": "main", "index": 0}]
 
     ten = f"{dt['hoi'].rstrip('?')} ({lich_txt.lower()})"

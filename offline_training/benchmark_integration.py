@@ -27,8 +27,13 @@ import os
 import re
 import sys
 import time
+from pathlib import Path
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.core.workflow_schema import thieu_so_da_neu  # noqa: E402
 
 BRAIN_URL = os.environ.get("BRAIN_URL", "http://localhost:8000")
 HEADERS   = {"ngrok-skip-browser-warning": "true"}
@@ -164,6 +169,17 @@ def strip_think(text: str) -> str:
     return text[last + 8:].strip() if last != -1 else text.strip()
 
 
+def du_so_da_neu(cau: str, wf) -> bool:
+    """Workflow có đủ giờ chạy, nhịp và ngưỡng nêu trong đề không: đúng hàm `/chat` dùng (R4). Hình dạng hỏng là không đạt."""
+    try:
+        return thieu_so_da_neu(cau, wf) == []
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+DE_T1 = "Tạo quy trình mỗi 4 tiếng kiểm tra kho, sản phẩm nào còn dưới 15 cái thì báo lên Discord"
+DE_T3 = "Tạo quy trình gửi tổng kết bán hàng vào 21 giờ mỗi tối qua email"
+
 # ══════════════════════════════════════════════════════════════════════════
 # 6 trường hợp kiểm thử. Mỗi tiêu chí phải trỏ được về hành vi CÓ THẬT trong
 # code phục vụ hiện tại (chat.py / tool_planner.py / workflow_schema.py) —
@@ -175,15 +191,17 @@ TESTS = [
         "name":   "Sinh lệnh tạo workflow",
         # Nhánh TECHNICAL của chat.py: coder sinh JSON, `validate_workflow`
         # (src/core/workflow_schema.py) đòi đúng action="create_workflow",
-        # name không rỗng, payload.nodes là mảng khác rỗng — 5 tiêu chí dưới
-        # là hình chiếu của validator đó lên phía client.
-        "prompt": "Tạo quy trình mỗi 4 tiếng kiểm tra kho, sản phẩm nào còn dưới 15 cái thì báo lên Discord",
+        # name không rỗng, payload.nodes là mảng khác rỗng — 5 tiêu chí đầu
+        # là hình chiếu của validator đó lên phía client. Tiêu chí cuối chấm NỘI DUNG (#415): ngày 27/12/2026 hai đề này
+        # "đạt" bằng những workflow không có ngưỡng 15 và chạy sai giờ (#272).
+        "prompt": DE_T1,
         "checks": [
             ("có JSON",            lambda a, j: j is not None),
             ("action đúng",        lambda a, j: j and j.get("action") == "create_workflow"),
             ("có name",            lambda a, j: j and bool(j.get("name"))),
             ("có payload",         lambda a, j: j and isinstance(j.get("payload"), dict)),
             ("payload có nodes",   lambda a, j: j and bool(j.get("payload", {}).get("nodes"))),
+            ("đủ nhịp 4 tiếng và ngưỡng 15", lambda a, j: du_so_da_neu(DE_T1, j)),
         ],
     },
     {
@@ -250,13 +268,14 @@ TESTS = [
     {
         "id":     "T3",
         "name":   "Workflow n8n có lịch",
-        "prompt": "Tạo quy trình gửi tổng kết bán hàng vào 21 giờ mỗi tối qua email",
+        "prompt": DE_T3,
         "checks": [
             ("có JSON",            lambda a, j: j is not None),
             ("là create_workflow", lambda a, j: j and j.get("action") == "create_workflow"),
             ("có node trigger",    lambda a, j: j and any(
                 "trigger" in str(n.get("type", "")).lower()
                 for n in j.get("payload", {}).get("nodes", []))),
+            ("chạy lúc 21 giờ",    lambda a, j: du_so_da_neu(DE_T3, j)),
         ],
     },
     {

@@ -295,6 +295,10 @@ class Prompts:
            dữ liệu node trước dạng ={{$json.ten_truong}}.
         6. Đặt tên node bằng tiếng Việt, ngắn, mô tả đúng việc node đó làm.
         7. position giãn đều theo trục x, mỗi node cách nhau 220.
+        8. Chạy vào giờ cố định mỗi ngày: {{"field": "days", "daysInterval": 1, "triggerAtHour": <giờ>}}.
+           Kiểu "hours" chỉ dùng cho "mỗi N giờ" (1 đến 23), không kèm triggerAtHour.
+        9. Nội dung tin nhắn, email phải do một node set phía trước tạo ra. noOp không tạo dữ liệu.
+        10. Ngưỡng và giờ người dùng nêu phải có đúng con số đó trong node if, câu SELECT hoặc lịch.
 
         VÍ DỤ ĐÚNG:
         {example}

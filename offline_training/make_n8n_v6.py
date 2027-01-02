@@ -39,6 +39,7 @@ from offline_training.make_n8n_bo_loc import (  # noqa: E402
     _lien_ket,
     _node,
     buoc_cua_bo_do,
+    nut_gui,
 )
 
 # Họ C: lấy -> TÍNH -> IF -> dựng -> gửi. (cách lấy, bước tính, câu hỏi IF, trường, cách dựng, bước "không có gì")
@@ -95,14 +96,13 @@ def dung_mau_tinh_roi_loc(cat: dict, rng: random.Random, co_buoc_khong: bool) ->
     buoc = [lich_txt, dt["lay"], dt["tinh"], dt["hoi"], dt["dung"], kenh_txt]
     if co_buoc_khong:
         buoc.append(dt["khong"])
-    gui = "httpRequest" if kenh_loai == "discord" else "emailSend"
     nodes = [
         _node(cat, "scheduleTrigger", lich_txt, 0, 300, rule={"interval": [{"field": "cronExpression", "expression": cron}]}),
         _node(cat, "googleSheets", dt["lay"], 250, 300, sheetName=dt["sheet"]),
         _node(cat, "set", dt["tinh"], 500, 300, **tinh),
         _node(cat, "if", dt["hoi"], 750, 300, **dk),
         _node(cat, "set", dt["dung"], 1000, 300, **soan),
-        _node(cat, gui, kenh_txt, 1250, 300),
+        nut_gui(cat, kenh_loai, kenh_txt, 1250, 300),
     ]
     con = {
         lich_txt: _lien_ket(lich_txt, [dt["lay"]]),
@@ -112,7 +112,7 @@ def dung_mau_tinh_roi_loc(cat: dict, rng: random.Random, co_buoc_khong: bool) ->
         dt["dung"]: _lien_ket(dt["dung"], [kenh_txt]),
     }
     if co_buoc_khong:
-        nodes.append(_node(cat, gui, dt["khong"], 1000, 500))
+        nodes.append(nut_gui(cat, kenh_loai, dt["khong"], 1000, 500, dt["khong"]))
         con[dt["hoi"]]["main"][1] = [{"node": dt["khong"], "type": "main", "index": 0}]
     ten = f"{dt['hoi'].rstrip('?')} ({lich_txt.lower()})"
     return _dong(ten, buoc, nodes, con, "tinh_roi_loc", co_buoc_khong)
@@ -129,7 +129,7 @@ def dung_mau_gui_tung(cat: dict, rng: random.Random) -> dict[str, Any]:
         _node(cat, "scheduleTrigger", lich_txt, 0, 300, rule={"interval": [{"field": "cronExpression", "expression": cron}]}),
         _node(cat, "googleSheets", dt["lay"], 250, 300, sheetName=dt["sheet"]),
         _node(cat, "set", dt["dung"], 500, 300, **soan),
-        _node(cat, dt["loai"], dt["gui"], 750, 300),
+        nut_gui(cat, "email", dt["gui"], 750, 300) if dt["loai"] == "emailSend" else _node(cat, dt["loai"], dt["gui"], 750, 300),
     ]
     con = {
         lich_txt: _lien_ket(lich_txt, [dt["lay"]]),
